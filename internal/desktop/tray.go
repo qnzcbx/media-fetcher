@@ -47,7 +47,7 @@ type LifecycleState struct {
 
 // LifecycleEvent 用于 Go 托盘、窗口关闭与系统通知点击向前端发出的轻量指令。
 type LifecycleEvent struct {
-	Action         string `json:"action"` // "open-home" | "tray-paste" | "open-downloads" | "open-settings" | "open-download" | "prompt-close" | "prompt-quit-downloading" | "window-hidden"
+	Action         string `json:"action"` // "open-home" | "tray-paste" | "open-downloads" | "open-settings" | "open-download" | "prompt-close" | "prompt-quit-downloading" | "window-hidden" | "window-minimized" | "window-restored"
 	RecordID       string `json:"recordId,omitempty"`
 	ActiveDownload bool   `json:"activeDownload,omitempty"`
 	TrayAvailable  bool   `json:"trayAvailable,omitempty"`
@@ -263,11 +263,34 @@ func (s *DesktopService) handleBeforeQuit(sessionEnding bool) {
 	}
 }
 
+func (s *DesktopService) markWindowSuspended(action string) {
+	s.lifecycleMu.Lock()
+	already := s.windowSuspended
+	s.windowSuspended = true
+	s.lifecycleMu.Unlock()
+	if already {
+		return
+	}
+	s.emitLifecycle(LifecycleEvent{Action: action})
+}
+
+func (s *DesktopService) markWindowRestored() {
+	s.lifecycleMu.Lock()
+	wasSuspended := s.windowSuspended
+	s.windowSuspended = false
+	s.lifecycleMu.Unlock()
+	if !wasSuspended {
+		return
+	}
+	s.emitLifecycle(LifecycleEvent{Action: "window-restored"})
+}
+
 func (s *DesktopService) setupWindowLifecycle(w *mygo.Window) {
 	s.lifecycleMu.Lock()
 	s.initLifecycleDefaultsLocked()
 	offs := s.windowLifecycleOff
 	s.windowLifecycleOff = nil
+	s.windowSuspended = false
 	s.lifecycleMu.Unlock()
 	for _, off := range offs {
 		if off != nil {
@@ -283,10 +306,19 @@ func (s *DesktopService) setupWindowLifecycle(w *mygo.Window) {
 		}
 	})
 	offHide := w.OnHide(func() {
-		s.emitLifecycle(LifecycleEvent{Action: "window-hidden"})
+		s.markWindowSuspended("window-hidden")
+	})
+	offMinimize := w.OnMinimize(func() {
+		s.markWindowSuspended("window-minimized")
+	})
+	offRestore := w.OnRestore(func() {
+		s.markWindowRestored()
+	})
+	offShow := w.OnShow(func() {
+		s.markWindowRestored()
 	})
 	s.lifecycleMu.Lock()
-	s.windowLifecycleOff = []func(){offClose, offHide}
+	s.windowLifecycleOff = []func(){offClose, offHide, offMinimize, offRestore, offShow}
 	s.lifecycleMu.Unlock()
 }
 
@@ -468,6 +500,7 @@ func (s *DesktopService) ShowMainWindow() {
 	ctrl.Show()
 	ctrl.Focus()
 	s.focusApp()
+	s.markWindowRestored()
 }
 
 // HideToTray 将主窗口隐藏至系统托盘；若托盘不可用则拒绝隐藏并返回 false。
@@ -482,8 +515,8 @@ func (s *DesktopService) HideToTray() bool {
 	if ctrl == nil {
 		return false
 	}
+	s.markWindowSuspended("window-hidden")
 	ctrl.Hide()
-	s.emitLifecycle(LifecycleEvent{Action: "window-hidden"})
 	return true
 }
 

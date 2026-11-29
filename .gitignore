@@ -1,11 +1,23 @@
 /bin/
 /build/
 /dist/
+/frontend/dist/
 /.cache/
 /resources/windows-amd64/
 *.exe
 *.test
 *.out
+
+# Workspace 包构建与临时测试产物
+packages/*/dist/
+packages/*/dist-types/
+packages/*/dist-pkg/
+packages/*/.standalone-tmp/
+packages/*/creative-logo-lab.html
+packages/*/*.tgz
+packages/*/coverage/
+packages/*/playwright-report/
+packages/*/test-results/
 
 __pycache__/
 node_modules/
@@ -18,6 +30,7 @@ node_modules/
 notes/
 tasks/
 test-downloads/
+experiments/
 AGENTS.md
 *.cred
 accounts_meta.json*

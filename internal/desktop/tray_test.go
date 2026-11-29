@@ -342,3 +342,45 @@ func TestDownloadCompletionNotifications(t *testing.T) {
 		}
 	})
 }
+
+func TestWindowSuspendAndRestoreLifecycleEvents(t *testing.T) {
+	ft := &fakeTray{}
+	win := &fakeWindow{visible: true, focused: true}
+	var events []LifecycleEvent
+	svc := &DesktopService{
+		trayFactory:       func() (trayHandle, error) { return ft, nil },
+		windowCtrl:        win,
+		appFocusFunc:      func() {},
+		lifecycleEmitHook: func(ev LifecycleEvent) { events = append(events, ev) },
+	}
+	_ = svc.InitTray()
+
+	// 普通可见状态调用 ShowMainWindow 不得误发 window-restored
+	svc.ShowMainWindow()
+	if len(events) != 0 {
+		t.Fatalf("expected no restore event when window was not suspended, got %+v", events)
+	}
+
+	// 隐藏至托盘仅发送一次 window-hidden（重复 OnHide 回调去重）
+	if !svc.HideToTray() {
+		t.Fatalf("expected HideToTray to succeed")
+	}
+	svc.markWindowSuspended("window-hidden")
+	if len(events) != 1 || events[0].Action != "window-hidden" {
+		t.Fatalf("expected single window-hidden event, got %+v", events)
+	}
+
+	// 从托盘恢复仅发送一次 window-restored（重复 OnShow 回调去重）
+	svc.ShowMainWindow()
+	svc.markWindowRestored()
+	if len(events) != 2 || events[1].Action != "window-restored" {
+		t.Fatalf("expected single window-restored event after tray restore, got %+v", events)
+	}
+
+	// 最小化与恢复成对触发 window-minimized / window-restored
+	svc.markWindowSuspended("window-minimized")
+	svc.markWindowRestored()
+	if len(events) != 4 || events[2].Action != "window-minimized" || events[3].Action != "window-restored" {
+		t.Fatalf("expected minimize/restore pair, got %+v", events)
+	}
+}

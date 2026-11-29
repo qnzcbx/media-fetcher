@@ -6,6 +6,8 @@ import {
   resolveTheme,
   type AudioFormat,
   type CloseBehavior,
+  type CreativeLogoArtworkId,
+  type CreativeLogoMode,
   type Preferences,
   type ResolvedTheme,
   type ThemePreference,
@@ -77,6 +79,14 @@ export const usePreferences = () => {
     preferences.value = { ...preferences.value, theme };
   };
 
+  const setCreativeLogoMode = (creativeLogoMode: CreativeLogoMode) => {
+    preferences.value = { ...preferences.value, creativeLogoMode };
+  };
+
+  const setCreativeLogoArtwork = (creativeLogoArtwork: CreativeLogoArtworkId) => {
+    preferences.value = { ...preferences.value, creativeLogoArtwork };
+  };
+
   const setDefaultAudioFormat = (format: AudioFormat) => {
     preferences.value = { ...preferences.value, defaultAudioFormat: format };
   };
@@ -111,6 +121,8 @@ export const usePreferences = () => {
     setAutoDetectClipboard,
     setCloseBehavior,
     setDownloadNotifications,
+    setCreativeLogoMode,
+    setCreativeLogoArtwork,
     preferences,
     resolvedTheme,
     setTheme,

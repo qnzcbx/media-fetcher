@@ -107,6 +107,9 @@ jobs:
           pnpm run test:downloads
           pnpm run test:credentials
           pnpm run test:preferences
+          pnpm run test:creative-logo
+          pnpm run test:creative-logo:pkg
+          pnpm --filter @mfetch/creative-logo typecheck
           pnpm run test:runtime
           pnpm run test:clipboard
           pnpm run test:lifecycle

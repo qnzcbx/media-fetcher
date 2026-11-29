@@ -118,7 +118,7 @@ export interface ImageItem {
 
 /** LifecycleEvent 用于 Go 托盘、窗口关闭与系统通知点击向前端发出的轻量指令。 */
 export interface LifecycleEvent {
-  /** "open-home" | "tray-paste" | "open-downloads" | "open-settings" | "open-download" | "prompt-close" | "prompt-quit-downloading" | "window-hidden" */
+  /** "open-home" | "tray-paste" | "open-downloads" | "open-settings" | "open-download" | "prompt-close" | "prompt-quit-downloading" | "window-hidden" | "window-minimized" | "window-restored" */
   action: string;
   recordId?: string;
   activeDownload?: boolean;

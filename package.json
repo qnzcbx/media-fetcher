@@ -11,6 +11,8 @@
     "test:downloads": "node frontend/test/download-gallery.test.mjs",
     "test:credentials": "node frontend/test/credential-contract.test.mjs",
     "test:preferences": "node frontend/test/preferences.test.mjs",
+    "test:creative-logo": "node frontend/test/creative-logo.test.mjs",
+    "test:creative-logo:pkg": "pnpm --filter @mfetch/creative-logo test",
     "test:youtube": "node frontend/test/youtube-contract.test.mjs",
     "test:runtime": "node frontend/test/runtime-status.test.mjs",
     "test:clipboard": "node frontend/test/clipboard.test.mjs",
@@ -20,6 +22,7 @@
     "preview": "vite preview frontend"
   },
   "dependencies": {
+    "@mfetch/creative-logo": "workspace:*",
     "mygo-runtime": "^0.10.0",
     "qrcode.vue": "^3.11.1",
     "reka-ui": "^2.11.0",

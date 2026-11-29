@@ -21,3 +21,9 @@ Media Fetcher Windows (amd64) 完整发布包在 `tools/` 目录随附以下独�
 素材来自 [Arcticons](https://github.com/Arcticons-Team/Arcticons)，按 [Iconify 集合数据](https://github.com/iconify/icon-sets/blob/master/json/arcticons.json) 于 2026-11-25 收录，使用集合中公布的署名。原始路径和 48 × 48 坐标系保持不变。
 
 原图标与本项目调整版均按 [Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/) 提供。[许可全文](https://creativecommons.org/licenses/by-sa/4.0/legalcode)。此声明适用于所列图标素材。平台标识用于标明支持的服务，未表示官方合作关系。
+
+## 三、字体资产
+
+| 字体 | 版权归属 | 许可协议 | 说明 |
+| --- | --- | --- | --- |
+| **Parisienne** (`Parisienne.ttf`) | Copyright (c) 2012 Brian J. Bonislawsky DBA Astigmatic (AOETI), with Reserved Font Name "Parisienne" | **SIL Open Font License 1.1** ([OFL-1.1](https://openfontlicense.org)) | 用于首页静态花体字标与 `@mfetch/creative-logo` 组件包 `handwriting` 作品（包内附完整 `LICENSE-OFL-1.1.txt`） |

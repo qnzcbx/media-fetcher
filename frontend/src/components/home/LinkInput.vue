@@ -14,6 +14,9 @@ const emit = defineEmits<{
   (e: "pasteError", message: string): void;
   (e: "pasteSuccess", text: string): void;
   (e: "clear"): void;
+  (e: "inputFocus"): void;
+  (e: "inputBlur"): void;
+  (e: "inputActivity"): void;
 }>();
 
 const localUrl = ref(props.modelValue);
@@ -70,6 +73,9 @@ const onClear = () => {
       placeholder="你的链接"
       :disabled="isParsing"
       required
+      @focus="emit('inputFocus')"
+      @blur="emit('inputBlur')"
+      @input="emit('inputActivity')"
       @paste="onNativePaste"
     />
     <div class="icon-btn-box">

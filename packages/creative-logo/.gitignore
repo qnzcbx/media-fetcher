@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-types/
+dist-pkg/
+.standalone-tmp/
+creative-logo-lab.html
+*.tgz
+coverage/
+playwright-report/
+test-results/
+*.log

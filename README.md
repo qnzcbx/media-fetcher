@@ -90,7 +90,7 @@ Go CLI 与桌面端共用 `core/runtime` 工具发现核心，统一按以下顺
 
 CLI 与桌面端共用同一套 `core/` 解析、凭证、代理与下载封装实现。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
 
-```powershell
+```bash
 # 查看版本、运行组件状态与已保存的脱敏账号列表
 go run ./cmd/media-fetcher-cli version
 go run ./cmd/media-fetcher-cli runtime
@@ -131,7 +131,7 @@ go run ./cmd/media-fetcher-cli download -audio-only -audio-format mp3 -output ".
 
 ### 常用开发命令
 
-```powershell
+```bash
 # 安装前端与 MyGo CLI 依赖（严格锁定版本）
 pnpm install --frozen-lockfile
 
@@ -155,7 +155,7 @@ pnpm run release:windows
 
 ### 自动化测试
 
-```powershell
+```bash
 # Go 核心与桌面服务全量测试（不依赖本机登录态或实网下载）
 go test -count=1 ./core/... ./internal/... ./pkg/... ./test/...
 

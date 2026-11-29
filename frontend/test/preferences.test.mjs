@@ -13,11 +13,13 @@ try {
   assert.deepEqual(parsePreferences(JSON.stringify({ theme: "blue", defaultAudioFormat: "wav" })), DEFAULT_PREFERENCES);
   assert.deepEqual(parsePreferences(JSON.stringify([])), DEFAULT_PREFERENCES);
 
-  // 合法字段保留，非法字段单独回退。
+  // 合法字段保留，非法字段单独回退（兼容旧版本缺失创意字标字段的存储）。
   assert.deepEqual(
     parsePreferences(JSON.stringify({ theme: "dark", defaultAudioFormat: "mp3" })),
     {
       theme: "dark",
+      creativeLogoMode: "daily",
+      creativeLogoArtwork: "film-projector",
       defaultAudioFormat: "mp3",
       downloadDirectory: "",
       autoDetectClipboard: true,
@@ -29,6 +31,8 @@ try {
     parsePreferences(
       JSON.stringify({
         theme: "dark",
+        creativeLogoMode: "fixed",
+        creativeLogoArtwork: "split-flap",
         defaultAudioFormat: "wav",
         autoDetectClipboard: false,
         closeBehavior: "tray",
@@ -37,6 +41,8 @@ try {
     ),
     {
       theme: "dark",
+      creativeLogoMode: "fixed",
+      creativeLogoArtwork: "split-flap",
       defaultAudioFormat: "m4a",
       downloadDirectory: "",
       autoDetectClipboard: false,
@@ -47,6 +53,8 @@ try {
   assert.deepEqual(
     normalizePreferences({
       theme: "light",
+      creativeLogoMode: "invalid-mode",
+      creativeLogoArtwork: "removed-artwork-id",
       defaultAudioFormat: "mp3",
       autoDetectClipboard: "yes",
       closeBehavior: "minimize-invalid",
@@ -54,6 +62,8 @@ try {
     }),
     {
       theme: "light",
+      creativeLogoMode: "daily",
+      creativeLogoArtwork: "film-projector",
       defaultAudioFormat: "mp3",
       downloadDirectory: "",
       autoDetectClipboard: true,
@@ -64,6 +74,8 @@ try {
 
   const custom = {
     theme: "dark",
+    creativeLogoMode: "static",
+    creativeLogoArtwork: "signal-capture",
     defaultAudioFormat: "mp3",
     downloadDirectory: "C:\\媒体 文件",
     autoDetectClipboard: false,

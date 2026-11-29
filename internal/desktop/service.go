@@ -75,6 +75,7 @@ type DesktopService struct {
 	trayAvailable         bool
 	trayOff               []func()
 	windowLifecycleOff    []func()
+	windowSuspended       bool
 	lastTrayTooltip       string
 	lastTrayStage         string
 	lastTrayTipAt         time.Time

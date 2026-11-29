@@ -1,0 +1,39 @@
+{
+  "name": "@mfetch/creative-logo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Media Fetcher (MFetch) 框架无关动态品牌字标正式组件包（TypeScript + SVG + 独立 Demo）",
+  "main": "./src/index.ts",
+  "module": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./fonts.css": "./styles/fonts.css",
+    "./assets/fonts/Parisienne.ttf": "./assets/fonts/Parisienne.ttf"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build && pnpm run build:types && node scripts/export-standalone.mjs",
+    "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json --outDir dist-pkg/dist",
+    "build:types": "tsc -p tsconfig.lib.json",
+    "pack:pkg": "node scripts/pack-package.mjs",
+    "export:html": "node scripts/export-standalone.mjs",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.lib.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.10",
+    "jsdom": "^26.1.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.6",
+    "vitest": "^4.1.0",
+    "vue": "^3.5.44",
+    "vue-tsc": "^3.3.14"
+  }
+}

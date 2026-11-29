@@ -4,7 +4,7 @@ import LifecycleModal, { type LifecycleModalMode } from "./components/common/Lif
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { isMyGo } from "mygo-runtime";
 import AppHeader from "./components/home/AppHeader.vue";
-import BrandWordmark from "./components/home/BrandWordmark.vue";
+import HomeCreativeLogo from "./components/home/HomeCreativeLogo.vue";
 import LinkInput from "./components/home/LinkInput.vue";
 import MediaParsingOverlay from "./components/home/MediaParsingOverlay.vue";
 import SupportedSites from "./components/home/SupportedSites.vue";
@@ -30,6 +30,7 @@ import { useMediaPreview } from "./composables/useMediaPreview";
 import { useMediaSelection } from "./composables/useMediaSelection";
 import { useDownloads } from "./composables/useDownloads";
 import { usePreferences } from "./composables/usePreferences";
+import { useCreativeLogoHost } from "./composables/useCreativeLogoHost";
 import { useSmartClipboard } from "./composables/useSmartClipboard";
 import { closeActiveActionMenu } from "./composables/useActionMenu";
 import { pasteLinkFromTray } from "./utils/lifecycle";
@@ -83,7 +84,10 @@ const {
 } = useDownloads();
 const {
   preferences,
+  resolvedTheme,
   setTheme,
+  setCreativeLogoMode,
+  setCreativeLogoArtwork,
   setDefaultAudioFormat,
   setDownloadDirectory,
   setAutoDetectClipboard,
@@ -106,6 +110,15 @@ const parsingSiteId = ref("");
 const isHomeParsing = computed(
   () => currentView.value === "home" && !mediaInfo.value && (isPreparing.value || isParsing.value),
 );
+
+const creativeLogoMode = computed(() => preferences.value.creativeLogoMode);
+const creativeLogoArtwork = computed(() => preferences.value.creativeLogoArtwork);
+const logoHost = useCreativeLogoHost({
+  mode: creativeLogoMode,
+  fixedArtwork: creativeLogoArtwork,
+  currentView,
+  isParsing: isHomeParsing,
+});
 
 // 切换页面、打开抽屉或弹窗时统一收起已展开的更多操作菜单。
 watch([currentView, drawerOpen, settingsOpen, showAuthManage, mediaInfo, lifecycleModalMode], () => {
@@ -263,6 +276,13 @@ const handleLifecycleEvent = (ev: LifecycleEvent) => {
     case "window-hidden":
       lifecycleModalMode.value = null;
       markWindowHidden();
+      logoHost.onWindowSuspended();
+      break;
+    case "window-minimized":
+      logoHost.onWindowSuspended();
+      break;
+    case "window-restored":
+      logoHost.onWindowRestored();
       break;
   }
 };
@@ -496,7 +516,17 @@ const handleUnlock = () => {
       <AppHeader @openCredentials="openCredentials" @openSettings="settingsOpen = true" />
 
       <main class="main-content" :class="{ 'no-downloads': cards.length === 0 }">
-        <BrandWordmark />
+        <HomeCreativeLogo
+          :mode="preferences.creativeLogoMode"
+          :resolvedLogo="logoHost.resolvedLogo.value"
+          :theme="resolvedTheme"
+          :quiet="logoHost.quiet.value"
+          :windowSuspended="logoHost.windowSuspended.value"
+          :windowRestoreSeq="logoHost.windowRestoreSeq.value"
+          :manualSwitchSeq="logoHost.manualSwitchSeq.value"
+          :consumeHomeMountEntrance="logoHost.consumeHomeMountEntrance"
+          :consumeWindowRestoreEntrance="logoHost.consumeWindowRestoreEntrance"
+        />
 
         <LinkInput
           v-model="url"
@@ -505,6 +535,9 @@ const handleUnlock = () => {
           @pasteError="(msg) => (parseError = msg)"
           @pasteSuccess="(text) => { parseError = ''; markManualInput(text); }"
           @clear="markUserCleared"
+          @inputFocus="logoHost.onInputFocus"
+          @inputBlur="logoHost.onInputBlur"
+          @inputActivity="logoHost.onInputActivity"
         />
 
         <SupportedSites />
@@ -565,6 +598,8 @@ const handleUnlock = () => {
     <SettingsDrawer
       :open="settingsOpen"
       :theme="preferences.theme"
+      :creativeLogoMode="preferences.creativeLogoMode"
+      :creativeLogoArtwork="preferences.creativeLogoArtwork"
       :downloadDirectory="preferences.downloadDirectory"
       @update:downloadDirectory="setDownloadDirectory"
       :defaultAudioFormat="preferences.defaultAudioFormat"
@@ -575,6 +610,8 @@ const handleUnlock = () => {
       :notificationsSupported="notificationsSupported"
       @close="settingsOpen = false"
       @update:theme="setTheme"
+      @update:creativeLogoMode="setCreativeLogoMode"
+      @update:creativeLogoArtwork="setCreativeLogoArtwork"
       @update:defaultAudioFormat="setDefaultAudioFormat"
       @update:autoDetectClipboard="handleToggleAutoDetectClipboard"
       @update:closeBehavior="setCloseBehavior"
