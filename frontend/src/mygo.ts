@@ -116,6 +116,31 @@ export interface ImageItem {
   filename?: string;
 }
 
+/** LifecycleEvent 用于 Go 托盘、窗口关闭与系统通知点击向前端发出的轻量指令。 */
+export interface LifecycleEvent {
+  /** "open-home" | "tray-paste" | "open-downloads" | "open-settings" | "open-download" | "prompt-close" | "prompt-quit-downloading" | "window-hidden" */
+  action: string;
+  recordId?: string;
+  activeDownload?: boolean;
+  trayAvailable?: boolean;
+}
+
+/** LifecyclePreferences 由前端同步给 Go 侧的关闭与通知偏好（持久化仍在前端 preferences）。 */
+export interface LifecyclePreferences {
+  closeBehavior: string;
+  downloadNotifications: boolean;
+  downloadDirectory: string;
+}
+
+/** LifecycleState 向前端暴露托盘可用性、通知能力及当前生命周期偏好。 */
+export interface LifecycleState {
+  trayAvailable: boolean;
+  closeBehavior: string;
+  downloadNotifications: boolean;
+  notificationsSupported: boolean;
+  hasActiveDownload: boolean;
+}
+
 /** MediaInfoResponse 发送给前端的媒体信息响应结构体 */
 export interface MediaInfoResponse {
   episodes: Episode[];
@@ -222,6 +247,8 @@ export const DesktopService = {
   cancelDownload: bind<[], void>("DesktopService.CancelDownload", () => []),
   /** ClearExtractSnapshot 主动清除当前内存解析快照（关闭资源选择弹窗或切换资源时调用）。 */
   clearExtractSnapshot: bind<[], void>("DesktopService.ClearExtractSnapshot", () => []),
+  /** ConfirmForceQuit 在用户明确确认退出活跃下载后取消任务、等待清理并退出应用。 */
+  confirmForceQuit: bind<[], void>("DesktopService.ConfirmForceQuit", () => []),
   /** DownloadDuration 按需补读旧记录，工具或文件不可用时仍保留历史。 */
   downloadDuration: bind<[string], number>("DesktopService.DownloadDuration", (id: string) => [id]),
   downloadHistory: bind<[], DownloadRecord[]>("DesktopService.DownloadHistory", () => []),
@@ -235,8 +262,14 @@ export const DesktopService = {
   getClipboardSignalState: bind<[], ClipboardSignalState>("DesktopService.GetClipboardSignalState", () => []),
   getDefaultDownloadDirectory: bind<[], string>("DesktopService.GetDefaultDownloadDirectory", () => []),
   getDownloadFileStates: bind<[string[]], DownloadFileState[]>("DesktopService.GetDownloadFileStates", (ids: string[]) => [ids]),
+  /** GetLifecycleState 返回当前托盘可用性、通知能力及生命周期设置，供设置页与关闭逻辑使用。 */
+  getLifecycleState: bind<[], LifecycleState>("DesktopService.GetLifecycleState", () => []),
   /** GetRuntimeStatus 返回下载引擎（yt-dlp）、JS 运行时与媒体处理（FFmpeg / ffprobe）的可用状态与来源。 */
   getRuntimeStatus: bind<[], RuntimeStatusResponse>("DesktopService.GetRuntimeStatus", () => []),
+  /** HideToTray 将主窗口隐藏至系统托盘；若托盘不可用则拒绝隐藏并返回 false。 */
+  hideToTray: bind<[], boolean>("DesktopService.HideToTray", () => []),
+  /** InitTray 在 mygo.App.WhenReady 内创建原生系统托盘；创建失败时优雅降级并禁止隐藏主窗口。 */
+  initTray: bind<[], void>("DesktopService.InitTray", () => []),
   /** LogoutAccount 仅清理 Media Fetcher 本地指定账号，不触发平台远程注销。 */
   logoutAccount: bind<[string, string], void>("DesktopService.LogoutAccount", (siteID: string, accountID: string) => [siteID, accountID]),
   openDownloadDirectory: bind<[string], void>("DesktopService.OpenDownloadDirectory", (path: string) => [path]),
@@ -248,10 +281,20 @@ export const DesktopService = {
    * 区分空剪贴板、非文本内容、暂时占用与读取失败，并对短暂占用做有界重试而不阻塞主线程。
    */
   readClipboardText: bind<[], ClipboardReadResult>("DesktopService.ReadClipboardText", () => []),
+  /** RegisterAppLifecycleHooks 在 mygo.App.Run() 前注册应用级退出与通知点击钩子。 */
+  registerAppLifecycleHooks: bind<[], void>("DesktopService.RegisterAppLifecycleHooks", () => []),
   removeDownloadRecord: bind<[string], void>("DesktopService.RemoveDownloadRecord", (id: string) => [id]),
+  /** RequestQuit 由托盘「退出」或前端「退出应用」触发；有活跃下载时先弹出确认，否则安全退出。 */
+  requestQuit: bind<[], void>("DesktopService.RequestQuit", () => []),
   selectDownloadDirectory: bind<[string], string>("DesktopService.SelectDownloadDirectory", (current: string) => [current]),
+  /** SetViewContext 同步前端当前所在视图与抽屉状态，用于判断用户是否正停留在下载页。 */
+  setViewContext: bind<[string, boolean], void>("DesktopService.SetViewContext", (view: string, drawerOpen: boolean) => [view, drawerOpen]),
   setWindow: bind<[Window | null], void>("DesktopService.SetWindow", (w: Window | null) => [w]),
+  /** ShowMainWindow 恢复隐藏或最小化的主窗口并置前聚焦，保持现有页面与任务状态不变。 */
+  showMainWindow: bind<[], void>("DesktopService.ShowMainWindow", () => []),
   startDownload: bind<[DownloadParams], void>("DesktopService.StartDownload", (params: DownloadParams) => [params]),
+  /** SyncLifecyclePreferences 将前端持久化偏好同步到 Go 侧内存状态。 */
+  syncLifecyclePreferences: bind<[LifecyclePreferences], void>("DesktopService.SyncLifecyclePreferences", (prefs: LifecyclePreferences) => [prefs]),
   /** ValidateDownloadDirectory 在目录解析之外检查实际写入能力。 */
   validateDownloadDirectory: bind<[string], string>("DesktopService.ValidateDownloadDirectory", (path: string) => [path]),
 } as const;
@@ -263,4 +306,6 @@ export const events = {
   /** ClipboardSignalEvent 仅传递轻量焦点与变化信号，不传递剪贴板内容。 */
   clipboardSignal: event<ClipboardSignal>("clipboard-signal"),
   progress: event<ProgressInfo>("progress"),
+  /** LifecycleEventStream 推送系统托盘菜单动作、关闭确认与通知点击定位事件。 */
+  lifecycle: event<LifecycleEvent>("lifecycle"),
 } as const;

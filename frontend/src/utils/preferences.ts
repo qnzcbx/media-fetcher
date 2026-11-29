@@ -2,12 +2,15 @@
 export type ThemePreference = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 export type AudioFormat = "original" | "m4a" | "mp3";
+export type CloseBehavior = "ask" | "tray" | "quit";
 
 export type Preferences = {
   downloadDirectory: string;
   theme: ThemePreference;
   defaultAudioFormat: AudioFormat;
   autoDetectClipboard: boolean;
+  closeBehavior: CloseBehavior;
+  downloadNotifications: boolean;
 };
 
 export const PREFERENCES_STORAGE_KEY = "media-fetcher.preferences.v1";
@@ -17,16 +20,22 @@ export const DEFAULT_PREFERENCES: Preferences = {
   theme: "system",
   defaultAudioFormat: "m4a",
   autoDetectClipboard: true,
+  closeBehavior: "ask",
+  downloadNotifications: true,
 };
 
 const THEME_PREFERENCES: readonly ThemePreference[] = ["light", "dark", "system"];
 const AUDIO_FORMATS: readonly AudioFormat[] = ["original", "m4a", "mp3"];
+const CLOSE_BEHAVIORS: readonly CloseBehavior[] = ["ask", "tray", "quit"];
 
 const isThemePreference = (value: unknown): value is ThemePreference =>
   typeof value === "string" && THEME_PREFERENCES.includes(value as ThemePreference);
 
 const isAudioFormat = (value: unknown): value is AudioFormat =>
   typeof value === "string" && AUDIO_FORMATS.includes(value as AudioFormat);
+
+const isCloseBehavior = (value: unknown): value is CloseBehavior =>
+  typeof value === "string" && CLOSE_BEHAVIORS.includes(value as CloseBehavior);
 
 // 逐字段校验：无效字段回退默认值，合法字段继续保留。
 export const normalizePreferences = (value: unknown): Preferences => {
@@ -41,6 +50,13 @@ export const normalizePreferences = (value: unknown): Preferences => {
       typeof record.autoDetectClipboard === "boolean"
         ? record.autoDetectClipboard
         : DEFAULT_PREFERENCES.autoDetectClipboard,
+    closeBehavior: isCloseBehavior(record.closeBehavior)
+      ? record.closeBehavior
+      : DEFAULT_PREFERENCES.closeBehavior,
+    downloadNotifications:
+      typeof record.downloadNotifications === "boolean"
+        ? record.downloadNotifications
+        : DEFAULT_PREFERENCES.downloadNotifications,
   };
 };
 

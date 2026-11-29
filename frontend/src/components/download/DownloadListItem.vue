@@ -15,6 +15,7 @@ const props = defineProps<{
   busy: boolean;
   isSelectionMode?: boolean;
   isSelected?: boolean;
+  highlighted?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -124,11 +125,12 @@ const joinBrandMeta = (text: string) =>
 <template>
   <div
     ref="rowRef"
+    :data-record-id="card.id"
     @mouseenter="recoverDuration"
     @focusin="recoverDuration"
     class="list-item"
     @click="handleItemClick"
-    :class="{ selectable: isSelectionMode, selected: isSelected }"
+    :class="{ selectable: isSelectionMode, selected: isSelected, highlighted: highlighted }"
     @contextmenu.prevent="!isSelectionMode && toggleMenu()"
     @keydown.esc="closeMenu"
   >
@@ -252,6 +254,10 @@ const joinBrandMeta = (text: string) =>
 }
 .list-item.selected {
   background: var(--selection-soft);
+}
+.list-item.highlighted {
+  background: var(--selection-soft);
+  box-shadow: inset 3px 0 0 var(--primary);
 }
 
 .checkbox {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { ChevronLeft } from "@lucide/vue";
 import type { GalleryCard } from "../composables/useDownloads";
 import DownloadListItem from "../components/download/DownloadListItem.vue";
@@ -7,7 +7,12 @@ import GallerySelectionBar from "../components/download/GallerySelectionBar.vue"
 import { closeActiveActionMenu } from "../composables/useActionMenu";
 import { selectableCount, useGallerySelection } from "../composables/useGallerySelection";
 
-const props = defineProps<{ cards: GalleryCard[]; busy: boolean; error: string }>();
+const props = defineProps<{
+  cards: GalleryCard[];
+  busy: boolean;
+  error: string;
+  highlightRecordId?: string;
+}>();
 const emit = defineEmits<{
   action: [card: GalleryCard, action: string];
   cancel: [];
@@ -45,6 +50,30 @@ watch(filter, () => {
   closeActiveActionMenu();
   exitSelectionMode();
 });
+
+const listContainerRef = ref<HTMLElement | null>(null);
+
+watch(
+  () => [props.highlightRecordId, props.cards.length] as const,
+  async ([recordId]) => {
+    if (!recordId) return;
+    const exists = props.cards.some((item) => item.id === recordId);
+    if (!exists) return;
+    if (filter.value && !filtered.value.some((item) => item.id === recordId)) {
+      filter.value = "";
+    }
+    await nextTick();
+    const container = listContainerRef.value;
+    if (!container) return;
+    for (const el of Array.from(container.querySelectorAll<HTMLElement>("[data-record-id]"))) {
+      if (el.dataset.recordId === recordId) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        break;
+      }
+    }
+  },
+  { immediate: true },
+);
 
 const handleRemove = () => {
   // 执行前按最新状态复核，活动任务不会被移除。
@@ -90,7 +119,7 @@ const handleRemove = () => {
         </nav>
       </div>
 
-      <div class="list-container themed-scrollbar">
+      <div ref="listContainerRef" class="list-container themed-scrollbar">
         <p v-if="error" class="error-msg" role="alert">{{ error }}</p>
 
         <div class="list">
@@ -101,6 +130,7 @@ const handleRemove = () => {
             :busy="busy"
             :isSelectionMode="isSelectionMode"
             :isSelected="selectedIds.has(card.id)"
+            :highlighted="highlightRecordId === card.id"
             @action="(item: GalleryCard, action: string) => emit('action', item, action)"
             @cancel="emit('cancel')"
             @toggleSelect="toggleSelection(card)"

@@ -21,24 +21,44 @@ try {
       defaultAudioFormat: "mp3",
       downloadDirectory: "",
       autoDetectClipboard: true,
+      closeBehavior: "ask",
+      downloadNotifications: true,
     },
   );
   assert.deepEqual(
-    parsePreferences(JSON.stringify({ theme: "dark", defaultAudioFormat: "wav", autoDetectClipboard: false })),
+    parsePreferences(
+      JSON.stringify({
+        theme: "dark",
+        defaultAudioFormat: "wav",
+        autoDetectClipboard: false,
+        closeBehavior: "tray",
+        downloadNotifications: false,
+      }),
+    ),
     {
       theme: "dark",
       defaultAudioFormat: "m4a",
       downloadDirectory: "",
       autoDetectClipboard: false,
+      closeBehavior: "tray",
+      downloadNotifications: false,
     },
   );
   assert.deepEqual(
-    normalizePreferences({ theme: "light", defaultAudioFormat: "mp3", autoDetectClipboard: "yes" }),
+    normalizePreferences({
+      theme: "light",
+      defaultAudioFormat: "mp3",
+      autoDetectClipboard: "yes",
+      closeBehavior: "minimize-invalid",
+      downloadNotifications: "true",
+    }),
     {
       theme: "light",
       defaultAudioFormat: "mp3",
       downloadDirectory: "",
       autoDetectClipboard: true,
+      closeBehavior: "ask",
+      downloadNotifications: true,
     },
   );
 
@@ -47,6 +67,8 @@ try {
     defaultAudioFormat: "mp3",
     downloadDirectory: "C:\\媒体 文件",
     autoDetectClipboard: false,
+    closeBehavior: "quit",
+    downloadNotifications: false,
   };
   assert.deepEqual(parsePreferences(JSON.stringify(custom)), custom);
   for (const downloadDirectory of [22, {}, "relative/path"]) {

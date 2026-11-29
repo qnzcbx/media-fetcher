@@ -37,6 +37,7 @@ type DesktopService struct {
 	downloadMu     sync.Mutex
 	cancelDownload context.CancelFunc
 	activeDownload bool
+	downloadDone   chan struct{}
 	// 预览缓存与短 TTL 内存解析快照（绝不持久化签名 URL）
 	previewCache sync.Map
 	previewMu    sync.Mutex
@@ -59,6 +60,32 @@ type DesktopService struct {
 	clipboardDirty    bool
 	clipboardWatching bool
 	clipboardOff      []func()
+
+	// 系统托盘、窗口生命周期与原生通知状态
+	lifecycleMu           sync.Mutex
+	lifecycleInited       bool
+	closeBehavior         string
+	downloadNotifications bool
+	downloadDirPref       string
+	viewingDownloads      bool
+	allowQuit             bool
+	sessionEnding         bool
+	quittingNow           bool
+	tray                  trayHandle
+	trayAvailable         bool
+	trayOff               []func()
+	windowLifecycleOff    []func()
+	lastTrayTooltip       string
+	lastTrayStage         string
+	lastTrayTipAt         time.Time
+	currentTaskSummary    taskCompletionSummary
+	notifiedTasks         map[string]bool
+	trayFactory           func() (trayHandle, error)
+	notifierImpl          notifierBackend
+	windowCtrl            windowController
+	quitFunc              func()
+	appFocusFunc          func()
+	lifecycleEmitHook     func(LifecycleEvent)
 }
 
 func NewDesktopService() (*DesktopService, error) {
@@ -87,6 +114,7 @@ func NewDesktopService() (*DesktopService, error) {
 func (s *DesktopService) SetWindow(w *mygo.Window) {
 	s.win = w
 	s.setupClipboardWatch(w)
+	s.setupWindowLifecycle(w)
 }
 
 // MediaInfoResponse 发送给前端的媒体信息响应结构体
@@ -371,12 +399,18 @@ func (s *DesktopService) StartDownload(params DownloadParams) error {
 	params.snapshot = s.lookupExtractSnapshot(ext.SiteID(), params.URL, params.AccountID)
 	finish := s.useAccount(ext.SiteID(), params.AccountID)
 	ctx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan struct{})
 	s.cancelDownload = cancel
 	s.activeDownload = true
+	s.downloadDone = doneCh
 	s.downloadMu.Unlock()
+
+	s.resetTaskCompletion(params.TaskID)
+	s.updateTrayDownloadProgress(ProgressInfo{Stage: "starting"})
 
 	go func() {
 		defer finish()
+		defer close(doneCh)
 		err := s.doDownload(ctx, params)
 		stage, message := "finished", ""
 		if err != nil {
@@ -395,14 +429,27 @@ func (s *DesktopService) StartDownload(params DownloadParams) error {
 		s.downloadMu.Lock()
 		s.cancelDownload = nil
 		s.activeDownload = false
+		if s.downloadDone == doneCh {
+			s.downloadDone = nil
+		}
 		s.emitDownload(params.TaskID, "", ProgressInfo{Stage: stage, Message: message})
 		s.downloadMu.Unlock()
+
+		s.resetTrayTooltip()
+		summary := s.takeTaskCompletion(params.TaskID)
+		if stage == "finished" && summary.Count > 0 {
+			s.notifyTaskCompleted(summary)
+		}
 	}()
 
 	return nil
 }
 
 func (s *DesktopService) emitDownload(taskID, itemID string, info ProgressInfo) {
+	switch info.Stage {
+	case "video", "audio", "images", "muxing", "remuxing", "transcoding", "publishing":
+		s.updateTrayDownloadProgress(info)
+	}
 	if s.win == nil {
 		return
 	}
@@ -412,9 +459,14 @@ func (s *DesktopService) emitDownload(taskID, itemID string, info ProgressInfo) 
 
 func (s *DesktopService) CancelDownload() {
 	s.downloadMu.Lock()
-	defer s.downloadMu.Unlock()
-	if s.cancelDownload != nil {
-		s.cancelDownload()
+	cancel := s.cancelDownload
+	active := s.activeDownload
+	s.downloadMu.Unlock()
+	if active {
+		s.updateTrayDownloadProgress(ProgressInfo{Stage: "cancelling"})
+	}
+	if cancel != nil {
+		cancel()
 	}
 }
 
@@ -559,6 +611,7 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 				message = "文件已下载，历史记录保存失败"
 			}
 		}
+		s.recordTaskCompletion(params.TaskID, record.ID, record.Title, kind)
 		s.emitDownload(params.TaskID, itemID, ProgressInfo{Stage: "done", FinalPath: path, Record: &record, Message: message})
 	}
 	client := s.credService.GetAnonymousClient(media.SiteID)

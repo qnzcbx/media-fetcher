@@ -14,6 +14,7 @@
     "test:youtube": "node frontend/test/youtube-contract.test.mjs",
     "test:runtime": "node frontend/test/runtime-status.test.mjs",
     "test:clipboard": "node frontend/test/clipboard.test.mjs",
+    "test:lifecycle": "node frontend/test/lifecycle.test.mjs",
     "dev": "vite frontend",
     "build": "vue-tsc -b frontend && vite build frontend",
     "preview": "vite preview frontend"

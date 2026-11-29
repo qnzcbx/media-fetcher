@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import RecycleConfirmation from "./components/download/RecycleConfirmation.vue";
-import { ref, computed, watch } from "vue";
+import LifecycleModal, { type LifecycleModalMode } from "./components/common/LifecycleModal.vue";
+import { ref, computed, watch, onMounted, onUnmounted } from "vue";
+import { isMyGo } from "mygo-runtime";
 import AppHeader from "./components/home/AppHeader.vue";
 import BrandWordmark from "./components/home/BrandWordmark.vue";
 import LinkInput from "./components/home/LinkInput.vue";
@@ -14,7 +16,14 @@ import DownloadGalleryDrawer from "./components/download/DownloadGalleryDrawer.v
 import SettingsDrawer from "./components/settings/SettingsDrawer.vue";
 import DownloadsView from "./views/DownloadsView.vue";
 
-import { DesktopService, type Episode, type MediaInfoResponse, type SafeAccount } from "./mygo";
+import {
+  DesktopService,
+  events,
+  type Episode,
+  type LifecycleEvent,
+  type MediaInfoResponse,
+  type SafeAccount,
+} from "./mygo";
 import { canUnlock, resolveParseTarget, useCredentials } from "./composables/useCredentials";
 import { useMediaParser } from "./composables/useMediaParser";
 import { useMediaPreview } from "./composables/useMediaPreview";
@@ -23,6 +32,7 @@ import { useDownloads } from "./composables/useDownloads";
 import { usePreferences } from "./composables/usePreferences";
 import { useSmartClipboard } from "./composables/useSmartClipboard";
 import { closeActiveActionMenu } from "./composables/useActionMenu";
+import { pasteLinkFromTray } from "./utils/lifecycle";
 import { getUniqueVideoStreams } from "./utils/media";
 
 // Composables
@@ -77,19 +87,28 @@ const {
   setDefaultAudioFormat,
   setDownloadDirectory,
   setAutoDetectClipboard,
+  setCloseBehavior,
+  setDownloadNotifications,
 } = usePreferences();
 
 // State
 const currentView = ref<"home" | "downloads">("home");
 const drawerOpen = ref(false);
 const settingsOpen = ref(false);
+const trayAvailable = ref(true);
+const notificationsSupported = ref(true);
+const lifecycleModalMode = ref<LifecycleModalMode>(null);
+const lifecycleModalActiveDownload = ref(false);
+const lifecycleModalBusy = ref(false);
+const highlightedRecordId = ref("");
+let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 const parsingSiteId = ref("");
 const isHomeParsing = computed(
   () => currentView.value === "home" && !mediaInfo.value && (isPreparing.value || isParsing.value),
 );
 
 // 切换页面、打开抽屉或弹窗时统一收起已展开的更多操作菜单。
-watch([currentView, drawerOpen, settingsOpen, showAuthManage, mediaInfo], () => {
+watch([currentView, drawerOpen, settingsOpen, showAuthManage, mediaInfo, lifecycleModalMode], () => {
   closeActiveActionMenu();
 });
 
@@ -132,12 +151,16 @@ const isClipboardCheckBlocked = computed(
     isParsing.value ||
     Boolean(mediaInfo.value) ||
     showAuthManage.value ||
-    showBiliQRModal.value,
+    showBiliQRModal.value ||
+    lifecycleModalMode.value !== null,
 );
 const {
   autoFillNotice,
   clearAutoFillNotice,
+  showFeedbackNotice,
+  wasRecentlyAutoFilled,
   triggerCheck: triggerClipboardCheck,
+  markWindowHidden,
   markUserCleared,
   markManualInput,
 } = useSmartClipboard({
@@ -148,6 +171,175 @@ const {
   onClearError: () => {
     parseError.value = "";
   },
+});
+
+const syncLifecyclePrefs = async () => {
+  if (!isMyGo()) return;
+  try {
+    await DesktopService.syncLifecyclePreferences({
+      closeBehavior: preferences.value.closeBehavior,
+      downloadNotifications: preferences.value.downloadNotifications,
+      downloadDirectory: preferences.value.downloadDirectory,
+    });
+  } catch {
+    /* 生命周期同步失败不阻断前端交互。 */
+  }
+};
+
+const syncViewContext = () => {
+  if (!isMyGo()) return;
+  void DesktopService.setViewContext(currentView.value, drawerOpen.value).catch(() => {});
+};
+
+const focusDownloadRecord = (recordId?: string) => {
+  drawerOpen.value = false;
+  settingsOpen.value = false;
+  lifecycleModalMode.value = null;
+  currentView.value = "downloads";
+  refreshFileStates();
+  if (highlightTimer !== undefined) {
+    clearTimeout(highlightTimer);
+    highlightTimer = undefined;
+  }
+  highlightedRecordId.value = recordId || "";
+  if (recordId) {
+    highlightTimer = setTimeout(() => {
+      highlightedRecordId.value = "";
+      highlightTimer = undefined;
+    }, 3600);
+  }
+};
+
+const handleTrayPaste = async () => {
+  drawerOpen.value = false;
+  settingsOpen.value = false;
+  lifecycleModalMode.value = null;
+  currentView.value = "home";
+  const result = await pasteLinkFromTray({
+    getInput: () => url.value,
+    setInput: (value) => {
+      parseError.value = "";
+      url.value = value;
+    },
+    markHandledText: (text) => markManualInput(text),
+    wasRecentlyAutoFilled,
+  });
+  if (result.message) {
+    showFeedbackNotice(result.message);
+  }
+};
+
+const handleLifecycleEvent = (ev: LifecycleEvent) => {
+  switch (ev.action) {
+    case "open-home":
+      drawerOpen.value = false;
+      settingsOpen.value = false;
+      currentView.value = "home";
+      break;
+    case "tray-paste":
+      void handleTrayPaste();
+      break;
+    case "open-downloads":
+      focusDownloadRecord();
+      break;
+    case "open-download":
+      focusDownloadRecord(ev.recordId);
+      break;
+    case "open-settings":
+      settingsOpen.value = true;
+      break;
+    case "prompt-close":
+      if (typeof ev.trayAvailable === "boolean") trayAvailable.value = ev.trayAvailable;
+      lifecycleModalActiveDownload.value = Boolean(ev.activeDownload || isDownloading.value);
+      lifecycleModalBusy.value = false;
+      lifecycleModalMode.value = "close";
+      break;
+    case "prompt-quit-downloading":
+      if (typeof ev.trayAvailable === "boolean") trayAvailable.value = ev.trayAvailable;
+      lifecycleModalActiveDownload.value = true;
+      lifecycleModalBusy.value = false;
+      lifecycleModalMode.value = "quit-downloading";
+      break;
+    case "window-hidden":
+      lifecycleModalMode.value = null;
+      markWindowHidden();
+      break;
+  }
+};
+
+const handleCloseModalHide = async (remember: boolean) => {
+  if (remember) {
+    setCloseBehavior("tray");
+  }
+  lifecycleModalMode.value = null;
+  if (!isMyGo()) return;
+  if (remember) {
+    await syncLifecyclePrefs();
+  }
+  await DesktopService.hideToTray().catch(() => {});
+};
+
+const handleCloseModalQuit = async (remember: boolean) => {
+  if (remember) {
+    setCloseBehavior("quit");
+  }
+  lifecycleModalMode.value = null;
+  if (!isMyGo()) return;
+  if (remember) {
+    await syncLifecyclePrefs();
+  }
+  await DesktopService.requestQuit().catch(() => {});
+};
+
+const handleForceQuit = async () => {
+  if (!isMyGo()) {
+    lifecycleModalMode.value = null;
+    return;
+  }
+  lifecycleModalBusy.value = true;
+  try {
+    await DesktopService.confirmForceQuit();
+  } catch {
+    lifecycleModalBusy.value = false;
+  }
+};
+
+watch(
+  () => [
+    preferences.value.closeBehavior,
+    preferences.value.downloadNotifications,
+    preferences.value.downloadDirectory,
+  ],
+  () => {
+    void syncLifecyclePrefs();
+  },
+);
+
+watch([currentView, drawerOpen], () => {
+  syncViewContext();
+});
+
+let offLifecycle: (() => void) | undefined;
+
+onMounted(() => {
+  if (!isMyGo()) return;
+  offLifecycle = events.lifecycle.on(handleLifecycleEvent);
+  void syncLifecyclePrefs();
+  syncViewContext();
+  void DesktopService.getLifecycleState()
+    .then((state) => {
+      trayAvailable.value = state.trayAvailable;
+      notificationsSupported.value = state.notificationsSupported;
+    })
+    .catch(() => {});
+});
+
+onUnmounted(() => {
+  offLifecycle?.();
+  if (highlightTimer !== undefined) {
+    clearTimeout(highlightTimer);
+    highlightTimer = undefined;
+  }
 });
 
 const handleToggleAutoDetectClipboard = (enabled: boolean) => {
@@ -288,6 +480,16 @@ const handleUnlock = () => {
     @cancel="logoutTarget = undefined; logoutError = ''" @confirm="confirmLogout"
   />
   <RecycleConfirmation :confirmation="recycleConfirmation" :busy="isRemoving" :error="managementError" @cancel="recycleConfirmation = undefined" @confirm="confirmRecycle" />
+  <LifecycleModal
+    :mode="lifecycleModalMode"
+    :activeDownload="lifecycleModalActiveDownload"
+    :trayAvailable="trayAvailable"
+    :busy="lifecycleModalBusy"
+    @cancel="lifecycleModalMode = null"
+    @hideToTray="handleCloseModalHide"
+    @quitApp="handleCloseModalQuit"
+    @confirmForceQuit="handleForceQuit"
+  />
 
   <div class="app-container" :class="{ 'app-container--downloads': currentView === 'downloads' }">
     <template v-if="currentView === 'home'">
@@ -339,6 +541,7 @@ const handleUnlock = () => {
         :cards="cards"
         :busy="isDownloading || isRemoving"
         :error="downloadError || (recycleConfirmation ? '' : managementError)"
+        :highlightRecordId="highlightedRecordId"
         @action="act"
         @cancel="doCancel"
         @back="currentView = 'home'"
@@ -366,10 +569,16 @@ const handleUnlock = () => {
       @update:downloadDirectory="setDownloadDirectory"
       :defaultAudioFormat="preferences.defaultAudioFormat"
       :autoDetectClipboard="preferences.autoDetectClipboard"
+      :closeBehavior="preferences.closeBehavior"
+      :downloadNotifications="preferences.downloadNotifications"
+      :trayAvailable="trayAvailable"
+      :notificationsSupported="notificationsSupported"
       @close="settingsOpen = false"
       @update:theme="setTheme"
       @update:defaultAudioFormat="setDefaultAudioFormat"
       @update:autoDetectClipboard="handleToggleAutoDetectClipboard"
+      @update:closeBehavior="setCloseBehavior"
+      @update:downloadNotifications="setDownloadNotifications"
     />
 
     <!-- Resource Selection Modal -->

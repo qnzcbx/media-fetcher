@@ -4,17 +4,34 @@ import BaseSheet from "../common/BaseSheet.vue";
 import DownloadDirectorySetting from "./DownloadDirectorySetting.vue";
 import RuntimeStatusSection from "./RuntimeStatusSection.vue";
 import ThemeSelector from "./ThemeSelector.vue";
-import type { AudioFormat, ThemePreference } from "../../utils/preferences";
+import type { AudioFormat, CloseBehavior, ThemePreference } from "../../utils/preferences";
 
 const AUDIO_FORMATS: AudioFormat[] = ["original", "m4a", "mp3"];
+const CLOSE_BEHAVIORS: { value: CloseBehavior; label: string }[] = [
+  { value: "tray", label: "隐藏至托盘" },
+  { value: "quit", label: "退出应用" },
+  { value: "ask", label: "每次询问" },
+];
 
-defineProps<{
-  open: boolean;
-  downloadDirectory: string;
-  theme: ThemePreference;
-  defaultAudioFormat: AudioFormat;
-  autoDetectClipboard: boolean;
-}>();
+withDefaults(
+  defineProps<{
+    open: boolean;
+    downloadDirectory: string;
+    theme: ThemePreference;
+    defaultAudioFormat: AudioFormat;
+    autoDetectClipboard: boolean;
+    closeBehavior?: CloseBehavior;
+    downloadNotifications?: boolean;
+    trayAvailable?: boolean;
+    notificationsSupported?: boolean;
+  }>(),
+  {
+    closeBehavior: "ask",
+    downloadNotifications: true,
+    trayAvailable: true,
+    notificationsSupported: true,
+  },
+);
 
 const emit = defineEmits<{
   (e: "close"): void;
@@ -22,6 +39,8 @@ const emit = defineEmits<{
   (e: "update:theme", value: ThemePreference): void;
   (e: "update:defaultAudioFormat", value: AudioFormat): void;
   (e: "update:autoDetectClipboard", value: boolean): void;
+  (e: "update:closeBehavior", value: CloseBehavior): void;
+  (e: "update:downloadNotifications", value: boolean): void;
 }>();
 </script>
 
@@ -77,22 +96,69 @@ const emit = defineEmits<{
       <div class="settings-divider"></div>
 
       <section class="settings-section">
-        <h3>剪贴板</h3>
-        <div class="toggle-row">
-          <div class="toggle-copy">
-            <span class="toggle-title">自动识别剪贴板链接</span>
+        <h3>常规</h3>
+
+        <div class="general-group">
+          <div class="setting-field">
+            <span class="toggle-title">关闭主窗口时</span>
+            <div class="close-behavior-segments media-parameter-segments" role="group" aria-label="关闭主窗口时">
+              <button
+                v-for="option in CLOSE_BEHAVIORS"
+                :key="option.value"
+                type="button"
+                class="segmented-option"
+                :aria-pressed="closeBehavior === option.value"
+                :disabled="option.value === 'tray' && !trayAvailable"
+                @click="emit('update:closeBehavior', option.value)"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+            <p v-if="!trayAvailable" class="setting-hint">
+              当前系统托盘不可用，关闭主窗口将直接退出应用。
+            </p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            class="toggle-switch"
-            :class="{ 'toggle-switch--on': autoDetectClipboard }"
-            :aria-checked="autoDetectClipboard"
-            aria-label="自动识别剪贴板链接"
-            @click="emit('update:autoDetectClipboard', !autoDetectClipboard)"
-          >
-            <span class="toggle-thumb"></span>
-          </button>
+
+          <div class="toggle-row">
+            <div class="toggle-copy">
+              <span class="toggle-title">自动识别剪贴板链接</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              class="toggle-switch"
+              :class="{ 'toggle-switch--on': autoDetectClipboard }"
+              :aria-checked="autoDetectClipboard"
+              aria-label="自动识别剪贴板链接"
+              @click="emit('update:autoDetectClipboard', !autoDetectClipboard)"
+            >
+              <span class="toggle-thumb"></span>
+            </button>
+          </div>
+
+          <div class="toggle-row">
+            <div class="toggle-copy">
+              <span class="toggle-title">下载完成通知</span>
+              <span class="toggle-desc">
+                {{
+                  notificationsSupported
+                    ? "窗口在后台时，任务完成后发送系统通知"
+                    : "当前系统环境不支持原生通知"
+                }}
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              class="toggle-switch"
+              :class="{ 'toggle-switch--on': downloadNotifications }"
+              :aria-checked="downloadNotifications"
+              aria-label="下载完成通知"
+              @click="emit('update:downloadNotifications', !downloadNotifications)"
+            >
+              <span class="toggle-thumb"></span>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -160,6 +226,47 @@ const emit = defineEmits<{
   height: 1px;
   margin: 24px 0;
   background: var(--border);
+}
+
+.general-group {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.setting-field {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.close-behavior-segments {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+
+.close-behavior-segments .segmented-option {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.close-behavior-segments .segmented-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.setting-hint,
+.toggle-desc {
+  display: block;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-sub);
+}
+
+.toggle-desc {
+  margin-top: 3px;
 }
 
 .toggle-row {

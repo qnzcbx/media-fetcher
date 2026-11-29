@@ -26,6 +26,7 @@ export const useSmartClipboard = (params: UseSmartClipboardParams) => {
         : document.visibilityState !== "hidden",
   );
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastAutoFilled = { url: "", at: 0 };
 
   const clearAutoFillNotice = () => {
     autoFillNotice.value = "";
@@ -35,14 +36,24 @@ export const useSmartClipboard = (params: UseSmartClipboardParams) => {
     }
   };
 
-  const showAutoFillNotice = () => {
+  const showFeedbackNotice = (message: string) => {
     clearAutoFillNotice();
-    autoFillNotice.value = "已识别剪贴板中的链接";
+    autoFillNotice.value = message;
     noticeTimer = setTimeout(() => {
       autoFillNotice.value = "";
       noticeTimer = undefined;
     }, 3600);
   };
+
+  const showAutoFillNotice = (filledUrl: string) => {
+    lastAutoFilled = { url: filledUrl, at: Date.now() };
+    showFeedbackNotice("已识别剪贴板中的链接");
+  };
+
+  const wasRecentlyAutoFilled = (currentInput: string) =>
+    Boolean(lastAutoFilled.url) &&
+    currentInput.trim() === lastAutoFilled.url &&
+    Date.now() - lastAutoFilled.at < 1500;
 
   const controller = createSmartClipboardController({
     isEnabled: () => params.autoDetectEnabled.value,
@@ -56,19 +67,26 @@ export const useSmartClipboard = (params: UseSmartClipboardParams) => {
     },
     readClipboard: () => readClipboardText(),
     getSignalState: isMyGo() ? () => DesktopService.getClipboardSignalState() : undefined,
-    onAutoFilled: () => showAutoFillNotice(),
+    onAutoFilled: (filledUrl) => showAutoFillNotice(filledUrl),
   });
 
   const triggerCheck = (trigger: AutoDetectTrigger, signal?: FocusTriggerSignal) => {
     void controller.check(trigger, signal);
   };
 
+  const markWindowHidden = () => {
+    isForeground.value = false;
+    controller.invalidate();
+  };
+
   const markUserCleared = () => {
+    lastAutoFilled = { url: "", at: 0 };
     clearAutoFillNotice();
     controller.markUserCleared();
   };
 
   const markManualInput = (text: string) => {
+    lastAutoFilled = { url: "", at: 0 };
     clearAutoFillNotice();
     controller.markHandledText(text);
   };
@@ -165,7 +183,10 @@ export const useSmartClipboard = (params: UseSmartClipboardParams) => {
   return {
     autoFillNotice,
     clearAutoFillNotice,
+    showFeedbackNotice,
+    wasRecentlyAutoFilled,
     triggerCheck,
+    markWindowHidden,
     markUserCleared,
     markManualInput,
   };

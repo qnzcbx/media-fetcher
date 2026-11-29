@@ -79,6 +79,10 @@ try {
         }
         if (Test-Path -LiteralPath (Join-Path $Root 'frontend\test\clipboard.test.mjs')) {
           & pnpm run test:clipboard
+          if ($LASTEXITCODE -ne 0) { return }
+        }
+        if (Test-Path -LiteralPath (Join-Path $Root 'frontend\test\lifecycle.test.mjs')) {
+          & pnpm run test:lifecycle
         }
       }
     } finally {

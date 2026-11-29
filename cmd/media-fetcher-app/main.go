@@ -2,22 +2,31 @@ package main
 
 import (
 	"log"
+	"os"
 
 	"github.com/egoist/mygo"
 	"media-fetcher/internal/desktop"
 )
 
 func main() {
+	if os.Getenv("MEDIA_FETCHER_ALLOW_MULTI_INSTANCE") != "1" && !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+
 	svc, err := desktop.NewDesktopService()
 	if err != nil {
 		log.Fatalf("Failed to start desktop service: %v", err)
 	}
 
 	mygo.Bind(svc)
+	svc.RegisterAppLifecycleHooks()
+	mygo.App.OnSecondInstance(func([]string, string) {
+		svc.ShowMainWindow()
+	})
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           "MFetch",
+			Title:           desktop.AppDisplayName,
 			Width:           960,
 			Height:          680,
 			MinWidth:        800,
@@ -27,6 +36,9 @@ func main() {
 			URL:             "/",
 		})
 		svc.SetWindow(win)
+		if err := svc.InitTray(); err != nil {
+			log.Printf("System tray unavailable: %v", err)
+		}
 	})
 
 	if err := mygo.App.Run(); err != nil {

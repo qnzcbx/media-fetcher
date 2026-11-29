@@ -5,6 +5,7 @@ import {
   parsePreferences,
   resolveTheme,
   type AudioFormat,
+  type CloseBehavior,
   type Preferences,
   type ResolvedTheme,
   type ThemePreference,
@@ -91,9 +92,25 @@ export const usePreferences = () => {
     };
   };
 
+  const setCloseBehavior = (closeBehavior: CloseBehavior) => {
+    preferences.value = {
+      ...preferences.value,
+      closeBehavior,
+    };
+  };
+
+  const setDownloadNotifications = (downloadNotifications: boolean) => {
+    preferences.value = {
+      ...preferences.value,
+      downloadNotifications,
+    };
+  };
+
   return {
     setDownloadDirectory,
     setAutoDetectClipboard,
+    setCloseBehavior,
+    setDownloadNotifications,
     preferences,
     resolvedTheme,
     setTheme,
