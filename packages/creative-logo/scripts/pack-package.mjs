@@ -23,15 +23,17 @@ const PKG_README = `# ${PKG_NAME}
 
 框架无关的 Media Fetcher（MFetch）动态品牌字标正式组件包（v${PKG_VERSION}）。
 
-## 包含作品（7 件）
+## 包含作品（9 件）
 
-1. \`film-projector\` — 电影放映机（持续静息）
+1. \`film-projector\` — 电影放映机（V2-A 暖光精工，持续静息）
 2. \`media-fishing\` — 媒体捕捞者（持续静息）
 3. \`mechanical-logo\` — 机械字标（持续静息）
 4. \`handwriting\` — 花体书写（单次入场完笔停帧）
 5. \`botanical-logo\` — 草木成字（单次入场完笔停帧）
 6. \`split-flap\` — 机械翻页牌（单次入场完笔停帧）
 7. \`signal-capture\` — 声波捕获（单次入场完笔停帧）
+8. \`darkroom-print\` — 暗房显影（单次入场完笔停帧）
+9. \`origami-courier\` — 折纸信使（单次入场完笔停帧）
 
 ## 公开接口
 

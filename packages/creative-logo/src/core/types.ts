@@ -13,7 +13,9 @@ export type ArtworkId =
   | "handwriting"
   | "botanical-logo"
   | "split-flap"
-  | "signal-capture";
+  | "signal-capture"
+  | "darkroom-print"
+  | "origami-courier";
 
 export interface Point2D {
   readonly x: number;

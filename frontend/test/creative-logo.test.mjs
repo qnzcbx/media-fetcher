@@ -13,9 +13,12 @@ try {
   const pkg = await vite.ssrLoadModule("@mfetch/creative-logo");
   const logoUtils = await vite.ssrLoadModule("/src/utils/creativeLogo.ts");
 
-  // 1. 正式包导出与 7 件作品元数据核对
-  assert.equal(pkg.ARTWORK_CATALOG.length, 7);
+  // 1. 正式包导出与全部作品元数据核对（动态扩展，不硬编码作品数量）
+  const totalArtworks = pkg.ARTWORK_CATALOG.length;
+  assert.equal(totalArtworks, 9);
   assert.deepEqual(pkg.ARTWORK_IDS, logoUtils.CREATIVE_LOGO_IDS);
+  assert.ok(pkg.ARTWORK_IDS.includes("darkroom-print"));
+  assert.ok(pkg.ARTWORK_IDS.includes("origami-courier"));
   for (const id of logoUtils.CREATIVE_LOGO_IDS) {
     assert.equal(pkg.isValidArtworkId(id), true);
     const instance = pkg.createArtworkById(id);
@@ -36,7 +39,7 @@ try {
   }
   assert.equal(pkg.isValidArtworkId("unknown-id"), false);
 
-  // 2. 每日轮换：同一本地自然日不同时间点完全稳定；连续 7 天覆盖全部 7 件作品且按 7 日周期循环
+  // 2. 每日轮换：同一本地自然日不同时间点完全稳定；连续 N 天覆盖全部 N 件作品且按 N 日周期循环
   const morning = new Date(2026, 10, 29, 0, 5, 0);
   const afternoon = new Date(2026, 10, 29, 14, 30, 0);
   const night = new Date(2026, 10, 29, 23, 59, 59);
@@ -44,15 +47,15 @@ try {
   assert.equal(logoUtils.pickDailyArtworkId(morning), logoUtils.pickDailyArtworkId(afternoon));
   assert.equal(logoUtils.pickDailyArtworkId(morning), logoUtils.pickDailyArtworkId(night));
 
-  const seenSevenDays = new Set();
+  const seenCycleDays = new Set();
   const baseDay = new Date(2026, 10, 29, 12, 0, 0);
-  for (let offset = 0; offset < 7; offset++) {
+  for (let offset = 0; offset < totalArtworks; offset++) {
     const d = new Date(baseDay.getFullYear(), baseDay.getMonth(), baseDay.getDate() + offset, 12, 0, 0);
-    seenSevenDays.add(logoUtils.pickDailyArtworkId(d));
+    seenCycleDays.add(logoUtils.pickDailyArtworkId(d));
   }
-  assert.equal(seenSevenDays.size, 7, "7 consecutive local days must visit all 7 artworks");
-  const day7 = new Date(baseDay.getFullYear(), baseDay.getMonth(), baseDay.getDate() + 7, 12, 0, 0);
-  assert.equal(logoUtils.pickDailyArtworkId(day7), logoUtils.pickDailyArtworkId(baseDay));
+  assert.equal(seenCycleDays.size, totalArtworks, "N consecutive local days must visit all artworks");
+  const nextCycleStart = new Date(baseDay.getFullYear(), baseDay.getMonth(), baseDay.getDate() + totalArtworks, 12, 0, 0);
+  assert.equal(logoUtils.pickDailyArtworkId(nextCycleStart), logoUtils.pickDailyArtworkId(baseDay));
 
   // 3. 跨日更新验证
   const nextDay = new Date(2026, 10, 30, 0, 1, 0);
@@ -60,7 +63,7 @@ try {
 
   // 4. 每次启动随机边界与确定性验证
   assert.equal(logoUtils.pickRandomArtworkId(() => 0), logoUtils.CREATIVE_LOGO_IDS[0]);
-  assert.equal(logoUtils.pickRandomArtworkId(() => 0.9999), logoUtils.CREATIVE_LOGO_IDS[6]);
+  assert.equal(logoUtils.pickRandomArtworkId(() => 0.9999), logoUtils.CREATIVE_LOGO_IDS[totalArtworks - 1]);
   assert.equal(logoUtils.pickRandomArtworkId(() => Number.NaN), logoUtils.CREATIVE_LOGO_IDS[0]);
 
   // 5. 四种展示模式解析及异常 ID 安全回退

@@ -88,6 +88,16 @@ try {
   }
   assert.deepEqual(normalizePreferences({ ...custom, downloadDirectory: "" }), { ...custom, downloadDirectory: "" });
 
+  // 新增作品 ID（darkroom-print / origami-courier）持久化校验
+  assert.equal(
+    normalizePreferences({ creativeLogoMode: "fixed", creativeLogoArtwork: "darkroom-print" }).creativeLogoArtwork,
+    "darkroom-print",
+  );
+  assert.equal(
+    normalizePreferences({ creativeLogoMode: "fixed", creativeLogoArtwork: "origami-courier" }).creativeLogoArtwork,
+    "origami-courier",
+  );
+
   // Light / Dark / System 解析：System 跟随系统，手动模式不受系统影响。
   assert.equal(resolveTheme("light", true), "light");
   assert.equal(resolveTheme("dark", false), "dark");

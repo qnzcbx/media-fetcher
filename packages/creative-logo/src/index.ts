@@ -66,6 +66,20 @@ import {
   type SignalStrokeSample,
   type SignalWordmarkSkeleton,
 } from "./artworks/signal-capture";
+import { createDarkroomPrintArtwork } from "./artworks/darkroom-print";
+import { createOrigamiCourierArtwork } from "./artworks/origami-courier";
+import {
+  ORIGAMI_FLIGHT_PATH_D,
+  ORIGAMI_GLYPHS,
+  buildOrigamiWordLayout,
+  evaluateOrigamiLetterAt,
+  sampleOrigamiFlight,
+  type FlightSample,
+  type OrigamiGlyphDef,
+  type OrigamiLetterSpec,
+  type OrigamiSegmentPose,
+  type OrigamiSegmentSpec,
+} from "./artworks/origami-courier/math";
 import type { ArtworkCatalogItem, ArtworkId, ArtworkInstance } from "./core/types";
 
 export {
@@ -76,6 +90,8 @@ export {
   createBotanicalLogoArtwork,
   createSplitFlapArtwork,
   createSignalCaptureArtwork,
+  createDarkroomPrintArtwork,
+  createOrigamiCourierArtwork,
   MECHANICAL_CONFIG,
   solveMechanicalKinematics,
   compileBotanicalModel,
@@ -88,6 +104,11 @@ export {
   buildSignalStrandPoints,
   evaluateFreeWavePoint,
   pointsToSvgPath,
+  ORIGAMI_FLIGHT_PATH_D,
+  ORIGAMI_GLYPHS,
+  buildOrigamiWordLayout,
+  evaluateOrigamiLetterAt,
+  sampleOrigamiFlight,
 };
 export type {
   MechanicalKinematicsState,
@@ -102,6 +123,11 @@ export type {
   SignalStrokeDef,
   SignalStrokeSample,
   SignalWordmarkSkeleton,
+  FlightSample,
+  OrigamiGlyphDef,
+  OrigamiLetterSpec,
+  OrigamiSegmentPose,
+  OrigamiSegmentSpec,
 };
 
 export const ARTWORK_CATALOG: readonly ArtworkCatalogItem[] = [
@@ -160,6 +186,22 @@ export const ARTWORK_CATALOG: readonly ArtworkCatalogItem[] = [
     zh: "声波捕获",
     hint: "点击字标射入一束穿行信号脉冲扰动字形；重播则从自由波形重新折叠成字",
     factory: createSignalCaptureArtwork,
+  },
+  {
+    id: "darkroom-print",
+    num: "08",
+    title: "Darkroom Print",
+    zh: "暗房显影",
+    hint: "点击相机或相纸触发重新闪光拍摄、侧向吐片与多区域显影（显影完成后自动停帧）",
+    factory: createDarkroomPrintArtwork,
+  },
+  {
+    id: "origami-courier",
+    num: "09",
+    title: "Origami Courier",
+    zh: "折纸信使",
+    hint: "点击字标重新起飞纸飞机并沿折痕展开程序化纸带字标（停驻后自动停帧）",
+    factory: createOrigamiCourierArtwork,
   },
 ] as const;
 

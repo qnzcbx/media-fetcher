@@ -9,7 +9,7 @@ export interface CreativeLogoOption {
   readonly idleKind: "continuous" | "static-after-entrance";
 }
 
-/** 正式首页可用的 7 个稳定作品 ID 与中文名称（不依赖数组下标持久化） */
+/** 正式首页可用的稳定作品 ID 与中文名称（不依赖数组下标持久化） */
 export const CREATIVE_LOGO_OPTIONS: readonly CreativeLogoOption[] = [
   { id: "film-projector", label: "电影放映机", idleKind: "continuous" },
   { id: "media-fishing", label: "媒体捕捞者", idleKind: "continuous" },
@@ -18,6 +18,8 @@ export const CREATIVE_LOGO_OPTIONS: readonly CreativeLogoOption[] = [
   { id: "botanical-logo", label: "草木成字", idleKind: "static-after-entrance" },
   { id: "split-flap", label: "机械翻页牌", idleKind: "static-after-entrance" },
   { id: "signal-capture", label: "声波捕获", idleKind: "static-after-entrance" },
+  { id: "darkroom-print", label: "暗房显影", idleKind: "static-after-entrance" },
+  { id: "origami-courier", label: "折纸信使", idleKind: "static-after-entrance" },
 ] as const;
 
 export const CREATIVE_LOGO_IDS: readonly CreativeLogoArtworkId[] = CREATIVE_LOGO_OPTIONS.map(
@@ -52,7 +54,7 @@ export const getLocalDateKey = (date: Date = new Date()): string => {
 };
 
 /**
- * 基于用户本地自然日的确定性 7 日循环映射。
+ * 基于用户本地自然日的确定性作品轮换映射（周期自动随正式作品数量扩展）。
  * 使用 Date.UTC(year, month, day) 计算整数日序，免疫夏令时 23/25 小时边界偏移。
  */
 export const pickDailyArtworkId = (date: Date = new Date()): CreativeLogoArtworkId => {

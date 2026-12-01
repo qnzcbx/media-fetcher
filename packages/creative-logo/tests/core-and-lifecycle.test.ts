@@ -8,6 +8,7 @@ import {
   buildGearOutlinePath,
   buildSignalWordmarkSkeleton,
   buildSplitFlapSchedules,
+  buildOrigamiWordLayout,
   compileBotanicalModel,
   computeGearCenterDistance,
   computeLogoAnchors,
@@ -15,11 +16,16 @@ import {
   computeSplitFlapSlots,
   createArtworkLifecycle,
   createBotanicalLogoArtwork,
+  createDarkroomPrintArtwork,
+  createFilmProjectorArtwork,
   createHandwritingArtwork,
   createMechanicalLogoArtwork,
+  createOrigamiCourierArtwork,
   createSignalCaptureArtwork,
   createSplitFlapArtwork,
+  evaluateOrigamiLetterAt,
   evaluateSplitFlapModule,
+  sampleOrigamiFlight,
   solveHorizontalSliderCrank,
   solveMechanicalKinematics,
   solveVerticalSliderCrank,
@@ -463,7 +469,7 @@ describe("四件作品生命周期隔离、确定性 renderAt 与销毁防泄漏
 
   it("05 Botanical Logo 植物拓扑依赖、双种子时序、零悬空叶片与单次生长停帧策略全校验", () => {
     const model = compileBotanicalModel();
-    expect(ARTWORK_CATALOG.length).toBe(7);
+    expect(ARTWORK_CATALOG.length).toBe(9);
     expect(model.seeds.length).toBe(2);
     expect(model.branches.length).toBeGreaterThanOrEqual(24);
     expect(model.leaves.length).toBeGreaterThanOrEqual(18);
@@ -802,6 +808,158 @@ describe("四件作品生命周期隔离、确定性 renderAt 与销毁防泄漏
       expect(activeRafs.size).toBe(0);
     } finally {
       host.remove();
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
+  });
+
+  it("01 Film Projector V2-A、08 Darkroom Print 与 09 Origami Courier 多实例 ID 隔离、几何保真与生命周期停帧全校验", () => {
+    let nextRafId = 1;
+    const activeRafs = new Map<number, FrameRequestCallback>();
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++;
+      activeRafs.set(id, cb);
+      return id;
+    });
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      activeRafs.delete(id);
+    });
+    const flushFrame = (nowMs: number): void => {
+      const entries = [...activeRafs.entries()];
+      activeRafs.clear();
+      for (const [, cb] of entries) cb(nowMs);
+    };
+
+    const hostA = document.createElement("div");
+    const hostB = document.createElement("div");
+    document.body.append(hostA, hostB);
+
+    try {
+      // 1. 01 Film Projector V2-A：双实例 defs ID 隔离、连续静息、Quiet/Suspended 停 RAF
+      const fpA = createFilmProjectorArtwork();
+      const fpB = createFilmProjectorArtwork();
+      expect(fpA.id).toBe("film-projector");
+      expect(fpA.policy.idleMode).toBe("continuous");
+      fpA.mount(hostA, { theme: "light", width: 600, autoplay: true });
+      fpB.mount(hostB, { theme: "dark", width: 432, autoplay: false });
+      const fpGradA = hostA.querySelector("linearGradient")?.id;
+      const fpGradB = hostB.querySelector("linearGradient")?.id;
+      expect(fpGradA).toBeTruthy();
+      expect(fpGradB).toBeTruthy();
+      expect(fpGradA).not.toBe(fpGradB);
+      expect(hostA.querySelectorAll(".cinema-reel").length).toBe(2);
+      fpA.setQuiet(true);
+      expect(fpA.getState().rafActive).toBe(false);
+      fpA.setQuiet(false);
+      expect(fpA.getState().rafActive).toBe(true);
+      fpA.suspend();
+      expect(fpA.getState().rafActive).toBe(false);
+      fpA.destroy();
+      fpB.destroy();
+      expect(activeRafs.size).toBe(0);
+
+      // 2. 08 Darkroom Print：114 局部显影斑块、多实例 ID 隔离、完成后卸载显影滤镜并停 RAF、点击平滑重拍
+      const dpA = createDarkroomPrintArtwork();
+      const dpB = createDarkroomPrintArtwork();
+      expect(dpA.id).toBe("darkroom-print");
+      expect(dpA.policy.idleMode).toBe("static-after-entrance");
+      expect(dpA.policy.defaultLoop).toBe(false);
+      dpA.mount(hostA, { theme: "light", width: 600, autoplay: true });
+      dpB.mount(hostB, { theme: "dark", width: 432, autoplay: false });
+      expect(hostA.querySelector("mask")?.id).not.toBe(hostB.querySelector("mask")?.id);
+      expect(hostA.querySelectorAll("mask rect").length).toBeGreaterThanOrEqual(115);
+
+      // 显影中挂载 mask & filter
+      dpA.renderAt(2.5, { phase: "entrance", theme: "light" });
+      const latent = hostA.querySelector(".darkroom-latent");
+      expect(latent?.getAttribute("mask")).toContain("developMask");
+      expect(latent?.getAttribute("filter")).toContain("devblur");
+
+      // 完整跑完入场（5.5s）后进入 idle、停 RAF 且卸载显影滤镜
+      dpA.replay();
+      let now = 1000;
+      flushFrame(now);
+      for (let i = 0; i < 120; i++) {
+        now += 50;
+        flushFrame(now);
+      }
+      expect(dpA.getState().phase).toBe("idle");
+      expect(dpA.getState().rafActive).toBe(false);
+      expect(activeRafs.size).toBe(0);
+      expect(latent?.hasAttribute("mask")).toBe(false);
+      expect(latent?.hasAttribute("filter")).toBe(false);
+
+      // 切主题与尺寸不重播
+      const dpRafBefore = rafSpy.mock.calls.length;
+      dpA.setTheme("dark");
+      dpA.setSize(280);
+      expect(dpA.getState().rafActive).toBe(false);
+      expect(rafSpy.mock.calls.length).toBe(dpRafBefore);
+
+      // 点击触发带平滑过渡的重新拍摄（interaction）并在结束后再次停 RAF
+      hostA.querySelector("svg")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(dpA.getState().phase).toBe("interaction");
+      expect(dpA.getState().rafActive).toBe(true);
+      for (let i = 0; i < 130; i++) {
+        now += 50;
+        flushFrame(now);
+      }
+      expect(dpA.getState().phase).toBe("idle");
+      expect(dpA.getState().rafActive).toBe(false);
+      dpA.destroy();
+      dpB.destroy();
+
+      // 3. 09 Origami Courier：程序化纸带字形几何连续性、纸飞机终点停驻与单次停帧
+      const layout = buildOrigamiWordLayout("MEDIA FETCHER");
+      expect(layout.length).toBe(12);
+      // 校验同一笔画相邻纸带段在展开全过程共享精确折痕边（0.00px 裂缝）
+      for (const letter of layout) {
+        const posesMid = evaluateOrigamiLetterAt(letter, 2.2);
+        for (let i = 1; i < letter.parts.length; i++) {
+          if (letter.parts[i]!.k > 0) {
+            const prevEnd = posesMid[i - 1]!.endEdge;
+            const curStartA = posesMid[i]!.hingeA;
+            const curStartB = posesMid[i]!.hingeB;
+            expect(Math.hypot(curStartA[0] - prevEnd[0][0], curStartA[1] - prevEnd[0][1])).toBeLessThan(1e-6);
+            expect(Math.hypot(curStartB[0] - prevEnd[1][0], curStartB[1] - prevEnd[1][1])).toBeLessThan(1e-6);
+          }
+        }
+      }
+      const endSample = sampleOrigamiFlight(1);
+      expect(endSample.x).toBeCloseTo(538, 1);
+      expect(endSample.y).toBeCloseTo(42, 1);
+
+      const oc = createOrigamiCourierArtwork();
+      expect(oc.id).toBe("origami-courier");
+      expect(oc.policy.idleMode).toBe("static-after-entrance");
+      expect(oc.policy.defaultLoop).toBe(false);
+      oc.mount(hostA, { theme: "light", width: 600, autoplay: true });
+      expect(hostA.querySelectorAll(".origami-letter").length).toBe(12);
+
+      flushFrame(now);
+      for (let i = 0; i < 110; i++) {
+        now += 50;
+        flushFrame(now);
+      }
+      expect(oc.getState().phase).toBe("idle");
+      expect(oc.getState().rafActive).toBe(false);
+      expect(activeRafs.size).toBe(0);
+
+      // 切主题与尺寸不重播，点击重新起飞展开
+      const ocRafBefore = rafSpy.mock.calls.length;
+      oc.setTheme("dark");
+      oc.setSize(432);
+      expect(oc.getState().rafActive).toBe(false);
+      expect(rafSpy.mock.calls.length).toBe(ocRafBefore);
+
+      hostA.querySelector("svg")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(oc.getState().phase).toBe("entrance");
+      expect(oc.getState().rafActive).toBe(true);
+      oc.destroy();
+      expect(activeRafs.size).toBe(0);
+    } finally {
+      hostA.remove();
+      hostB.remove();
       rafSpy.mockRestore();
       cancelSpy.mockRestore();
     }
