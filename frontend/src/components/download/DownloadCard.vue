@@ -85,7 +85,7 @@ const pick = (action: string) => {
         :aria-label="sourceBrand.name"
       >
         <BrandIcon :name="sourceBrand.id" :size="15" variant="mono" />
-        <span class="source-badge__label" aria-hidden="true">{{ sourceBrand.name }}</span>
+        <span class="source-badge__label" aria-hidden="true">{{ sourceBrand.name }}{{ card.animated ? " · GIF 动图" : "" }}</span>
       </span>
       <Music
         v-if="card.kind === 'audio' && card.status === 'done'"

@@ -67,6 +67,7 @@ export interface DownloadFileState {
 }
 
 export interface DownloadParams {
+  ProgressiveKey: string;
   Mode: string;
   AudioFormat: string;
   PreviewURLs: string[];
@@ -84,6 +85,7 @@ export interface DownloadParams {
 }
 
 export interface DownloadRecord {
+  animated?: boolean;
   fileIdentity?: string;
   durationSeconds?: number;
   format?: string;
@@ -143,6 +145,8 @@ export interface LifecycleState {
 
 /** MediaInfoResponse 发送给前端的媒体信息响应结构体 */
 export interface MediaInfoResponse {
+  durationSeconds: number;
+  progressiveStreams: VideoStream[];
   episodes: Episode[];
   sourceUrl: string;
   seasonTitle: string;
@@ -215,6 +219,8 @@ export interface SafeAccount {
 }
 
 export interface VideoStream {
+  has_audio?: boolean;
+  animated?: boolean;
   frame_rate?: string;
   dynamic_range?: string;
   mime_type?: string;

@@ -20,6 +20,7 @@ import (
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bilibili"
 	"media-fetcher/core/extractor/lofter"
+	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/core/extractor/youtube"
 	coreruntime "media-fetcher/core/runtime"
 	"media-fetcher/pkg/fsutil"
@@ -78,6 +79,7 @@ func getRegistry(credService *auth.CredentialService) *extractor.Registry {
 	reg := extractor.NewRegistry()
 	reg.Register(bilibili.New(credService))
 	reg.Register(youtube.New())
+	reg.Register(twitter.New(credService))
 	reg.Register(lofter.New(credService))
 	return reg
 }
@@ -129,6 +131,15 @@ func handleExtract(args []string) {
 		fmt.Printf("作者: %s\n", media.Author)
 	}
 	fmt.Printf("模式: 匿名=%v (使用账号: %s)\n", media.IsAnonymous, media.UsedAccountID)
+
+	for i, ep := range media.Episodes {
+		if media.SiteID == "twitter" {
+			fmt.Printf("  媒体 [%d] %s\n", i+1, ep.Title)
+		}
+	}
+	for i, f := range media.ProgressiveStreams {
+		fmt.Printf("  直连 MP4 [%d] %s (%s，音轨 %t，动图 %t，%d 字节)\n", i, f.QualityLabel, f.Codec, f.HasAudio, f.Animated, f.Size)
+	}
 
 	if len(media.VideoStreams) > 0 {
 		fmt.Printf("\n可用视频流 (%d 条):\n", len(media.VideoStreams))
@@ -281,6 +292,7 @@ func handleDownload(args []string) {
 	fs := flag.NewFlagSet("download", flag.ExitOnError)
 	outputDir := fs.String("output", ".", "输出目录")
 	accountID := fs.String("account", "", "指定登录账号ID")
+	mediaIndex := fs.Int("media", 0, "X 多媒体帖选择列表序号（从 1 开始）")
 	videoIdx := fs.Int("video", -1, "选择视频流序号")
 	videoKey := fs.String("video-key", "", "按平台轨道键精确选择视频流")
 	audioIdx := fs.Int("audio", -1, "选择音频流序号")
@@ -329,6 +341,35 @@ func handleDownload(args []string) {
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "解析失败: %v\n", err)
+		return
+	}
+
+	if media.SiteID == "twitter" {
+		if len(media.ProgressiveStreams) == 0 && len(media.Episodes) > 0 {
+			if *mediaIndex < 1 || *mediaIndex > len(media.Episodes) {
+				for i, ep := range media.Episodes {
+					fmt.Printf("%d: %s\n", i+1, ep.Title)
+				}
+				fmt.Fprintln(os.Stderr, "请使用 -media 指定列表序号，或使用 /video/N 链接")
+				os.Exit(1)
+			}
+			media, err = ext.Extract(ctx, media.Episodes[*mediaIndex-1].URL, extractor.ExtractOptions{})
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+		}
+		mode := "complete"
+		if *videoOnly {
+			mode = "video"
+		}
+		if *audioOnly {
+			mode = "audio"
+		}
+		if err := downloadTwitter(ctx, twitter.MediaClient(credService.GetAnonymousClient("twitter")), media, *outputDir, mode, *audioFormat, *videoIdx, *videoKey); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 

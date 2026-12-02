@@ -7,20 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"regexp"
 	"strings"
 
 	"media-fetcher/core/extractor"
-	coreruntime "media-fetcher/core/runtime"
+	"media-fetcher/core/extractor/ytdlp"
 )
-
-const (
-	maxStdoutBytes = 32 << 20 // 32 MiB，足够承载超多轨道的 yt-dlp JSON 元数据
-	maxStderrBytes = 256 << 10
-)
-
-var sensitiveURLRE = regexp.MustCompile(`https?://[^\s"'<>]+`)
 
 // Extractor 通过受控外部 yt-dlp + 受支持 JS 运行时实现 YouTube 单视频解析。
 // 只负责元数据与轨道发现，不承担媒体下载或 FFmpeg 封装。
@@ -69,7 +60,7 @@ func (e *Extractor) Extract(ctx context.Context, rawURL string, opt extractor.Ex
 		_ = os.MkdirAll(env.CacheDir, 0755)
 	}
 
-	stdout, stderr, runErr := runSubprocess(ctx, env.YTDLPPath, args)
+	stdout, stderr, runErr := ytdlp.Run(ctx, env.YTDLPPath, args)
 	if runErr != nil {
 		return nil, classifySubprocessError(ctx, runErr, stderr)
 	}
@@ -99,53 +90,6 @@ func buildYTDLPArgs(env RuntimeEnv, canonicalURL string) []string {
 	}
 	args = append(args, "--", canonicalURL)
 	return args
-}
-
-type limitedBuffer struct {
-	buf      bytes.Buffer
-	limit    int64
-	overflow bool
-}
-
-func (l *limitedBuffer) Write(p []byte) (int, error) {
-	remain := l.limit - int64(l.buf.Len())
-	if remain <= 0 {
-		l.overflow = true
-		return len(p), nil
-	}
-	if int64(len(p)) > remain {
-		l.overflow = true
-		_, _ = l.buf.Write(p[:remain])
-		return len(p), nil
-	}
-	return l.buf.Write(p)
-}
-
-func runSubprocess(ctx context.Context, bin string, args []string) ([]byte, string, error) {
-	cmd := exec.CommandContext(ctx, bin, args...)
-	coreruntime.HideWindow(cmd)
-	// 防止外部工具读取环境变量中意外注入的敏感代理/配置之外，保留必要系统环境以便 TLS 根证书和网络代理正常工作。
-	stdout := &limitedBuffer{limit: maxStdoutBytes}
-	stderr := &limitedBuffer{limit: maxStderrBytes}
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	cmd.Stdin = nil
-
-	err := cmd.Run()
-	if stdout.overflow {
-		return nil, sanitizeStderr(stderr.buf.String()), fmt.Errorf("%w: yt-dlp 输出超出安全大小限制", extractor.ErrAPIDenied)
-	}
-	return stdout.buf.Bytes(), sanitizeStderr(stderr.buf.String()), err
-}
-
-// sanitizeStderr 脱敏 stderr 中的完整签名 URL，仅保留诊断摘要。
-func sanitizeStderr(raw string) string {
-	cleaned := sensitiveURLRE.ReplaceAllString(raw, "<redacted-url>")
-	cleaned = strings.TrimSpace(cleaned)
-	if len(cleaned) > 1000 {
-		cleaned = cleaned[:1000]
-	}
-	return cleaned
 }
 
 func classifySubprocessError(ctx context.Context, runErr error, stderr string) error {

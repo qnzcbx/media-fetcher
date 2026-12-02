@@ -79,7 +79,12 @@ const isDefault = computed(() => {
   return !!firstVideo && isVideoSelected(firstVideo) && !!audio && props.selectedAudioKey === audioKey(audio);
 });
 const selectedAudio = computed(() => props.mediaInfo.audioStreams?.find((audio) => audioKey(audio) === props.selectedAudioKey));
-const available = computed<DownloadMode[]>(() => [
+const progressive = computed(() => props.mediaInfo.progressiveStreams?.find(stream => stream.stream_key === props.selectedVideoKey));
+const available = computed<DownloadMode[]>(() => progressive.value ? [
+  { id: "complete", label: "完整视频", enabled: !!progressive.value.has_audio },
+  { id: "video", label: "仅视频", enabled: true },
+  { id: "audio", label: "仅音频", enabled: !!progressive.value.has_audio },
+] : [
   { id: "complete", label: "完整视频", enabled: (props.selectedVideoID >= 0 || !!props.selectedVideoKey) && (props.selectedAudioID >= 0 || !!props.selectedAudioKey) },
   { id: "audio", label: "仅音频", enabled: props.selectedAudioID >= 0 || !!props.selectedAudioKey },
   { id: "video", label: "仅视频", enabled: props.selectedVideoID >= 0 || !!props.selectedVideoKey },
@@ -106,7 +111,7 @@ const videoContainer = computed(() =>
   resolveVideoContainer(props.selectedVideoCodec, chosen.value?.id === "complete" ? selectedAudio.value?.codec : undefined),
 );
 const videoContainerLabel = computed(() =>
-  videoContainer.value === "webm" ? "WebM" : videoContainer.value === "mkv" ? "MKV" : "MP4",
+  progressive.value ? "MP4" : videoContainer.value === "webm" ? "WebM" : videoContainer.value === "mkv" ? "MKV" : "MP4",
 );
 
 const downloadLabel = computed(() => {
@@ -144,11 +149,11 @@ const startDownload = () => {
         <p v-if="parseError" class="error-msg" role="alert">{{ parseError }}</p>
 
         <div v-if="episodes?.length" class="episode-selector">
-          <span>剧集</span>
+          <span>{{ mediaInfo.siteId === "twitter" ? "媒体" : "剧集" }}</span>
           <SelectRoot :modelValue="selectedEpisodeURL || undefined" :disabled="downloadBusy"
             @update:modelValue="(value) => value && emit('selectEpisode', String(value))">
-            <SelectTrigger class="episode-trigger" aria-label="剧集">
-              <SelectValue placeholder="选择剧集" /><ChevronDown :size="16" />
+            <SelectTrigger class="episode-trigger" :aria-label="mediaInfo.siteId === 'twitter' ? '媒体' : '剧集'">
+              <SelectValue :placeholder="mediaInfo.siteId === 'twitter' ? '选择媒体' : '选择剧集'" /><ChevronDown :size="16" />
             </SelectTrigger>
             <SelectPortal><SelectContent class="episode-menu" position="popper" :sideOffset="6">
               <SelectViewport class="episode-viewport">
@@ -161,7 +166,8 @@ const startDownload = () => {
         </div>
         <div v-if="episodeBusy" class="episode-status" role="status"><LoaderCircle class="episode-spinner" :size="22" aria-label="正在解析" /></div>
         <button v-else-if="parseError && selectedEpisodeURL" class="btn-secondary episode-retry" @click="emit('retryEpisode')">重试</button>
-        <template v-if="!isImages && (mediaInfo.videoStreams?.length || mediaInfo.audioStreams?.length)">
+        <template v-if="!isImages && (mediaInfo.videoStreams?.length || mediaInfo.audioStreams?.length || mediaInfo.progressiveStreams?.length)">
+          <p v-if="progressive" class="media-notice">{{ progressive.animated ? "GIF 动图 · 无声 MP4" : "直连 MP4" }}<template v-if="mediaInfo.durationSeconds > 0"> · {{ Math.floor(mediaInfo.durationSeconds / 60) }}:{{ String(Math.floor(mediaInfo.durationSeconds % 60)).padStart(2, "0") }}</template><template v-if="progressive.frame_rate"> · {{ progressive.frame_rate }} fps</template><template v-if="progressive.bandwidth"> · {{ Math.round(progressive.bandwidth / 1000) }} kbps</template><template v-if="progressive.size"> · {{ (progressive.size / 1048576).toFixed(1) }} MiB</template></p>
           <DownloadModeSelector
             class="mode-selector"
             :modelValue="chosen?.id ?? ''"
@@ -171,7 +177,7 @@ const startDownload = () => {
 
           <div class="resource-content">
             <AudioQualityGrid
-              v-if="chosen?.id === 'audio'"
+              v-if="chosen?.id === 'audio' && !progressive"
               :audioStreams="mediaInfo.audioStreams"
               :cover="cover"
               :selectedAudioID="selectedAudioID"
@@ -202,7 +208,7 @@ const startDownload = () => {
           <p v-if="(chosen?.id === 'complete' || chosen?.id === 'video') && videoContainer !== 'mp4'" class="media-notice">当前编码组合将无损封装为 {{ videoContainerLabel }}，不进行重编码。</p>
           <p v-else-if="chosen?.id === 'complete' && selectedAudio?.kind && selectedAudio.kind !== 'standard'" class="media-notice">高级音轨的 MP4 播放兼容性取决于播放器。</p>
           <p v-if="chosen?.id === 'audio' && format === 'm4a' && selectedAudio && !/^(mp4a|aac)/i.test(selectedAudio.codec)" class="media-notice">将重新编码为 AAC。</p>
-          <PopoverRoot v-if="chosen?.id === 'complete'" v-model:open="advancedOpen">
+          <PopoverRoot v-if="chosen?.id === 'complete' && !progressive" v-model:open="advancedOpen">
             <PopoverTrigger class="advanced-trigger"><span><SlidersHorizontal :size="16" />高级设置</span><span class="advanced-summary">{{ codecLabel(selectedVideoCodec) }} · {{ selectedAudio?.quality }}</span><ChevronUp v-if="advancedOpen" :size="16" /><ChevronDown v-else :size="16" /></PopoverTrigger>
             <PopoverPortal><PopoverContent side="top" align="start" :sideOffset="8" :collisionPadding="12" class="advanced-panel">
               <div class="advanced-heading"><strong>高级设置</strong><div class="advanced-actions"><button class="icon-btn" title="恢复默认" aria-label="恢复默认" :disabled="isDefault" @click="resetDefaults"><RotateCcw :size="18" /></button><PopoverClose class="icon-btn" title="关闭高级设置" aria-label="关闭高级设置"><X :size="18" /></PopoverClose></div></div>
@@ -303,7 +309,7 @@ const startDownload = () => {
 .episode-spinner { animation: episode-spin 1s linear infinite; }
 @keyframes episode-spin { to { transform: rotate(360deg); } }
 .episode-retry { align-self: center; padding: 8px 18px; border: 1px solid var(--border); border-radius: 8px; background: var(--input-bg); color: var(--text-main); font: inherit; cursor: pointer; }
-.episode-menu { z-index: 1000; background: var(--card-bg); color: var(--text-main); border: 1px solid var(--border); border-radius: 8px; min-width: var(--reka-select-trigger-width); max-width: 85vw; box-shadow: 0 8px 24px var(--shadow-color); }
+:global(.episode-menu) { z-index: 1000; background: var(--card-bg); color: var(--text-main); border: 1px solid var(--border); border-radius: 8px; min-width: var(--reka-select-trigger-width); max-width: 85vw; box-shadow: 0 8px 24px var(--shadow-color); }
 .episode-viewport { max-height: min(320px, var(--reka-select-content-available-height)); padding: 4px; overflow-y: auto; }
 .episode-item { padding: 9px 12px; border-radius: 5px; cursor: pointer; outline: none; }
 .episode-item[data-highlighted], .episode-item[data-state="checked"] { background: var(--input-bg); }

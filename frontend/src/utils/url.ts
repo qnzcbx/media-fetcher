@@ -1,3 +1,4 @@
+const X_STATUS_RE = /^\/(?:i\/web|[a-zA-Z0-9_]{1,15})\/status\/[1-9][0-9]{0,19}(?:\/video\/[1-9][0-9]{0,2})?\/?$/;
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const BILIBILI_VIDEO_RE = /^\/video\/BV[0-9A-Za-z]+(?:\/)?$/i;
 const BILIBILI_BANGUMI_RE = /^\/bangumi\/play\/(?:ep|ss)\d+(?:\/)?$/i;
@@ -47,7 +48,7 @@ export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
   if (!siteId) return false;
   try {
     const parsed = new URL(rawUrl);
-    if (siteId === "youtube") return true;
+    if (siteId === "youtube" || siteId === "twitter") return true;
     if (siteId === "bilibili") {
       return BILIBILI_VIDEO_RE.test(parsed.pathname) || BILIBILI_BANGUMI_RE.test(parsed.pathname);
     }
@@ -81,6 +82,7 @@ export const getSiteIdFromURL = (url: string): string => {
     const { hostname, protocol, username, password, pathname, searchParams } = parsed;
     if ((protocol !== "https:" && protocol !== "http:") || username || password) return "";
     const host = hostname.toLowerCase();
+    if (["x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.twitter.com"].includes(host)) return !parsed.port && X_STATUS_RE.test(pathname) ? "twitter" : "";
     if (host === "www.bilibili.com" || host === "bilibili.com" || host === "m.bilibili.com") return "bilibili";
     if (host.endsWith(".lofter.com")) return "lofter";
     if (host === "youtube.com" || host === "www.youtube.com" || host === "m.youtube.com") {

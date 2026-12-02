@@ -15,6 +15,21 @@ import (
 func validateDownload(p DownloadParams) error {
 	hasVideo := p.VideoID >= 0 || p.VideoKey != ""
 	hasAudio := p.AudioID >= 0 || p.AudioKey != ""
+	if p.ProgressiveKey != "" {
+		if !hasVideo && !hasAudio && len(p.SelectedImage) == 0 {
+			switch p.Mode {
+			case "video", "complete":
+				if p.AudioFormat == "" {
+					return nil
+				}
+			case "audio":
+				if p.AudioFormat == "original" || p.AudioFormat == "m4a" || p.AudioFormat == "mp3" {
+					return nil
+				}
+			}
+		}
+		return errors.New("直连媒体的下载模式与输出格式不匹配")
+	}
 	switch p.Mode {
 	case "images":
 		if len(p.SelectedImage) > 0 && !hasAudio && !hasVideo && p.AudioFormat == "" {

@@ -31,6 +31,11 @@ export const brands = {
       { tag: "path", attrs: { d: "m21.074 29.336l-.162-20.194c.201-3.091-6.673-7.562-8.24-4.2l.162 22.294c-.104 6.994 4.915 6.81 8.24 7.27h10.824c5.004-.1 7.402 7.39 4.523 8.077l-8.4.162c-3.18-.093-5.614-1.387-6.463-3.877" } },
     ],
   },
+  twitter: {
+    name: "X", viewBox: "-2.5 -2.5 29 29", color: "var(--text-main)",
+    source: "https://simpleicons.org/?q=x", license: "CC0-1.0", style: "solid",
+    shapes: [{ tag: "path", attrs: { d: "M14.234 10.162 22.977 0h-2.072l-7.591 8.824L7.251 0H.258l9.168 13.343L.258 24H2.33l8.016-9.318L16.749 24h6.993zm-2.837 3.299-.929-1.329L3.076 1.56h3.182l5.965 8.532.929 1.329 7.754 11.09h-3.182z" } }],
+  },
   youtube: {
     name: "YouTube", viewBox: "0 0 48 48", color: "#ff0000",
     source: "https://icon-sets.iconify.design/arcticons/youtube/",

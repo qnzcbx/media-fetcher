@@ -23,7 +23,7 @@ export const useMediaSelection = () => {
 
     if (!mediaInfo) return;
 
-    const uniques = getUniqueVideoStreams(mediaInfo.videoStreams || []);
+    const uniques = getUniqueVideoStreams(mediaInfo.progressiveStreams?.length ? mediaInfo.progressiveStreams : mediaInfo.videoStreams || []);
     if (uniques.length > 0) {
       selectedVideoID.value = uniques[0].stream.id;
       selectedVideoCodec.value = uniques[0].stream.codec;

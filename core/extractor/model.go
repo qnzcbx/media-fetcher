@@ -13,6 +13,8 @@ const (
 
 // VideoStream 描述单个可下载的视频流轨道信息。
 type VideoStream struct {
+	HasAudio        bool              `json:"has_audio,omitempty"` // 仅用于已确认包含音频的直连媒体
+	Animated        bool              `json:"animated,omitempty"`  // 平台提供的无声 MP4 动图
 	FrameRate       string            `json:"frame_rate,omitempty"`
 	DynamicRange    string            `json:"dynamic_range,omitempty"`
 	MIMEType        string            `json:"mime_type,omitempty"`
@@ -67,22 +69,23 @@ type Episode struct {
 
 // MediaInfo 统一且结构化地承载自各站点解析出的媒体资源元数据与流描述符。
 type MediaInfo struct {
-	Episodes      []Episode     `json:"episodes,omitempty"`
-	SeasonTitle   string        `json:"season_title,omitempty"`
-	EpisodeTitle  string        `json:"episode_title,omitempty"`
-	SiteID        string        `json:"site_id"`
-	ID            string        `json:"id"`
-	Title         string        `json:"title"`
-	Author        string        `json:"author,omitempty"`
-	CoverURL      string        `json:"cover_url,omitempty"`
-	Duration      time.Duration `json:"duration,omitempty"`
-	Type          MediaType     `json:"type"`
-	IsAnonymous   bool          `json:"is_anonymous"`
-	UsedAccountID string        `json:"used_account_id,omitempty"`
-	VideoStreams  []VideoStream `json:"video_streams,omitempty"`
-	AudioStreams  []AudioStream `json:"audio_streams,omitempty"`
-	Images        []ImageItem   `json:"images,omitempty"`
-	SourceURL     string        `json:"source_url"`
+	Episodes           []Episode     `json:"episodes,omitempty"`
+	SeasonTitle        string        `json:"season_title,omitempty"`
+	EpisodeTitle       string        `json:"episode_title,omitempty"`
+	SiteID             string        `json:"site_id"`
+	ID                 string        `json:"id"`
+	Title              string        `json:"title"`
+	Author             string        `json:"author,omitempty"`
+	CoverURL           string        `json:"cover_url,omitempty"`
+	Duration           time.Duration `json:"duration,omitempty"`
+	Type               MediaType     `json:"type"`
+	IsAnonymous        bool          `json:"is_anonymous"`
+	UsedAccountID      string        `json:"used_account_id,omitempty"`
+	ProgressiveStreams []VideoStream `json:"progressive_streams,omitempty"` // 直连文件，可包含音视频；不作为独立音轨
+	VideoStreams       []VideoStream `json:"video_streams,omitempty"`
+	AudioStreams       []AudioStream `json:"audio_streams,omitempty"`
+	Images             []ImageItem   `json:"images,omitempty"`
+	SourceURL          string        `json:"source_url"`
 }
 
 // ExtractOptions 配置解析调用的参数与认证要求。

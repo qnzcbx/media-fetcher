@@ -48,6 +48,11 @@ try {
     extractSingleSupportedURL("LOFTER 图集 https://demo.lofter.com/post/1234_5678?from=app"),
     "https://demo.lofter.com/post/1234_5678",
   );
+  assert.equal(
+    extractSingleSupportedURL("X 分享 https://twitter.com/user/status/1600649710662213632/video/2?s=20#share！"),
+    "https://twitter.com/user/status/1600649710662213632/video/2",
+  );
+  assert.equal(isAutoDetectableMediaURL("https://x.com/i/web/status/1600649710662213632"), true);
 
   // 同一链接重复出现（仅追踪参数不同）归并后仍为唯一链接
   assert.equal(
@@ -75,6 +80,9 @@ try {
     "https://www.lofter.com/",
     "https://example.com/watch?v=jNQXAC9IVRw",
     "https://youtube.com.evil.org/watch?v=jNQXAC9IVRw",
+    "https://x.com.evil.org/user/status/1600649710662213632",
+    "https://x.com/user/status/1600649710662213632/video/0",
+    "https://x.com/user/status/1600649710662213632/photo/1",
   ]) {
     assert.equal(extractSingleSupportedURL(text), "", `should ignore: ${text}`);
   }

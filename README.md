@@ -46,9 +46,10 @@ Media Fetcher 是一款基于 **Go Core + MyGo (v0.10.0) + Vue 3** 构建的本�
 | --- | --- | --- |
 | **YouTube** | 公开单视频（`youtube.com/watch?v=...`、`youtu.be/...`、`m.youtube.com/...`）与竖屏 Shorts（`/shorts/...`）；独立 HTTPS 视频轨（AVC / VP9 / AV1、按短边归档竖屏画质、区分帧率与 HDR/SDR）与独立音轨（AAC / Opus） | 仅支持匿名公开内容；不支持账号登录、私有/会员/年龄限制视频、DRM、直播/预告流、HLS/DASH Manifest 协议流、播放列表或频道批量下载 |
 | **Bilibili** | 普通 BV 视频、分 P、番剧 EP 单集与 SS 剧集选择；匿名解析与本机扫码授权；支持实际返回的 AVC / HEVC / AV1、HDR / 杜比视界与 AAC / Hi-Res FLAC / Dolby 音轨 | 短链请先展开为完整链接；仅支持当前账号实际可访问的 DASH 资源，不支持 DRM、试看突破或批量下载 |
+| **X（Twitter）** | 公开帖子 HTTPS MP4、竖屏、GIF 动图、多视频选择及 `/video/N`；支持完整视频、仅视频及提取音频 | 匿名模式，仅支持可探测的直连 MP4。动图保存为无声 MP4。不支持静态图片、HLS、登录、Spaces 或直播 |
 | **LOFTER** | 匿名解析公开图片与图文帖子，支持缩略图预览与多选下载 | 仅支持公开可访问帖子 |
 
-> **分工明确**：对于 YouTube，外部 `yt-dlp` **仅用于元数据与可用轨道 JSON 提取（`--skip-download --dump-single-json`）**，所有媒体文件的 HTTP 下载、分块 Range 重试、进度汇报与 FFmpeg 封装均由 Media Fetcher 自有 Go Core 完成。
+> **分工明确**：对于 YouTube 和 X，外部 `yt-dlp` **仅用于元数据与可用轨道 JSON 提取（`--skip-download --dump-single-json`）**，所有媒体文件的 HTTP 下载、分块 Range 重试、进度汇报与 FFmpeg 封装均由 Media Fetcher 自有 Go Core 完成。
 
 ---
 
@@ -74,7 +75,7 @@ Windows 完整发布包在构建阶段通过 `scripts/fetch-bundled-tools-window
 | 组件 | 固定版本 | 用途 | 默认随包位置 |
 | --- | --- | --- | --- |
 | **FFmpeg & ffprobe** | `n9.0.2-39-g7adfbe40dc` (`BtbN` LGPL Shared) | 全站点无损封装（MP4 / WebM / MKV）、单轨封装、M4A/MP3 转码、封装校验与时长读取 | `<安装目录>\tools\ffmpeg\`（`ffmpeg.exe`、`ffprobe.exe` 及 LGPL 共享 DLL，不含 `ffplay.exe`） |
-| **yt-dlp** | `2026.11.23`（官方目录版 `yt-dlp_win.zip`） | **仅用于 YouTube 元数据与轨道解析**，不参与媒体下载 | `<安装目录>\tools\yt-dlp\` |
+| **yt-dlp** | `2026.11.23`（官方目录版 `yt-dlp_win.zip`） | **仅用于 YouTube 和 X 元数据与轨道解析**，不参与媒体下载 | `<安装目录>\tools\yt-dlp\` |
 | **Deno** | `v2.9.8`（官方 Windows x64） | 供 `yt-dlp` 求解 YouTube EJS 挑战（同时兼容 Node.js ≥ 22 与 QuickJS-NG ≥ 0.12） | `<安装目录>\tools\deno.exe` |
 
 Go CLI 与桌面端共用 `core/runtime` 工具发现核心，统一按以下顺序解析：
@@ -233,3 +234,5 @@ frontend/src/
 
 - Windows 完整发布包随附的第三方运行组件（FFmpeg/ffprobe LGPL-3.0-or-later、yt-dlp 官方 PyInstaller 构建及其内置依赖含 GPLv3+/GPL-2.0-or-later 组件、Deno MIT）的完整许可证原文、依赖清单与固定版本对应源码地址均收录于 [licenses/README.md](licenses/README.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - 本项目使用的 Bilibili、LOFTER 与 YouTube 线性品牌图标均源自 [Arcticons](https://github.com/Arcticons-Team/Arcticons)，按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 许可提供，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+X CLI 示例：`media-fetcher-cli extract https://x.com/i/status/1600649710662213632`。下载可以指定 `/video/2`，也可以用 `download -media 2` 选择帖子列表中的第 2 项。`-video 0` 选择首个格式，`-video-only` 或 `-audio-only -audio-format original` 可提取单轨。

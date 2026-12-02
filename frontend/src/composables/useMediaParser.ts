@@ -36,7 +36,7 @@ export const useMediaParser = () => {
     if (!original || !original.episodes?.some((ep) => ep.url === url)) return null;
     selectedEpisodeURL.value = url;
     // 弹窗保留季度和账号快照，上一集的可下载资源立即失效。
-    mediaInfo.value = { ...original, videoStreams: [], audioStreams: [], images: [], episodeTitle: "", sourceUrl: url };
+    mediaInfo.value = { ...original, progressiveStreams: [], videoStreams: [], audioStreams: [], images: [], episodeTitle: "", sourceUrl: url };
     return parse(url, original.usedAccountId, () => true, true);
   };
 

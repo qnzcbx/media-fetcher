@@ -387,7 +387,7 @@ const handleParse = async () => {
   const input = url.value;
   let target = resolveParseTarget(input, getActiveAccountId);
   if (!target.url) {
-    parseError.value = "未找到支持的链接 (Bilibili / YouTube / LOFTER)";
+    parseError.value = "未找到支持的链接 (Bilibili / YouTube / X / LOFTER)";
     return;
   }
 
@@ -404,7 +404,7 @@ const handleParse = async () => {
     if (url.value === input) url.value = target.url;
     const res = await parse(target.url, target.accountId);
     if (res) {
-      episodeOptions.value = res.episodes?.length && !res.videoStreams?.length ? res.episodes : [];
+      episodeOptions.value = res.episodes?.length && !res.videoStreams?.length && !res.progressiveStreams?.length ? res.episodes : [];
       applyResult(target.url, res);
     }
   } finally {
@@ -437,9 +437,12 @@ const handleStartDownload = async (mode: string, format: string) => {
   if (isParsing.value || !snapshot || mediaInfo.value !== snapshot.media ||
     (selectedEpisodeURL.value && snapshot.url !== selectedEpisodeURL.value)) return;
   const { url, media } = snapshot;
+  const progressive = media.progressiveStreams?.find(stream => stream.stream_key === selectedVideoKey.value);
+  if (media.progressiveStreams?.length && (!progressive || (mode !== "video" && !progressive.has_audio))) return;
 
   const params = {
     URL: url,
+    ProgressiveKey: progressive?.stream_key ?? "",
     Mode: mode,
     AudioFormat: format,
     CoverPreview: previewMap.value[media.coverUrl] ?? "",
@@ -451,9 +454,9 @@ const handleStartDownload = async (mode: string, format: string) => {
         : [media.coverUrl],
     AccountID: media.usedAccountId,
     OutputDir: preferences.value.downloadDirectory,
-    VideoID: mode === "images" || mode === "audio" ? -1 : selectedVideoID.value,
-    VideoCodec: mode === "images" || mode === "audio" ? "" : selectedVideoCodec.value,
-    VideoKey: mode === "images" || mode === "audio" ? "" : selectedVideoKey.value,
+    VideoID: progressive || mode === "images" || mode === "audio" ? -1 : selectedVideoID.value,
+    VideoCodec: progressive || mode === "images" || mode === "audio" ? "" : selectedVideoCodec.value,
+    VideoKey: progressive || mode === "images" || mode === "audio" ? "" : selectedVideoKey.value,
     AudioKey: mode === "audio" || mode === "complete" ? selectedAudioKey.value : "",
     AudioID: mode === "images" || mode === "video" ? -1 : selectedAudioID.value,
     SelectedImage: media.images?.length ? selectedImages.value : [],
@@ -465,7 +468,7 @@ const handleStartDownload = async (mode: string, format: string) => {
 
 const uniqueVideoStreams = computed(() => {
   if (!mediaInfo.value) return [];
-  return getUniqueVideoStreams(mediaInfo.value.videoStreams || []);
+  return getUniqueVideoStreams(mediaInfo.value.progressiveStreams?.length ? mediaInfo.value.progressiveStreams : mediaInfo.value.videoStreams || []);
 });
 
 const showUnlockCard = computed(() =>

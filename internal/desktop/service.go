@@ -22,6 +22,7 @@ import (
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bilibili"
 	"media-fetcher/core/extractor/lofter"
+	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/core/extractor/youtube"
 	"media-fetcher/pkg/vault"
 )
@@ -99,6 +100,7 @@ func NewDesktopService() (*DesktopService, error) {
 	reg := extractor.NewRegistry()
 	reg.Register(bilibili.New(credService))
 	reg.Register(youtube.New())
+	reg.Register(twitter.New(credService))
 	reg.Register(lofter.New(credService))
 
 	historyDir, err := historyDirectory()
@@ -120,20 +122,22 @@ func (s *DesktopService) SetWindow(w *mygo.Window) {
 
 // MediaInfoResponse 发送给前端的媒体信息响应结构体
 type MediaInfoResponse struct {
-	Episodes      []extractor.Episode     `json:"episodes"`
-	SourceURL     string                  `json:"sourceUrl"`
-	SeasonTitle   string                  `json:"seasonTitle"`
-	EpisodeTitle  string                  `json:"episodeTitle"`
-	SiteID        string                  `json:"siteId"`
-	ID            string                  `json:"id"`
-	Title         string                  `json:"title"`
-	Author        string                  `json:"author"`
-	CoverURL      string                  `json:"coverUrl"`
-	IsAnonymous   bool                    `json:"isAnonymous"`
-	UsedAccountID string                  `json:"usedAccountId"`
-	VideoStreams  []extractor.VideoStream `json:"videoStreams"`
-	AudioStreams  []extractor.AudioStream `json:"audioStreams"`
-	Images        []extractor.ImageItem   `json:"images"`
+	DurationSeconds    float64                 `json:"durationSeconds"`
+	ProgressiveStreams []extractor.VideoStream `json:"progressiveStreams"`
+	Episodes           []extractor.Episode     `json:"episodes"`
+	SourceURL          string                  `json:"sourceUrl"`
+	SeasonTitle        string                  `json:"seasonTitle"`
+	EpisodeTitle       string                  `json:"episodeTitle"`
+	SiteID             string                  `json:"siteId"`
+	ID                 string                  `json:"id"`
+	Title              string                  `json:"title"`
+	Author             string                  `json:"author"`
+	CoverURL           string                  `json:"coverUrl"`
+	IsAnonymous        bool                    `json:"isAnonymous"`
+	UsedAccountID      string                  `json:"usedAccountId"`
+	VideoStreams       []extractor.VideoStream `json:"videoStreams"`
+	AudioStreams       []extractor.AudioStream `json:"audioStreams"`
+	Images             []extractor.ImageItem   `json:"images"`
 }
 
 func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResponse, error) {
@@ -158,6 +162,7 @@ func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResp
 	s.saveExtractSnapshot(urlStr, accountID, media)
 
 	return MediaInfoResponse{
+		DurationSeconds: media.Duration.Seconds(), ProgressiveStreams: media.ProgressiveStreams,
 		Episodes: media.Episodes, SourceURL: media.SourceURL, SeasonTitle: media.SeasonTitle, EpisodeTitle: media.EpisodeTitle,
 		SiteID:        media.SiteID,
 		ID:            media.ID,
@@ -198,6 +203,9 @@ func (s *DesktopService) GetAccounts() []SafeAccount {
 }
 
 func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (string, error) {
+	if siteId == "twitter" && !twitter.IsCoverURL(imgUrl) {
+		return "", errors.New("X 封面地址不受支持")
+	}
 	if val, ok := s.previewCache.Load(imgUrl); ok {
 		return val.(string), nil
 	}
@@ -237,6 +245,14 @@ func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (strin
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
 
+	if siteId == "twitter" {
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 || !twitter.IsCoverURL(req.URL.String()) {
+				return errors.New("X 封面跳转超出 CDN 边界")
+			}
+			return nil
+		}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -330,22 +346,23 @@ func (s *DesktopService) PollBiliQRCode(qrcodeKey string) (PollResult, error) {
 }
 
 type DownloadParams struct {
-	Mode          string
-	AudioFormat   string
-	PreviewURLs   []string
-	CoverPreview  string
-	previews      map[string]string
-	snapshot      *extractor.MediaInfo
-	TaskID        string
-	URL           string
-	AccountID     string
-	OutputDir     string
-	VideoID       int
-	VideoCodec    string
-	VideoKey      string
-	AudioID       int
-	AudioKey      string
-	SelectedImage []int
+	ProgressiveKey string
+	Mode           string
+	AudioFormat    string
+	PreviewURLs    []string
+	CoverPreview   string
+	previews       map[string]string
+	snapshot       *extractor.MediaInfo
+	TaskID         string
+	URL            string
+	AccountID      string
+	OutputDir      string
+	VideoID        int
+	VideoCodec     string
+	VideoKey       string
+	AudioID        int
+	AudioKey       string
+	SelectedImage  []int
 }
 
 var ProgressEvent = mygo.NewEvent[ProgressInfo]("progress")
@@ -565,14 +582,14 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 		return errors.New("资源类型已变化，请重新解析")
 	}
 	createdAt := time.Now()
-	complete := func(itemID, kind, path string, resourceID int) {
+	complete := func(itemID, kind, path string, resourceID int, animated bool) {
 		var fileSize int64
 		if info, err := os.Stat(path); err == nil {
 			fileSize = info.Size()
 		}
 		record := DownloadRecord{
 			ID: params.TaskID + "-" + itemID, TaskID: params.TaskID, SiteID: media.SiteID, Kind: kind,
-			Title: media.Title, SourceURL: cleanSource(params.URL), FinalPath: path, CreatedAt: createdAt,
+			Title: media.Title, Animated: animated, SourceURL: cleanSource(params.URL), FinalPath: path, CreatedAt: createdAt,
 			CompletedAt: time.Now(), Status: "done", ResourceID: resourceID, Codec: params.VideoCodec,
 			FileSize: fileSize,
 		}
@@ -711,9 +728,55 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 				s.emitDownload(params.TaskID, itemID, ProgressInfo{Stage: "item-error", Message: message})
 				continue
 			}
-			complete(itemID, "image", path, img.Index)
+			complete(itemID, "image", path, img.Index, false)
 		}
 
+		return nil
+	}
+
+	if params.ProgressiveKey != "" || len(media.ProgressiveStreams) > 0 {
+		var stream *extractor.VideoStream
+		for i := range media.ProgressiveStreams {
+			if media.ProgressiveStreams[i].StreamKey == params.ProgressiveKey {
+				stream = &media.ProgressiveStreams[i]
+				break
+			}
+		}
+		if stream == nil {
+			return &outputFailure{errors.New("所选直连媒体已失效，请重新解析")}
+		}
+		if params.Mode != "video" && !stream.HasAudio {
+			return &outputFailure{errors.New("所选媒体没有音轨")}
+		}
+		d = downloader.New(twitter.MediaClient(client))
+		path, err := d.Download(ctx, nil, stream.URL, downloader.DownloadOptions{OutputDir: workDir, Filename: "source.mp4", Headers: stream.Headers, ExpectedSize: stream.Size, ChunkSize: stream.ChunkSize, OnProgress: func(n, total int64) {
+			s.emitDownload(params.TaskID, "media", ProgressInfo{Stage: "video", Downloaded: n, Total: total, OverallDownloaded: n, OverallTotal: total})
+		}})
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if shouldRetryWithFreshExtract(err) {
+				return &outputFailure{errors.New("直连媒体地址失效或服务器拒绝访问，请重新解析")}
+			}
+			return &outputFailure{errors.New("直连媒体下载失败，请检查网络后重试")}
+		}
+		stage := func(stage string) { s.emitDownload(params.TaskID, "media", ProgressInfo{Stage: stage}) }
+		stage("remuxing")
+		staged, format, err := downloader.PrepareProgressiveMP4(ctx, path, workDir, params.Mode, params.AudioFormat, stream.HasAudio, stage)
+		if err != nil {
+			return &outputFailure{err}
+		}
+		stage("publishing")
+		final, err := publishUnique(ctx, staged, filepath.Join(outputDir, downloader.SanitizeFilename(media.Title)+"."+format))
+		if err != nil {
+			return err
+		}
+		kind := "video"
+		if params.Mode == "audio" {
+			kind = "audio"
+		}
+		complete("media", kind, final, stream.ID, stream.Animated)
 		return nil
 	}
 
@@ -883,7 +946,7 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 	if err != nil {
 		return fmt.Errorf("文件发布失败: %w", err)
 	}
-	complete("media", kind, finalOut, resourceID)
+	complete("media", kind, finalOut, resourceID, false)
 
 	return nil
 }

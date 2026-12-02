@@ -46,7 +46,7 @@ export function createDownloads(api = downloadAPI) {
     }
   };
 
-  const start = async (params: Request, seeds: Pick<GalleryCard, "kind" | "title" | "siteId" | "preview" | "resourceId">[]) => {
+  const start = async (params: Request, seeds: Pick<GalleryCard, "kind" | "title" | "siteId" | "preview" | "resourceId" | "animated">[]) => {
     if (active.value || !seeds.length) return false;
     error.value = "";
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -74,13 +74,14 @@ export function createDownloads(api = downloadAPI) {
   };
 
   const doDownload = (params: Request, media: MediaInfoResponse, previews: Record<string, string>) => {
-    const shared = { siteId: media.siteId, title: media.title };
+    const picked = media.progressiveStreams?.find(stream => stream.stream_key === params.ProgressiveKey);
+    const shared = { siteId: media.siteId, title: media.title, animated: picked?.animated };
     return start(params, media.images?.length
       ? media.images.filter((image) => params.SelectedImage.includes(image.index)).map((image) => ({
           ...shared, kind: "image", resourceId: image.index, preview: previews[image.url],
         }))
-      : [{ ...shared, kind: params.VideoID < 0 ? "audio" : "video",
-          resourceId: params.VideoID < 0 ? params.AudioID : params.VideoID, preview: previews[media.coverUrl] }]);
+      : [{ ...shared, kind: params.Mode === "audio" ? "audio" : "video",
+          resourceId: picked?.id ?? (params.VideoID < 0 ? params.AudioID : params.VideoID), preview: previews[media.coverUrl] }]);
   };
 
   const doCancel = async () => {

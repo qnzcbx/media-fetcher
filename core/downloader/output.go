@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -20,8 +21,11 @@ type MediaProbe struct {
 		Duration string `json:"duration"`
 	} `json:"format"`
 	Streams []struct {
-		Type  string `json:"codec_type"`
-		Codec string `json:"codec_name"`
+		Type      string `json:"codec_type"`
+		Codec     string `json:"codec_name"`
+		Width     int    `json:"width"`
+		Height    int    `json:"height"`
+		FrameRate string `json:"avg_frame_rate"`
 	} `json:"streams"`
 }
 
@@ -33,7 +37,7 @@ func ProbeMedia(ctx context.Context, path string) (MediaProbe, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, tool, "-v", "error", "-show_entries", "format=format_name,duration:stream=codec_type,codec_name", "-of", "json", "-i", path)
+	cmd := exec.CommandContext(ctx, tool, "-v", "error", "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,avg_frame_rate", "-of", "json", "-i", path)
 	coreruntime.HideWindow(cmd)
 	data, err := cmd.Output()
 	if err != nil {
@@ -175,6 +179,10 @@ func matchesContainerFormat(formatName, target string) bool {
 
 // PrepareSingleTrack 返回已确认的原轨道，或工作目录中的封装/转码结果。
 func PrepareSingleTrack(ctx context.Context, path, output, format string, stage func(string)) (string, error) {
+	return prepareTrack(ctx, path, output, format, false, stage)
+}
+
+func prepareTrack(ctx context.Context, path, output, format string, mixed bool, stage func(string)) (string, error) {
 	switch format {
 	case "mp4", "webm", "mkv", "m4a", "mp3", "flac", "eac3", "ac3", "opus":
 	default:
@@ -187,23 +195,25 @@ func PrepareSingleTrack(ctx context.Context, path, output, format string, stage 
 	if probeErr != nil {
 		return "", fmt.Errorf("媒体探测失败: %w", probeErr)
 	}
-	if len(p.Streams) != 1 || p.Seconds() <= 0 {
+	if (!mixed && len(p.Streams) != 1) || p.Seconds() <= 0 {
 		return "", fmt.Errorf("媒体轨道或时长无效")
 	}
-	if (format == "flac" || format == "eac3" || format == "ac3" || format == "opus") && p.Streams[0].Codec == format && (p.Format.Name == format || format == "opus" && p.Format.Name == "ogg") {
-		return path, nil
+	want := "audio"
+	if format == "mp4" || format == "webm" || format == "mkv" {
+		want = "video"
 	}
-	if format == "mp3" && p.Streams[0].Codec == "mp3" && p.Format.Name == "mp3" {
-		return path, nil
-	}
-	if format == "webm" && p.Streams[0].Type == "video" && matchesContainerFormat(p.Format.Name, "webm") && (p.Streams[0].Codec == "vp9" || p.Streams[0].Codec == "vp8") {
-		return path, nil
-	}
-	if format != "mp3" && p.Seconds() > 0 && len(p.Streams) == 1 && matchesContainerFormat(p.Format.Name, "mp4") {
-		stream := p.Streams[0]
-		if format == "mp4" && stream.Type == "video" || format == "m4a" && stream.Type == "audio" && stream.Codec == "aac" {
-			return path, nil
+	sourceCodec := ""
+	for _, track := range p.Streams {
+		if track.Type == want {
+			sourceCodec = track.Codec
+			break
 		}
+	}
+	if sourceCodec == "" {
+		return "", fmt.Errorf("源文件缺少所选轨道")
+	}
+	if matchesOutput(p, format, sourceCodec) {
+		return path, nil
 	}
 	ffmpeg, err := FindFFmpeg()
 	if err != nil {
@@ -218,7 +228,7 @@ func PrepareSingleTrack(ctx context.Context, path, output, format string, stage 
 		stage("remuxing")
 		args = append(args, "-map", "0:v:0", "-an", "-c:v", "copy")
 	case "m4a":
-		if len(p.Streams) == 1 && p.Streams[0].Type == "audio" && p.Streams[0].Codec != "aac" {
+		if sourceCodec != "aac" {
 			stage("transcoding")
 			args = append(args, "-map", "0:a:0", "-c:a", "aac", "-b:a", "192k")
 		} else {
@@ -229,8 +239,13 @@ func PrepareSingleTrack(ctx context.Context, path, output, format string, stage 
 		stage("remuxing")
 		args = append(args, "-map", "0:a:0", "-vn", "-c:a", "copy")
 	case "mp3":
-		stage("transcoding")
-		args = append(args, "-map", "0:a:0", "-c:a", "libmp3lame", "-q:a", "2")
+		if sourceCodec == "mp3" {
+			stage("remuxing")
+			args = append(args, "-map", "0:a:0", "-c:a", "copy")
+		} else {
+			stage("transcoding")
+			args = append(args, "-map", "0:a:0", "-c:a", "libmp3lame", "-q:a", "2")
+		}
 	}
 	cmd := exec.CommandContext(ctx, ffmpeg, append(args, output)...)
 	coreruntime.HideWindow(cmd)
@@ -246,7 +261,7 @@ func PrepareSingleTrack(ctx context.Context, path, output, format string, stage 
 		return "", fmt.Errorf("%s 输出为空", format)
 	}
 	verified, verifyErr := ProbeMedia(ctx, output)
-	if verifyErr != nil || len(verified.Streams) != 1 || verified.Seconds() <= 0 || !matchesOutput(verified, format, p.Streams[0].Codec) {
+	if verifyErr != nil || len(verified.Streams) != 1 || verified.Seconds() <= 0 || !matchesOutput(verified, format, sourceCodec) {
 		os.Remove(output)
 		return "", fmt.Errorf("输出验证失败")
 	}
@@ -262,13 +277,17 @@ func OriginalAudioFormat(ctx context.Context, path string) (string, error) {
 	if len(p.Streams) != 1 || p.Streams[0].Type != "audio" {
 		return "", fmt.Errorf("原始输出需要独立音频轨道")
 	}
-	switch p.Streams[0].Codec {
+	return originalAudioCodecFormat(p.Streams[0].Codec)
+}
+
+func originalAudioCodecFormat(codec string) (string, error) {
+	switch codec {
 	case "aac":
 		return "m4a", nil
 	case "flac", "eac3", "ac3", "opus", "mp3":
-		return p.Streams[0].Codec, nil
+		return codec, nil
 	}
-	return "", fmt.Errorf("不支持的原始音频编码: %s", p.Streams[0].Codec)
+	return "", fmt.Errorf("不支持的原始音频编码: %s", codec)
 }
 
 // matchesOutput 校验输出策略要求的实际类型、编码和容器。
@@ -292,4 +311,55 @@ func matchesOutput(p MediaProbe, format, sourceCodec string) bool {
 	default:
 		return s.Codec == format && p.Format.Name == format
 	}
+}
+
+// PrepareProgressiveMP4 验证直连 MP4，并按模式直接保存或提取一条轨道。
+func PrepareProgressiveMP4(ctx context.Context, input, dir, mode, audioFormat string, hasAudio bool, stage func(string)) (string, string, error) {
+	p, err := ProbeMedia(ctx, input)
+	if err != nil || !matchesContainerFormat(p.Format.Name, "mp4") || p.Seconds() <= 0 {
+		return "", "", fmt.Errorf("直连文件未通过 MP4 校验")
+	}
+	videoCount, audioCount, audioCodec := 0, 0, ""
+	for _, track := range p.Streams {
+		switch track.Type {
+		case "video":
+			videoCount++
+		case "audio":
+			audioCount++
+			audioCodec = track.Codec
+		}
+	}
+	if videoCount != 1 || audioCount > 1 || hasAudio != (audioCount == 1) {
+		return "", "", fmt.Errorf("直连文件的轨道与解析结果不一致，请重新解析")
+	}
+	format := "mp4"
+	switch mode {
+	case "complete":
+		if !hasAudio {
+			return "", "", fmt.Errorf("此资源没有音轨")
+		}
+		return input, format, ctx.Err()
+	case "video":
+		if !hasAudio && len(p.Streams) == 1 {
+			return input, format, ctx.Err()
+		}
+	case "audio":
+		if !hasAudio {
+			return "", "", fmt.Errorf("此资源没有音轨")
+		}
+		format = audioFormat
+		if format == "original" {
+			format, err = originalAudioCodecFormat(audioCodec)
+			if err != nil {
+				return "", "", err
+			}
+		}
+		if audioFormat != "original" && format != "m4a" && format != "mp3" {
+			return "", "", fmt.Errorf("不支持的音频输出格式")
+		}
+	default:
+		return "", "", fmt.Errorf("不支持的输出模式")
+	}
+	path, err := prepareTrack(ctx, input, filepath.Join(dir, "output."+format), format, true, stage)
+	return path, format, err
 }

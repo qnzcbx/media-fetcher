@@ -24,10 +24,12 @@ import (
 	"github.com/egoist/mygo"
 	_ "golang.org/x/image/webp"
 	"media-fetcher/core/downloader"
+	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/pkg/fsutil"
 )
 
 type DownloadRecord struct {
+	Animated        bool      `json:"animated,omitempty"`
 	FileIdentity    string    `json:"fileIdentity,omitempty"`
 	DurationSeconds float64   `json:"durationSeconds,omitempty"`
 	Format          string    `json:"format,omitempty"`
@@ -118,6 +120,9 @@ func writeHistory(dir string, records []DownloadRecord) error {
 var youtubeVideoIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 
 func cleanSource(raw string) string {
+	if cleaned := twitter.CleanSource(raw); cleaned != "" {
+		return cleaned
+	}
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return ""

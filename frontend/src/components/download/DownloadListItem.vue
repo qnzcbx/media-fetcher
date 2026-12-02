@@ -176,7 +176,7 @@ const joinBrandMeta = (text: string) =>
           class="meta-brand-icon"
         />
         <span class="meta-text" v-if="card.status === 'running' && card.progress">
-          <template v-if="sourceBrand">{{ sourceBrand.name }} · </template>
+          <template v-if="sourceBrand">{{ sourceBrand.name }}{{ card.animated ? " · GIF 动图" : "" }} · </template>
           <span v-if="progressText(card.progress)">{{ progressText(card.progress) }}</span><span v-else class="loading-feedback" role="status" aria-label="处理中">◌</span>
         </span>
         <span class="meta-text" v-else-if="card.status === 'failed'">{{ joinBrandMeta("下载失败") }}</span>

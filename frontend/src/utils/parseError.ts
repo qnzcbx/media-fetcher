@@ -1,6 +1,8 @@
 // 内部异常保留在 IPC 错误中，界面只显示与用户操作有关的提示。
 export function parseErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
+  if (message.includes("未找到 X 解析组件")) return "未找到 X 解析组件 yt-dlp，请检查应用工具目录。";
+  if (message.startsWith("解析失败: ") && /(?:^|: )X |此 X 帖子|所选 X 媒体|未找到 X 解析组件/.test(message)) return message.split(": ").at(-1) ?? "X 解析失败";
   if (message.includes("未找到解析组件 yt-dlp")) return "未找到 YouTube 解析组件 yt-dlp，请按说明配置后重试。";
   if (message.includes("未找到兼容的 JavaScript 运行时") || message.includes("挑战求解失败")) return "未找到兼容的 JavaScript 运行时（QuickJS-NG / Node 22+ / Deno 2.3+）。";
   if (message.includes("解析超时")) return "解析超时，请检查网络连接后重试。";

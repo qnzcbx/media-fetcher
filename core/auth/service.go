@@ -68,6 +68,8 @@ func isHostTrustedForSite(siteID, host string) bool {
 				return true
 			}
 		}
+	case "twitter":
+		return host == "x.com" || host == "twitter.com" || host == "video.twimg.com" || host == "pbs.twimg.com"
 	case "youtube":
 		for _, d := range []string{"youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "ggpht.com"} {
 			if host == d || strings.HasSuffix(host, "."+d) {

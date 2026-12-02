@@ -7,6 +7,7 @@ import BrandIcon from "../icons/BrandIcon.vue";
   <div class="support-text">
     <span class="brand-hover" :style="{ '--brand-color': brands.bilibili.color }"><BrandIcon name="bilibili" /> Bilibili</span>
     <span class="brand-hover" :style="{ '--brand-color': brands.youtube.color }"><BrandIcon name="youtube" /> YouTube</span>
+    <span class="brand-hover" :style="{ '--brand-color': brands.twitter.color }"><BrandIcon name="twitter" /> X</span>
     <span class="brand-hover" :style="{ '--brand-color': brands.lofter.color }"><BrandIcon name="lofter" /> LOFTER</span>
   </div>
 </template>
@@ -15,6 +16,7 @@ import BrandIcon from "../icons/BrandIcon.vue";
 .support-text {
   @apply flex items-center justify-center;
   gap: 16px;
+  flex-wrap: wrap;
   color: var(--text-assist);
   font-size: 14px;
   margin-top: 16px;
