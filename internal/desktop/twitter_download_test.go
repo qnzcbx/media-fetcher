@@ -1,0 +1,141 @@
+package desktop
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"media-fetcher/core/auth"
+	"media-fetcher/core/downloader"
+	"media-fetcher/core/extractor"
+	"media-fetcher/pkg/vault"
+)
+
+type twitterBatchFixture struct {
+	media *extractor.MediaInfo
+	calls atomic.Int32
+}
+
+func (*twitterBatchFixture) SiteID() string    { return "twitter" }
+func (*twitterBatchFixture) Match(string) bool { return true }
+func (f *twitterBatchFixture) Extract(context.Context, string, extractor.ExtractOptions) (*extractor.MediaInfo, error) {
+	f.calls.Add(1)
+	return f.media, nil
+}
+
+func TestTwitterBatchOrderCancellationAndHistory(t *testing.T) {
+	ffmpeg, err := downloader.FindFFmpeg()
+	if err != nil {
+		t.Skip("FFmpeg 不可用")
+	}
+	source := filepath.Join(t.TempDir(), "silent.mp4")
+	if out, err := exec.Command(ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:r=10",
+		"-t", "1", "-an", "-c:v", "mpeg4", source).CombinedOutput(); err != nil {
+		t.Fatalf("生成无声 MP4: %v %s", err, out)
+	}
+	original, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name   string
+		cancel bool
+		count  int
+	}{
+		{name: "单项失败后继续", count: 2},
+		{name: "取消剩余任务", cancel: true, count: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			touched := make(chan string, 4)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				touched <- r.URL.Path
+				if r.URL.Path == "/201" {
+					if test.cancel {
+						<-r.Context().Done()
+					} else {
+						http.NotFound(w, r)
+					}
+					return
+				}
+				http.ServeContent(w, r, "silent.mp4", time.Time{}, bytes.NewReader(original))
+			}))
+			defer server.Close()
+			cred, err := auth.NewCredentialService(t.TempDir(), vault.NewMockVault("twitter-desktop"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			const post = "https://x.com/i/web/status/100"
+			const taskID = "1234567890abcdef1234567890abcdef"
+			media := &extractor.MediaInfo{ID: "100", SiteID: "twitter"}
+			params := DownloadParams{URL: post, OutputDir: t.TempDir(), VideoID: -1, AudioID: -1, Mode: "complete", TaskID: taskID}
+			for _, id := range []string{"200", "201", "202"} {
+				sel := TwitterSelection{PostID: "100", MediaID: id, StreamKey: "100:" + id + ":http-500"}
+				params.TwitterMedia = append(params.TwitterMedia, sel)
+				media.MediaItems = append(media.MediaItems, extractor.MediaItem{
+					ID: id, PostID: "100", SourceURL: post, Title: id,
+					ProgressiveStreams: []extractor.VideoStream{
+						{StreamKey: sel.StreamKey, URL: server.URL + "/" + id, Size: int64(len(original)), Animated: id == "200"},
+					},
+				})
+			}
+			crossed := params.TwitterMedia[0]
+			crossed.StreamKey = params.TwitterMedia[1].StreamKey
+			if _, _, err := matchTwitterSelection(media, crossed); err == nil {
+				t.Fatal("接受了其他媒体的画质键")
+			}
+			fixture := &twitterBatchFixture{media: media}
+			reg := extractor.NewRegistry()
+			reg.Register(fixture)
+			svc := &DesktopService{registry: reg, credService: cred, historyDir: t.TempDir()}
+			if err := svc.StartDownload(params); err != nil {
+				t.Fatal(err)
+			}
+			defer svc.CancelDownload()
+			for _, want := range []string{"/200", "/201"} {
+				select {
+				case got := <-touched:
+					if got != want {
+						t.Fatalf("下载顺序错误: 得到 %s, 希望 %s", got, want)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("未启动下载")
+				}
+			}
+			if test.cancel {
+				if !svc.hasActiveDownload() || svc.StartDownload(params) == nil {
+					t.Fatal("批次下载期间接受了第二个任务")
+				}
+				svc.CancelDownload()
+			}
+			svc.waitDownloadStopped(10 * time.Second)
+			if svc.hasActiveDownload() || fixture.calls.Load() != 1 {
+				t.Fatal("整组任务未共享一次活动状态和解析")
+			}
+			if test.cancel && len(touched) != 0 {
+				t.Fatal("取消后仍访问了下一项")
+			}
+			history, err := svc.DownloadHistory()
+			if err != nil || len(history) != test.count {
+				t.Fatalf("独立历史记录数量不符: %+v, %v", history, err)
+			}
+			sawAnimated := false
+			for _, rec := range history {
+				sawAnimated = sawAnimated || rec.ID == taskID+"-200" && rec.Animated
+				saved, err := os.ReadFile(rec.FinalPath)
+				if err != nil || !bytes.Equal(saved, original) {
+					t.Fatalf("无声 MP4 没有原样保存: %v", err)
+				}
+			}
+			if !sawAnimated {
+				t.Fatalf("未保留动图身份: %+v", history)
+			}
+		})
+	}
+}

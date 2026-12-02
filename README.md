@@ -46,7 +46,7 @@ Media Fetcher 是一款基于 **Go Core + MyGo (v0.10.0) + Vue 3** 构建的本�
 | --- | --- | --- |
 | **YouTube** | 公开单视频（`youtube.com/watch?v=...`、`youtu.be/...`、`m.youtube.com/...`）与竖屏 Shorts（`/shorts/...`）；独立 HTTPS 视频轨（AVC / VP9 / AV1、按短边归档竖屏画质、区分帧率与 HDR/SDR）与独立音轨（AAC / Opus） | 仅支持匿名公开内容；不支持账号登录、私有/会员/年龄限制视频、DRM、直播/预告流、HLS/DASH Manifest 协议流、播放列表或频道批量下载 |
 | **Bilibili** | 普通 BV 视频、分 P、番剧 EP 单集与 SS 剧集选择；匿名解析与本机扫码授权；支持实际返回的 AVC / HEVC / AV1、HDR / 杜比视界与 AAC / Hi-Res FLAC / Dolby 音轨 | 短链请先展开为完整链接；仅支持当前账号实际可访问的 DASH 资源，不支持 DRM、试看突破或批量下载 |
-| **X（Twitter）** | 公开帖子 HTTPS MP4、竖屏、GIF 动图、多视频选择及 `/video/N`；支持完整视频、仅视频及提取音频 | 匿名模式，仅支持可探测的直连 MP4。动图保存为无声 MP4。不支持静态图片、HLS、登录、Spaces 或直播 |
+| **X（Twitter）** | 公开帖子 HTTPS MP4、竖屏、GIF 动图、`/video/N` 和多媒体连续下载。桌面保存原始 MP4，CLI 可提取单轨 | 匿名模式，仅支持可探测的直连 MP4。动图保存为无声 MP4。不支持静态图片、HLS、登录、Spaces 或直播 |
 | **LOFTER** | 匿名解析公开图片与图文帖子，支持缩略图预览与多选下载 | 仅支持公开可访问帖子 |
 
 > **分工明确**：对于 YouTube 和 X，外部 `yt-dlp` **仅用于元数据与可用轨道 JSON 提取（`--skip-download --dump-single-json`）**，所有媒体文件的 HTTP 下载、分块 Range 重试、进度汇报与 FFmpeg 封装均由 Media Fetcher 自有 Go Core 完成。

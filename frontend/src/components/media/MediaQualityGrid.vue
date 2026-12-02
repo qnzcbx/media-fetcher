@@ -11,6 +11,6 @@
 <style scoped>
 /* 响应式列宽属于复杂布局规则，保留原生 CSS。 */
 .media-grid {
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
 }
 </style>

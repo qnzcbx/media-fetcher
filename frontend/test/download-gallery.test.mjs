@@ -61,6 +61,24 @@ try {
   assert.equal(fast.isDownloading.value, false);
   assert.equal(fast.cards.value[0].status, "cancelled");
 
+  let twitterRequest;
+  const twitter = createDownloads({ ...api, start: async (request) => { twitterRequest = request; } });
+  const twitterMedia = ["200", "201"].map(MediaID => ({ PostID: "100", MediaID, StreamKey: `100:${MediaID}:http-500` }));
+  const tweet = {
+    siteId: "twitter", mediaItems: twitterMedia.map(({ MediaID, PostID, StreamKey }) => ({
+      id: MediaID, postId: PostID, title: MediaID, progressiveStreams: [{ id: 0, stream_key: StreamKey }],
+    })),
+  };
+  assert.equal(await twitter.doDownload({ ...params, TwitterMedia: twitterMedia }, tweet, {}), true);
+  const twitterTask = twitterRequest.TaskID;
+  assert.deepEqual(twitter.cards.value.map(card => card.id), [`${twitterTask}-200`, `${twitterTask}-201`]);
+  twitter.handleProgress(event("done", "200", twitterTask, { record: { ...twitter.cards.value[0], status: "done" } }));
+  twitter.handleProgress(event("item-error", "201", twitterTask));
+  twitter.handleProgress(event("finished", "", twitterTask));
+  await twitter.act(twitter.cards.value[1], "retry");
+  assert.deepEqual(twitterRequest.TwitterMedia, [twitterMedia[1]]);
+  assert.deepEqual(twitter.cards.value.map(card => card.status), ["queued", "done"]);
+
   // 批量移除：部分失败时保留失败记录，并跳过活动任务。
   const removeState = createDownloads({
     validateDirectory: async (path) => path || "C:\\Downloads",

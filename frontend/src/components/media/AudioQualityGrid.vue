@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { audioKey, sortAudioStreams } from "../../utils/media";
+import { audioKey, audioSizeLabel, sortAudioStreams } from "../../utils/media";
 import { computed } from "vue";
 import MediaQualityCard from "./MediaQualityCard.vue";
 import MediaQualityGrid from "./MediaQualityGrid.vue";
 import type { AudioStream } from "../../mygo";
+import type { AudioFormat } from "../../utils/preferences";
 
 const props = defineProps<{
   audioStreams: AudioStream[];
   cover?: string;
   selectedAudioID: number;
   selectedAudioKey: string;
+  format: AudioFormat;
 }>();
 
 const emit = defineEmits<{
@@ -27,6 +29,7 @@ const ordered = computed(() => sortAudioStreams(props.audioStreams));
       :key="audioKey(stream)"
       :cover="cover"
       :label="stream.quality"
+      :sizeLabel="audioSizeLabel(stream, format)"
       kind="audio"
       :selected="selectedAudioKey === audioKey(stream)"
       @select="emit('select', stream.id, audioKey(stream))"

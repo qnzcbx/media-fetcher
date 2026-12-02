@@ -7,6 +7,12 @@ const props = withDefaults(
   defineProps<{
     cover?: string;
     label: string;
+    details?: string;
+    selectionLabel?: string;
+    sizeLabel?: string;
+    duration?: string;
+    badge?: string;
+    emptyCoverLabel?: string;
     selected?: boolean;
     kind?: "video" | "audio";
     locked?: boolean;
@@ -38,15 +44,23 @@ watch(
   <div
     class="media-card"
     :class="{ active: selected, locked, 'accent-label': accentLabel }"
-    role="button"
-    tabindex="0"
-    @click="emit('select')"
-    @keydown.enter.prevent="emit('select')"
-    @keydown.space.prevent="emit('select')"
   >
+    <button
+      class="card-select"
+      type="button"
+      :aria-label="selectionLabel || label"
+      :aria-pressed="locked ? undefined : selected"
+      :title="details"
+      @click="emit('select')"
+    />
     <div class="media-cover">
       <img v-if="cover && !failed" :src="cover" alt="" @error="failed = true" />
-      <div v-else class="cover-placeholder">{{ cover ? "暂无封面" : "加载中..." }}</div>
+      <div v-else class="cover-placeholder">
+        {{ cover ? "暂无封面" : emptyCoverLabel || "加载中..." }}
+      </div>
+      <span v-if="sizeLabel && !locked" class="cover-badge size-badge">{{ sizeLabel }}</span>
+      <span v-if="duration" class="cover-badge duration-badge">{{ duration }}</span>
+      <span v-if="badge" class="cover-badge type-badge">{{ badge }}</span>
       <Music v-if="kind === 'audio' && !locked" class="kind-badge" :size="22" aria-hidden="true" />
       <div v-if="locked" class="lock-overlay">
         <LockKeyhole :size="28" color="#fff" />
@@ -55,7 +69,9 @@ watch(
         <CheckCircle :size="20" />
       </div>
     </div>
-    <div class="media-label">{{ label }}</div>
+    <div class="media-label" :class="{ 'interactive-label': $slots.label }">
+      <slot name="label">{{ label }}</slot>
+    </div>
   </div>
 </template>
 
@@ -72,9 +88,21 @@ watch(
   box-shadow: 0 4px 12px var(--shadow-color);
 }
 
-.media-card:focus-visible {
+.media-card:has(:focus-visible) {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+
+.card-select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  cursor: pointer;
 }
 
 .media-card.active {
@@ -119,13 +147,41 @@ watch(
   background: #fff;
 }
 
-.media-label {
-  @apply text-center font-medium;
-  padding: 12px;
-  min-height: 20px;
+.cover-badge {
+  position: absolute;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 56%);
+  color: white;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
+
+.size-badge { top: 8px; left: 8px; }
+.duration-badge { bottom: 8px; right: 8px; }
+.type-badge { bottom: 8px; left: 8px; }
+
+.media-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  padding: 0 8px;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.interactive-label {
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.interactive-label :slotted(*) { pointer-events: auto; }
 
 .media-card.accent-label .media-label {
   color: var(--primary);
 }
+
 </style>

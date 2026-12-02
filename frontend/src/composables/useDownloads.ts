@@ -1,18 +1,42 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { downloadAPI } from "../api/download";
-import type { DownloadParams, DownloadRecord, MediaInfoResponse, ProgressInfo, DeletePlan } from "../mygo";
+import type {
+  DownloadParams,
+  DownloadRecord,
+  MediaInfoResponse,
+  ProgressInfo,
+  DeletePlan,
+} from "../mygo";
 import { isActiveStatus, isProcessingStage } from "../utils/downloadStatus";
 
 type Request = Omit<DownloadParams, "TaskID">;
-export type GalleryCard = DownloadRecord & { preview?: string; progress?: ProgressInfo; fileState?: string; canRecycle?: boolean; retry?: Request };
+export type GalleryCard = DownloadRecord & {
+  preview?: string;
+  progress?: ProgressInfo;
+  fileState?: string;
+  canRecycle?: boolean;
+  retry?: Request;
+};
 
 export function createDownloads(api = downloadAPI) {
   const cards = ref<GalleryCard[]>([]);
   const error = ref("");
   const removing = ref(false);
-  const recycleConfirmation = ref<{ ids: string[]; names: string[]; skipped: number; plan?: DeletePlan; deleteFiles: boolean }>();
+  const recycleConfirmation = ref<{
+    ids: string[];
+    names: string[];
+    skipped: number;
+    plan?: DeletePlan;
+    deleteFiles: boolean;
+  }>();
   const managementError = ref("");
-  const active = ref<{ id: string; accepted: boolean; cancelling: boolean; terminal: boolean; cards: GalleryCard[] }>();
+  const active = ref<{
+    id: string;
+    accepted: boolean;
+    cancelling: boolean;
+    terminal: boolean;
+    cards: GalleryCard[];
+  }>();
   const isDownloading = computed(() => !!active.value);
 
   const handleProgress = (event: ProgressInfo) => {
@@ -34,11 +58,15 @@ export function createDownloads(api = downloadAPI) {
     const card = task.cards.find((item) => item.id === task.id + "-" + event.itemId);
     if (!card || card.status === "done" || card.status === "failed") return;
     if (event.stage === "done" && event.record) {
-      Object.assign(card, event.record, { retry: undefined, progress: undefined,
-        preview: event.record.thumbnail ? undefined : card.preview });
+      Object.assign(card, event.record, {
+        retry: undefined,
+        progress: undefined,
+        preview: event.record.thumbnail ? undefined : card.preview,
+      });
       if (event.message) error.value = event.message;
     } else if (event.stage === "item-error") {
       if (event.message) error.value = event.message;
+      card.progress = event;
       card.status = "failed";
     } else {
       card.progress = event;
@@ -46,17 +74,39 @@ export function createDownloads(api = downloadAPI) {
     }
   };
 
-  const start = async (params: Request, seeds: Pick<GalleryCard, "kind" | "title" | "siteId" | "preview" | "resourceId" | "animated">[]) => {
+  const start = async (
+    params: Request,
+    seeds: Pick<GalleryCard, "kind" | "title" | "siteId" | "preview" | "resourceId" | "animated">[],
+  ) => {
     if (active.value || !seeds.length) return false;
     error.value = "";
-    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
     const createdAt = new Date().toISOString();
-    active.value = { id, accepted: false, terminal: false, cancelling: false, cards: seeds.map((seed) => ({
-      ...seed, id: id + "-" + (seed.kind === "image" ? seed.resourceId : "media"),
-      taskId: id, sourceUrl: "", finalPath: "", thumbnail: "", createdAt, completedAt: "",
-      status: "queued", codec: params.VideoCodec,
-      retry: { ...params, SelectedImage: seed.kind === "image" ? [seed.resourceId] : [] },
-    })) };
+    const taskCards = seeds.map((seed, index) => {
+      const selected = params.TwitterMedia?.[index];
+      const itemId = selected?.MediaID ?? (seed.kind === "image" ? seed.resourceId : "media");
+      return {
+        ...seed,
+        id: `${id}-${itemId}`,
+        taskId: id,
+        sourceUrl: "",
+        finalPath: "",
+        thumbnail: "",
+        createdAt,
+        completedAt: "",
+        status: "queued",
+        codec: params.VideoCodec,
+        progress: undefined,
+        retry: {
+          ...params,
+          TwitterMedia: selected ? [selected] : [],
+          SelectedImage: seed.kind === "image" ? [seed.resourceId] : [],
+        },
+      };
+    });
+    active.value = { id, accepted: false, terminal: false, cancelling: false, cards: taskCards };
     const task = active.value;
     try {
       params = { ...params, OutputDir: await api.validateDirectory(params.OutputDir) };
@@ -73,15 +123,56 @@ export function createDownloads(api = downloadAPI) {
     }
   };
 
-  const doDownload = (params: Request, media: MediaInfoResponse, previews: Record<string, string>) => {
-    const picked = media.progressiveStreams?.find(stream => stream.stream_key === params.ProgressiveKey);
-    const shared = { siteId: media.siteId, title: media.title, animated: picked?.animated };
-    return start(params, media.images?.length
-      ? media.images.filter((image) => params.SelectedImage.includes(image.index)).map((image) => ({
-          ...shared, kind: "image", resourceId: image.index, preview: previews[image.url],
-        }))
-      : [{ ...shared, kind: params.Mode === "audio" ? "audio" : "video",
-          resourceId: picked?.id ?? (params.VideoID < 0 ? params.AudioID : params.VideoID), preview: previews[media.coverUrl] }]);
+  const doDownload = (
+    params: Request,
+    media: MediaInfoResponse,
+    previews: Record<string, string>,
+  ) => {
+    if (params.TwitterMedia?.length) {
+      const seeds = params.TwitterMedia.flatMap((selected) => {
+        const item = media.mediaItems?.find(
+          (item) => item.postId === selected.PostID && item.id === selected.MediaID,
+        );
+        const stream = item?.progressiveStreams.find(
+          (stream) => stream.stream_key === selected.StreamKey,
+        );
+        return item && stream
+          ? [
+              {
+                siteId: media.siteId,
+                title: item.title,
+                animated: item.type === "animated",
+                kind: "video",
+                resourceId: stream.id,
+                preview: previews[item.coverUrl],
+              },
+            ]
+          : [];
+      });
+      if (seeds.length !== params.TwitterMedia.length) return Promise.resolve(false);
+      return start(params, seeds);
+    }
+    const shared = { siteId: media.siteId, title: media.title };
+    return start(
+      params,
+      media.images?.length
+        ? media.images
+            .filter((image) => params.SelectedImage.includes(image.index))
+            .map((image) => ({
+              ...shared,
+              kind: "image",
+              resourceId: image.index,
+              preview: previews[image.url],
+            }))
+        : [
+            {
+              ...shared,
+              kind: params.Mode === "audio" ? "audio" : "video",
+              resourceId: params.VideoID < 0 ? params.AudioID : params.VideoID,
+              preview: previews[media.coverUrl],
+            },
+          ],
+    );
   };
 
   const doCancel = async () => {
@@ -96,7 +187,8 @@ export function createDownloads(api = downloadAPI) {
     } catch {
       if (active.value === task) {
         task.cancelling = false;
-        for (const card of task.cards) if (card.status === "cancelling") card.status = card.progress ? "running" : "queued";
+        for (const card of task.cards)
+          if (card.status === "cancelling") card.status = card.progress ? "running" : "queued";
         error.value = "无法取消下载，请重试";
       }
     }
@@ -106,24 +198,40 @@ export function createDownloads(api = downloadAPI) {
   const refreshFileStates = async () => {
     if (!api.fileStates) return;
     const generation = ++stateGeneration;
-    const result = await api.fileStates(cards.value.filter(card => card.status === "done").map(card => card.id));
+    const result = await api.fileStates(
+      cards.value.filter((card) => card.status === "done").map((card) => card.id),
+    );
     if (generation !== stateGeneration) return;
     for (const state of result ?? []) {
-      const card = cards.value.find(card => card.id === state.id);
-      if (card) { card.fileState = state.status; card.canRecycle = state.canRecycle; }
+      const card = cards.value.find((card) => card.id === state.id);
+      if (card) {
+        card.fileState = state.status;
+        card.canRecycle = state.canRecycle;
+      }
     }
   };
   const recycleMultiple = async (ids: string[]) => {
     if (removing.value) return;
     managementError.value = "";
-    const targets = cards.value.filter(card => ids.includes(card.id) && !isActiveStatus(card.status));
+    const targets = cards.value.filter(
+      (card) => ids.includes(card.id) && !isActiveStatus(card.status),
+    );
     if (!targets.length) return;
     removing.value = true;
     try {
-      const plan = await api.prepareDeletion(targets.map(card => card.id));
-      recycleConfirmation.value = { ids: targets.map(card => card.id), names: targets.map(card => card.finalPath?.split(/[\\/]/).pop() || card.title), skipped: plan.skipped, plan, deleteFiles: plan.targets.length > 0 };
-    } catch { managementError.value = "无法检查待删除文件，请重试"; }
-    finally { removing.value = false; }
+      const plan = await api.prepareDeletion(targets.map((card) => card.id));
+      recycleConfirmation.value = {
+        ids: targets.map((card) => card.id),
+        names: targets.map((card) => card.finalPath?.split(/[\\/]/).pop() || card.title),
+        skipped: plan.skipped,
+        plan,
+        deleteFiles: plan.targets.length > 0,
+      };
+    } catch {
+      managementError.value = "无法检查待删除文件，请重试";
+    } finally {
+      removing.value = false;
+    }
   };
   const confirmRecycle = async () => {
     const confirmation = recycleConfirmation.value;
@@ -137,12 +245,20 @@ export function createDownloads(api = downloadAPI) {
     ++stateGeneration;
     try {
       const results = await api.executeDeletion(confirmation.plan!.token);
-      const removed = results.filter(item => item.status === "recycled").map(item => item.id);
-      cards.value = cards.value.filter(card => !removed.includes(card.id));
-      managementError.value = results.filter(item => item.status !== "recycled" && item.status !== "cancelled").map(item => item.message).filter(Boolean).join("；");
+      const removed = results.filter((item) => item.status === "recycled").map((item) => item.id);
+      cards.value = cards.value.filter((card) => !removed.includes(card.id));
+      managementError.value = results
+        .filter((item) => item.status !== "recycled" && item.status !== "cancelled")
+        .map((item) => item.message)
+        .filter(Boolean)
+        .join("；");
       recycleConfirmation.value = undefined;
-    } catch (cause) { managementError.value = cause instanceof Error ? cause.message : "文件操作失败，请重试"; }
-    finally { removing.value = false; await refreshFileStates().catch(() => {}); }
+    } catch (cause) {
+      managementError.value = cause instanceof Error ? cause.message : "文件操作失败，请重试";
+    } finally {
+      removing.value = false;
+      await refreshFileStates().catch(() => {});
+    }
   };
 
   const loadHistory = async () => {
@@ -159,7 +275,9 @@ export function createDownloads(api = downloadAPI) {
   const removeMultiple = async (ids: string[]) => {
     if (removing.value) return;
     // 只处理当前存在且允许移除的记录，活动任务跳过。
-    const targets = cards.value.filter((card) => ids.includes(card.id) && !isActiveStatus(card.status));
+    const targets = cards.value.filter(
+      (card) => ids.includes(card.id) && !isActiveStatus(card.status),
+    );
     if (!targets.length) return;
     removing.value = true;
     error.value = "";
@@ -188,7 +306,8 @@ export function createDownloads(api = downloadAPI) {
       error.value = "";
       if (action === "file" || action === "folder") await refreshFileStates();
       if (action === "retry" && card.retry) {
-        if (await start(card.retry, [card])) cards.value = cards.value.filter((item) => item.id !== card.id);
+        if (await start(card.retry, [card]))
+          cards.value = cards.value.filter((item) => item.id !== card.id);
       } else if (action === "recycle") {
         await recycleMultiple([card.id]);
       } else if (action === "remove") {
@@ -203,26 +322,52 @@ export function createDownloads(api = downloadAPI) {
     }
   };
 
-  return { managementError, recycleConfirmation, confirmRecycle, refreshFileStates, recycleMultiple, cards, error, isDownloading, isRemoving: removing, handleProgress, doDownload, doCancel, loadHistory, act, removeMultiple };
+  return {
+    managementError,
+    recycleConfirmation,
+    confirmRecycle,
+    refreshFileStates,
+    recycleMultiple,
+    cards,
+    error,
+    isDownloading,
+    isRemoving: removing,
+    handleProgress,
+    doDownload,
+    doCancel,
+    loadHistory,
+    act,
+    removeMultiple,
+  };
 }
 
 export const progressPercent = (progress?: ProgressInfo) => {
-  if (!progress || isProcessingStage(progress.stage) || progress.stage === "publishing") return undefined;
+  if (!progress || isProcessingStage(progress.stage) || progress.stage === "publishing")
+    return undefined;
   const total = progress.stage === "images" ? progress.total : progress.overallTotal;
   const downloaded = progress.stage === "images" ? progress.downloaded : progress.overallDownloaded;
-  return total > 0 && downloaded < total ? Math.floor(Math.max(0, Math.min(1, downloaded / total)) * 100) : undefined;
+  return total > 0 && downloaded < total
+    ? Math.floor(Math.max(0, Math.min(1, downloaded / total)) * 100)
+    : undefined;
 };
 
 export const useDownloads = () => {
   const state = createDownloads();
   let unsubscribe: (() => void) | undefined;
   let lastFocus = 0;
-  const focus = () => { if (Date.now() - lastFocus < 2000) return; lastFocus = Date.now(); void state.refreshFileStates().catch(() => {}); };
+  const focus = () => {
+    if (Date.now() - lastFocus < 2000) return;
+    lastFocus = Date.now();
+    void state.refreshFileStates().catch(() => {});
+  };
   onMounted(() => {
     window.addEventListener("focus", focus);
     unsubscribe = downloadAPI.subscribe(state.handleProgress);
     void state.loadHistory();
   });
-  onUnmounted(() => { unsubscribe?.(); window.removeEventListener("focus", focus); });
+  onUnmounted(() => {
+    unsubscribe?.();
+    window.removeEventListener("focus", focus);
+  });
   return state;
 };

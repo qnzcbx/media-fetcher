@@ -11,8 +11,10 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"media-fetcher/core/auth"
@@ -27,8 +29,8 @@ var postPath = regexp.MustCompile(`^/(?:i/web|[a-zA-Z0-9_]{1,15})/status/([1-9][
 var mediaIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 
 type target struct {
-	post, canonical, media string
-	indexed                bool
+	post, canonical string
+	index           int
 }
 
 func parseTarget(raw string) (target, error) {
@@ -48,11 +50,8 @@ func parseTarget(raw string) (target, error) {
 	if m == nil {
 		return target{}, extractor.ErrInvalidURL
 	}
-	media := u.Query().Get("mfetch_media")
-	if media != "" && (!mediaIDPattern.MatchString(media) || m[2] != "") {
-		return target{}, extractor.ErrInvalidURL
-	}
-	return target{post: m[1], canonical: "https://x.com/i/web/status/" + m[1] + m[2], media: media, indexed: m[2] != ""}, nil
+	index, _ := strconv.Atoi(strings.TrimPrefix(m[2], "/video/"))
+	return target{post: m[1], canonical: "https://x.com/i/web/status/" + m[1] + m[2], index: index}, nil
 }
 
 // CleanSource 清理分享参数，保留明确指定的平台视频序号。
@@ -93,13 +92,15 @@ func (e *Extractor) Extract(ctx context.Context, raw string, opt extractor.Extra
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	playlist := "--yes-playlist"
-	if t.indexed {
-		playlist = "--no-playlist"
+	playlist := []string{"--yes-playlist", "--ignore-errors"}
+	if t.index > 0 {
+		playlist = []string{"--no-playlist"}
 	}
-	args := []string{"--ignore-config", "--no-config-locations", "--no-cookies", "--no-cookies-from-browser", "--no-js-runtimes", "--no-cache-dir", "--no-plugin-dirs", "--skip-download", "--dump-single-json", "--use-extractors", "twitter", "--socket-timeout", "12", playlist, "--", t.canonical}
+	args := []string{"--ignore-config", "--no-config-locations", "--no-cookies", "--no-cookies-from-browser", "--no-js-runtimes", "--no-cache-dir", "--no-plugin-dirs", "--skip-download", "--dump-single-json", "--use-extractors", "twitter", "--socket-timeout", "12"}
+	args = append(args, playlist...)
+	args = append(args, "--", t.canonical)
 	rawJSON, stderr, err := ytdlp.Run(ctx, tool.Path, args)
-	if err != nil {
+	if err != nil || strings.TrimSpace(string(rawJSON)) == "null" {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -159,6 +160,7 @@ type format struct {
 	FPS      float64           `json:"fps"`
 	TBR      float64           `json:"tbr"`
 	Size     int64             `json:"filesize"`
+	Estimate int64             `json:"filesize_approx"`
 	DRM      any               `json:"has_drm"`
 	Headers  map[string]string `json:"http_headers"`
 }
@@ -175,59 +177,63 @@ func (e *Extractor) parse(ctx context.Context, t target, raw []byte) (*extractor
 	if post.Type != "playlist" {
 		entries = []entry{post}
 	}
-	if t.indexed && post.Type == "playlist" {
+	if t.index > 0 && post.Type == "playlist" {
 		return nil, fmt.Errorf("%w: X 未能定位链接指定的视频", extractor.ErrAPIDenied)
 	}
-	source := t.canonical
-	if t.media != "" {
-		source += "?mfetch_media=" + t.media
-	}
-	result := &extractor.MediaInfo{SiteID: "twitter", ID: t.post, Title: post.Title, Author: post.Uploader, IsAnonymous: true, SourceURL: source, Type: extractor.MediaTypeVideo}
-	for _, item := range entries {
-		if !belongsToPost(item, t.post) || !hasDirectFormat(item) {
+	result := &extractor.MediaInfo{SiteID: "twitter", ID: t.post, Title: post.Title, Author: post.Uploader, IsAnonymous: true, SourceURL: t.canonical, Type: extractor.MediaTypeVideo}
+	items := make([]extractor.MediaItem, len(entries))
+	probeSlots := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	candidates := 0
+	seen := make(map[string]bool)
+	for i, item := range entries {
+		if !belongsToPost(item, t.post) || !hasDirectFormat(item) || seen[item.ID] {
 			continue
 		}
-		label := fmt.Sprintf("视频 %d", len(result.Episodes)+1)
-		if item.Duration > 0 && item.Duration < 86400 {
-			label += fmt.Sprintf(" · %d:%02d", int(item.Duration)/60, int(item.Duration)%60)
-		}
-		result.Episodes = append(result.Episodes, extractor.Episode{ID: item.ID, Title: label, URL: t.canonical + "?mfetch_media=" + item.ID})
+		seen[item.ID] = true
+		candidates++
+		wg.Go(func() {
+			index := i + 1
+			if t.index > 0 {
+				index = t.index
+			}
+			items[i] = e.mediaItem(ctx, t, item, index, probeSlots)
+		})
 	}
-	if t.media != "" && len(result.Episodes) == 0 {
-		return nil, fmt.Errorf("%w: 所选 X 媒体已失效", extractor.ErrResourceExpired)
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	if len(result.Episodes) == 0 {
-		return nil, unsupported()
+	for _, item := range items {
+		if len(item.ProgressiveStreams) > 0 {
+			result.MediaItems = append(result.MediaItems, item)
+		}
 	}
-	if len(result.Episodes) > 1 && t.media == "" {
-		return result, nil
+	result.UnavailableMedia = len(entries) - len(result.MediaItems)
+	if len(result.MediaItems) == 0 {
+		if candidates == 0 {
+			return nil, unsupported()
+		}
+		return nil, fmt.Errorf("%w: X 直连媒体轨道探测失败，请检查 ffprobe 或网络", extractor.ErrUnsupportedMedia)
 	}
-	for _, item := range entries {
-		if !belongsToPost(item, t.post) || !hasDirectFormat(item) || t.media != "" && item.ID != t.media {
-			continue
-		}
-		result.ID = item.ID
-		result.Title = item.Title
-		result.Author = item.Uploader
-		if trustedURL(item.Thumbnail, "pbs.twimg.com") {
-			result.CoverURL = item.Thumbnail
-		}
-		if item.Duration > 0 && item.Duration < 86400 {
-			result.Duration = time.Duration(item.Duration * float64(time.Second))
-		}
-		result.ProgressiveStreams = e.streams(ctx, t.post, item)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if len(result.ProgressiveStreams) == 0 {
-			return nil, fmt.Errorf("%w: X 直连媒体轨道探测失败，请检查 ffprobe 或网络", extractor.ErrUnsupportedMedia)
-		}
-		if t.indexed {
-			result.Episodes = nil
-		}
-		return result, nil
+	return result, nil
+}
+
+func (e *Extractor) mediaItem(ctx context.Context, t target, item entry, index int, probeSlots chan struct{}) extractor.MediaItem {
+	streams, duration := e.streams(ctx, t.post, item, probeSlots)
+	media := extractor.MediaItem{ID: item.ID, PostID: t.post, Index: index, Type: extractor.MediaTypeVideo,
+		SourceURL: t.canonical, Title: item.Title, ProgressiveStreams: streams}
+	if len(streams) > 0 && streams[0].Animated {
+		media.Type = extractor.MediaTypeAnimated
 	}
-	return nil, fmt.Errorf("%w: 所选 X 媒体已失效", extractor.ErrResourceExpired)
+	if trustedURL(item.Thumbnail, "pbs.twimg.com") {
+		media.CoverURL = item.Thumbnail
+	}
+	if item.Duration > 0 && item.Duration < 86400 {
+		duration = item.Duration
+	}
+	media.DurationSeconds = duration
+	return media
 }
 
 func belongsToPost(e entry, post string) bool {
@@ -248,9 +254,11 @@ func hasDirectFormat(e entry) bool {
 	return false
 }
 
-func (e *Extractor) streams(ctx context.Context, post string, item entry) []extractor.VideoStream {
-	const rangeChunkSize = 10 << 20
+func (e *Extractor) streams(ctx context.Context, post string, item entry, probeSlots chan struct{}) ([]extractor.VideoStream, float64) {
 	var streams []extractor.VideoStream
+	var wg sync.WaitGroup
+	variants := make([]extractor.VideoStream, len(item.Formats))
+	durations := make([]float64, len(variants))
 	seen := map[string]bool{}
 	for i := len(item.Formats) - 1; i >= 0; i-- {
 		f := item.Formats[i]
@@ -264,64 +272,111 @@ func (e *Extractor) streams(ctx context.Context, post string, item entry) []extr
 			continue
 		}
 		seen[key] = true
-		headers := downloader.SanitizeHeaders(item.Headers)
-		if headers == nil {
-			headers = map[string]string{}
-		}
-		for k, v := range downloader.SanitizeHeaders(f.Headers) {
-			headers[k] = v
-		}
-		codec, hasAudio := f.Video, f.Audio != "" && f.Audio != "none" && f.Audio != "unknown"
-		animated := strings.HasPrefix(u.Path, "/tweet_video/")
-		size := f.Size
-		var chunkSize int64
-		fps := f.FPS
-		if animated || codec == "" || codec == "unknown" || f.Audio == "" || f.Audio == "unknown" {
-			p, n, hasRange, err := e.probe(ctx, f.URL, headers)
-			if err != nil {
-				continue
-			}
-			if n > 0 {
-				size = n
-			}
-			if hasRange && size > rangeChunkSize {
-				chunkSize = rangeChunkSize
-			}
-			codec = ""
-			hasAudio = false
-			for _, track := range p.Streams {
-				switch track.Type {
-				case "video":
-					codec = track.Codec
-					if f.Width <= 0 || f.Height <= 0 {
-						f.Width, f.Height = track.Width, track.Height
-					}
-					if fps <= 0 {
-						fps = frameRate(track.FrameRate)
-					}
-				case "audio":
-					hasAudio = true
-				}
-			}
-			if codec == "" || animated && hasAudio {
-				continue
-			}
-		}
-		label := "MP4"
-		if f.Width > 0 && f.Height > 0 {
-			label = fmt.Sprintf("%d × %d", f.Width, f.Height)
-		}
-		group := fmt.Sprintf("%dx%d@%g", f.Width, f.Height, fps)
-		if f.Width <= 0 || f.Height <= 0 {
-			group = f.ID
-		}
-		fpsLabel := ""
-		if fps > 0 && fps <= 1000 {
-			fpsLabel = strconv.FormatFloat(math.Round(fps*100)/100, 'f', -1, 64)
-		}
-		streams = append(streams, extractor.VideoStream{ID: i, StreamKey: key, QualityGroupKey: group, QualityLabel: label, URL: f.URL, Headers: headers, Container: "mp4", MIMEType: "video/mp4", Width: f.Width, Height: f.Height, FrameRate: fpsLabel, Codec: codec, Bandwidth: int64(f.TBR * 1000), Size: size, ChunkSize: chunkSize, HasAudio: hasAudio, Animated: animated})
+		wg.Go(func() {
+			variants[i], durations[i] = e.stream(ctx, f, item, u, key, i, probeSlots)
+		})
 	}
-	return streams
+	wg.Wait()
+	for _, stream := range variants {
+		if stream.StreamKey != "" {
+			streams = append(streams, stream)
+		}
+	}
+	sort.SliceStable(streams, func(i, j int) bool {
+		a, b := streams[i], streams[j]
+		if shortA, shortB := min(a.Width, a.Height), min(b.Width, b.Height); shortA != shortB {
+			return shortA > shortB
+		}
+		if a.Width*a.Height != b.Width*b.Height {
+			return a.Width*a.Height > b.Width*b.Height
+		}
+		fpsA, _ := strconv.ParseFloat(a.FrameRate, 64)
+		fpsB, _ := strconv.ParseFloat(b.FrameRate, 64)
+		if fpsA != fpsB {
+			return fpsA > fpsB
+		}
+		return a.Bandwidth > b.Bandwidth
+	})
+	var duration float64
+	for _, stream := range streams {
+		if seconds := durations[stream.ID]; seconds > 0 && seconds < 86400 {
+			duration = seconds
+			break
+		}
+	}
+	return streams, duration
+}
+
+func (e *Extractor) stream(ctx context.Context, f format, item entry, u *url.URL, key string, i int, probeSlots chan struct{}) (extractor.VideoStream, float64) {
+	const rangeChunkSize = 10 << 20
+	headers := downloader.SanitizeHeaders(item.Headers)
+	if headers == nil {
+		headers = map[string]string{}
+	}
+	for k, v := range downloader.SanitizeHeaders(f.Headers) {
+		headers[k] = v
+	}
+	codec, hasAudio := f.Video, f.Audio != "" && f.Audio != "none" && f.Audio != "unknown"
+	animated := strings.HasPrefix(u.Path, "/tweet_video/")
+	size := f.Size
+	var chunkSize int64
+	var duration float64
+	fps := f.FPS
+	if animated || codec == "" || codec == "unknown" || f.Audio == "" || f.Audio == "unknown" {
+		select {
+		case probeSlots <- struct{}{}:
+		case <-ctx.Done():
+			return extractor.VideoStream{}, 0
+		}
+		p, n, hasRange, err := e.probe(ctx, f.URL, headers)
+		<-probeSlots
+		if err != nil {
+			return extractor.VideoStream{}, 0
+		}
+		duration = p.Seconds()
+		if n > 0 {
+			size = n
+		}
+		if hasRange && size > rangeChunkSize {
+			chunkSize = rangeChunkSize
+		}
+		codec = ""
+		hasAudio = false
+		for _, track := range p.Streams {
+			switch track.Type {
+			case "video":
+				codec = track.Codec
+				if f.Width <= 0 || f.Height <= 0 {
+					f.Width, f.Height = track.Width, track.Height
+				}
+				if fps <= 0 {
+					fps = frameRate(track.FrameRate)
+				}
+			case "audio":
+				hasAudio = true
+			}
+		}
+		if codec == "" || animated && hasAudio {
+			return extractor.VideoStream{}, 0
+		}
+	}
+	label := "MP4"
+	if f.Width > 0 && f.Height > 0 {
+		shortSide := min(f.Width, f.Height)
+		label = fmt.Sprintf("%dp", shortSide)
+		if fps >= 48 && fps <= 1000 {
+			label += strconv.Itoa(int(math.Round(fps)))
+		}
+	}
+	group := fmt.Sprintf("%dx%d@%g", f.Width, f.Height, fps)
+	if f.Width <= 0 || f.Height <= 0 {
+		group = f.ID
+	}
+	fpsLabel := ""
+	if fps > 0 && fps <= 1000 {
+		fpsLabel = strconv.FormatFloat(math.Round(fps*100)/100, 'f', -1, 64)
+	}
+	return extractor.VideoStream{ID: i, StreamKey: key, QualityGroupKey: group, QualityLabel: label, URL: f.URL, Headers: headers, Container: "mp4", MIMEType: "video/mp4", Width: f.Width, Height: f.Height, FrameRate: fpsLabel, Codec: codec, Bandwidth: int64(f.TBR * 1000), Size: size, ChunkSize: chunkSize, HasAudio: hasAudio, Animated: animated, SizeEstimate: f.Estimate}, duration
 }
 
 func trustedURL(raw, host string) bool {

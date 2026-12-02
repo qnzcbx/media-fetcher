@@ -122,22 +122,22 @@ func (s *DesktopService) SetWindow(w *mygo.Window) {
 
 // MediaInfoResponse 发送给前端的媒体信息响应结构体
 type MediaInfoResponse struct {
-	DurationSeconds    float64                 `json:"durationSeconds"`
-	ProgressiveStreams []extractor.VideoStream `json:"progressiveStreams"`
-	Episodes           []extractor.Episode     `json:"episodes"`
-	SourceURL          string                  `json:"sourceUrl"`
-	SeasonTitle        string                  `json:"seasonTitle"`
-	EpisodeTitle       string                  `json:"episodeTitle"`
-	SiteID             string                  `json:"siteId"`
-	ID                 string                  `json:"id"`
-	Title              string                  `json:"title"`
-	Author             string                  `json:"author"`
-	CoverURL           string                  `json:"coverUrl"`
-	IsAnonymous        bool                    `json:"isAnonymous"`
-	UsedAccountID      string                  `json:"usedAccountId"`
-	VideoStreams       []extractor.VideoStream `json:"videoStreams"`
-	AudioStreams       []extractor.AudioStream `json:"audioStreams"`
-	Images             []extractor.ImageItem   `json:"images"`
+	MediaItems       []extractor.MediaItem   `json:"mediaItems"`
+	UnavailableMedia int                     `json:"unavailableMedia"`
+	Episodes         []extractor.Episode     `json:"episodes"`
+	SourceURL        string                  `json:"sourceUrl"`
+	SeasonTitle      string                  `json:"seasonTitle"`
+	EpisodeTitle     string                  `json:"episodeTitle"`
+	SiteID           string                  `json:"siteId"`
+	ID               string                  `json:"id"`
+	Title            string                  `json:"title"`
+	Author           string                  `json:"author"`
+	CoverURL         string                  `json:"coverUrl"`
+	IsAnonymous      bool                    `json:"isAnonymous"`
+	UsedAccountID    string                  `json:"usedAccountId"`
+	VideoStreams     []extractor.VideoStream `json:"videoStreams"`
+	AudioStreams     []extractor.AudioStream `json:"audioStreams"`
+	Images           []extractor.ImageItem   `json:"images"`
 }
 
 func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResponse, error) {
@@ -162,7 +162,7 @@ func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResp
 	s.saveExtractSnapshot(urlStr, accountID, media)
 
 	return MediaInfoResponse{
-		DurationSeconds: media.Duration.Seconds(), ProgressiveStreams: media.ProgressiveStreams,
+		MediaItems: media.MediaItems, UnavailableMedia: media.UnavailableMedia,
 		Episodes: media.Episodes, SourceURL: media.SourceURL, SeasonTitle: media.SeasonTitle, EpisodeTitle: media.EpisodeTitle,
 		SiteID:        media.SiteID,
 		ID:            media.ID,
@@ -346,23 +346,23 @@ func (s *DesktopService) PollBiliQRCode(qrcodeKey string) (PollResult, error) {
 }
 
 type DownloadParams struct {
-	ProgressiveKey string
-	Mode           string
-	AudioFormat    string
-	PreviewURLs    []string
-	CoverPreview   string
-	previews       map[string]string
-	snapshot       *extractor.MediaInfo
-	TaskID         string
-	URL            string
-	AccountID      string
-	OutputDir      string
-	VideoID        int
-	VideoCodec     string
-	VideoKey       string
-	AudioID        int
-	AudioKey       string
-	SelectedImage  []int
+	TwitterMedia  []TwitterSelection
+	Mode          string
+	AudioFormat   string
+	PreviewURLs   []string
+	CoverPreview  string
+	previews      map[string]string
+	snapshot      *extractor.MediaInfo
+	TaskID        string
+	URL           string
+	AccountID     string
+	OutputDir     string
+	VideoID       int
+	VideoCodec    string
+	VideoKey      string
+	AudioID       int
+	AudioKey      string
+	SelectedImage []int
 }
 
 var ProgressEvent = mygo.NewEvent[ProgressInfo]("progress")
@@ -414,6 +414,10 @@ func (s *DesktopService) StartDownload(params DownloadParams) error {
 		s.downloadMu.Unlock()
 		return err
 	}
+	if (ext.SiteID() == "twitter") != (len(params.TwitterMedia) > 0) {
+		s.downloadMu.Unlock()
+		return errors.New("下载请求与平台不匹配")
+	}
 	params.snapshot = s.lookupExtractSnapshot(ext.SiteID(), params.URL, params.AccountID)
 	finish := s.useAccount(ext.SiteID(), params.AccountID)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -421,15 +425,19 @@ func (s *DesktopService) StartDownload(params DownloadParams) error {
 	s.cancelDownload = cancel
 	s.activeDownload = true
 	s.downloadDone = doneCh
-	s.downloadMu.Unlock()
-
 	s.resetTaskCompletion(params.TaskID)
 	s.updateTrayDownloadProgress(ProgressInfo{Stage: "starting"})
+	s.downloadMu.Unlock()
 
 	go func() {
 		defer finish()
 		defer close(doneCh)
-		err := s.doDownload(ctx, params)
+		var err error
+		if len(params.TwitterMedia) > 0 {
+			err = s.doTwitterDownload(ctx, params, ext)
+		} else {
+			err = s.doDownload(ctx, params)
+		}
 		stage, message := "finished", ""
 		if err != nil {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
@@ -451,10 +459,9 @@ func (s *DesktopService) StartDownload(params DownloadParams) error {
 			s.downloadDone = nil
 		}
 		s.emitDownload(params.TaskID, "", ProgressInfo{Stage: stage, Message: message})
-		s.downloadMu.Unlock()
-
 		s.resetTrayTooltip()
 		summary := s.takeTaskCompletion(params.TaskID)
+		s.downloadMu.Unlock()
 		if stage == "finished" && summary.Count > 0 {
 			s.notifyTaskCompleted(summary)
 		}
@@ -477,14 +484,10 @@ func (s *DesktopService) emitDownload(taskID, itemID string, info ProgressInfo) 
 
 func (s *DesktopService) CancelDownload() {
 	s.downloadMu.Lock()
-	cancel := s.cancelDownload
-	active := s.activeDownload
-	s.downloadMu.Unlock()
-	if active {
+	defer s.downloadMu.Unlock()
+	if s.cancelDownload != nil {
+		s.cancelDownload()
 		s.updateTrayDownloadProgress(ProgressInfo{Stage: "cancelling"})
-	}
-	if cancel != nil {
-		cancel()
 	}
 }
 
@@ -583,54 +586,7 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 	}
 	createdAt := time.Now()
 	complete := func(itemID, kind, path string, resourceID int, animated bool) {
-		var fileSize int64
-		if info, err := os.Stat(path); err == nil {
-			fileSize = info.Size()
-		}
-		record := DownloadRecord{
-			ID: params.TaskID + "-" + itemID, TaskID: params.TaskID, SiteID: media.SiteID, Kind: kind,
-			Title: media.Title, Animated: animated, SourceURL: cleanSource(params.URL), FinalPath: path, CreatedAt: createdAt,
-			CompletedAt: time.Now(), Status: "done", ResourceID: resourceID, Codec: params.VideoCodec,
-			FileSize: fileSize,
-		}
-		if kind == "audio" {
-			if probe, err := downloader.ProbeMedia(ctx, path); err == nil && len(probe.Streams) == 1 {
-				record.Codec = probe.Streams[0].Codec
-			}
-		}
-
-		if info, err := os.Stat(path); err == nil {
-			record.FileIdentity = fileIdentity(info)
-		}
-		record.Format = strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
-		if kind != "image" {
-			if probe, err := downloader.ProbeMedia(ctx, path); err == nil {
-				record.DurationSeconds = probe.Seconds()
-			}
-		}
-		cover := params.CoverPreview
-		if cover == "" {
-			cover = params.previews[media.CoverURL]
-		}
-		if kind == "image" {
-			for _, img := range media.Images {
-				if img.Index == resourceID {
-					cover = params.previews[img.URL]
-					break
-				}
-			}
-		}
-
-		message := ""
-		if params.TaskID != "" {
-			var err error
-			record, err = s.saveRecord(record, cover)
-			if err != nil {
-				message = "文件已下载，历史记录保存失败"
-			}
-		}
-		s.recordTaskCompletion(params.TaskID, record.ID, record.Title, kind)
-		s.emitDownload(params.TaskID, itemID, ProgressInfo{Stage: "done", FinalPath: path, Record: &record, Message: message})
+		s.completeDownload(ctx, params, media, itemID, kind, path, resourceID, animated, createdAt)
 	}
 	client := s.credService.GetAnonymousClient(media.SiteID)
 	if media.UsedAccountID != "" {
@@ -731,52 +687,6 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 			complete(itemID, "image", path, img.Index, false)
 		}
 
-		return nil
-	}
-
-	if params.ProgressiveKey != "" || len(media.ProgressiveStreams) > 0 {
-		var stream *extractor.VideoStream
-		for i := range media.ProgressiveStreams {
-			if media.ProgressiveStreams[i].StreamKey == params.ProgressiveKey {
-				stream = &media.ProgressiveStreams[i]
-				break
-			}
-		}
-		if stream == nil {
-			return &outputFailure{errors.New("所选直连媒体已失效，请重新解析")}
-		}
-		if params.Mode != "video" && !stream.HasAudio {
-			return &outputFailure{errors.New("所选媒体没有音轨")}
-		}
-		d = downloader.New(twitter.MediaClient(client))
-		path, err := d.Download(ctx, nil, stream.URL, downloader.DownloadOptions{OutputDir: workDir, Filename: "source.mp4", Headers: stream.Headers, ExpectedSize: stream.Size, ChunkSize: stream.ChunkSize, OnProgress: func(n, total int64) {
-			s.emitDownload(params.TaskID, "media", ProgressInfo{Stage: "video", Downloaded: n, Total: total, OverallDownloaded: n, OverallTotal: total})
-		}})
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if shouldRetryWithFreshExtract(err) {
-				return &outputFailure{errors.New("直连媒体地址失效或服务器拒绝访问，请重新解析")}
-			}
-			return &outputFailure{errors.New("直连媒体下载失败，请检查网络后重试")}
-		}
-		stage := func(stage string) { s.emitDownload(params.TaskID, "media", ProgressInfo{Stage: stage}) }
-		stage("remuxing")
-		staged, format, err := downloader.PrepareProgressiveMP4(ctx, path, workDir, params.Mode, params.AudioFormat, stream.HasAudio, stage)
-		if err != nil {
-			return &outputFailure{err}
-		}
-		stage("publishing")
-		final, err := publishUnique(ctx, staged, filepath.Join(outputDir, downloader.SanitizeFilename(media.Title)+"."+format))
-		if err != nil {
-			return err
-		}
-		kind := "video"
-		if params.Mode == "audio" {
-			kind = "audio"
-		}
-		complete("media", kind, final, stream.ID, stream.Animated)
 		return nil
 	}
 
@@ -952,3 +862,55 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 }
 
 type outputFailure struct{ error }
+
+// completeDownload 持久化单个输出并通知下载图库。
+func (s *DesktopService) completeDownload(ctx context.Context, params DownloadParams, media *extractor.MediaInfo, itemID, kind, path string, resourceID int, animated bool, createdAt time.Time) {
+	var fileSize int64
+	if info, err := os.Stat(path); err == nil {
+		fileSize = info.Size()
+	}
+	record := DownloadRecord{
+		ID: params.TaskID + "-" + itemID, TaskID: params.TaskID, SiteID: media.SiteID, Kind: kind,
+		Title: media.Title, Animated: animated, SourceURL: cleanSource(params.URL), FinalPath: path, CreatedAt: createdAt,
+		CompletedAt: time.Now(), Status: "done", ResourceID: resourceID, Codec: params.VideoCodec,
+		FileSize: fileSize,
+	}
+	if kind == "audio" {
+		if probe, err := downloader.ProbeMedia(ctx, path); err == nil && len(probe.Streams) == 1 {
+			record.Codec = probe.Streams[0].Codec
+		}
+	}
+
+	if info, err := os.Stat(path); err == nil {
+		record.FileIdentity = fileIdentity(info)
+	}
+	record.Format = strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
+	if kind != "image" {
+		if probe, err := downloader.ProbeMedia(ctx, path); err == nil {
+			record.DurationSeconds = probe.Seconds()
+		}
+	}
+	cover := params.CoverPreview
+	if cover == "" {
+		cover = params.previews[media.CoverURL]
+	}
+	if kind == "image" {
+		for _, img := range media.Images {
+			if img.Index == resourceID {
+				cover = params.previews[img.URL]
+				break
+			}
+		}
+	}
+
+	message := ""
+	if params.TaskID != "" {
+		var err error
+		record, err = s.saveRecord(record, cover)
+		if err != nil {
+			message = "文件已下载，历史记录保存失败"
+		}
+	}
+	s.recordTaskCompletion(params.TaskID, record.ID, record.Title, kind)
+	s.emitDownload(params.TaskID, itemID, ProgressInfo{Stage: "done", FinalPath: path, Record: &record, Message: message})
+}

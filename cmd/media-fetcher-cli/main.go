@@ -132,13 +132,12 @@ func handleExtract(args []string) {
 	}
 	fmt.Printf("模式: 匿名=%v (使用账号: %s)\n", media.IsAnonymous, media.UsedAccountID)
 
-	for i, ep := range media.Episodes {
-		if media.SiteID == "twitter" {
-			fmt.Printf("  媒体 [%d] %s\n", i+1, ep.Title)
+	for i, item := range media.MediaItems {
+		fmt.Printf("  媒体 [%d] %s（ID %s，%s）\n", i+1, item.Title, item.ID, item.Type)
+		for j, f := range item.ProgressiveStreams {
+			fmt.Printf("    MP4 [%d] %s %dx%d (%s，音轨 %t，%d 字节，key=%s)\n",
+				j, f.QualityLabel, f.Width, f.Height, f.Codec, f.HasAudio, f.Size, f.StreamKey)
 		}
-	}
-	for i, f := range media.ProgressiveStreams {
-		fmt.Printf("  直连 MP4 [%d] %s (%s，音轨 %t，动图 %t，%d 字节)\n", i, f.QualityLabel, f.Codec, f.HasAudio, f.Animated, f.Size)
 	}
 
 	if len(media.VideoStreams) > 0 {
@@ -345,19 +344,15 @@ func handleDownload(args []string) {
 	}
 
 	if media.SiteID == "twitter" {
-		if len(media.ProgressiveStreams) == 0 && len(media.Episodes) > 0 {
-			if *mediaIndex < 1 || *mediaIndex > len(media.Episodes) {
-				for i, ep := range media.Episodes {
-					fmt.Printf("%d: %s\n", i+1, ep.Title)
-				}
-				fmt.Fprintln(os.Stderr, "请使用 -media 指定列表序号，或使用 /video/N 链接")
-				os.Exit(1)
+		if len(media.MediaItems) == 1 && *mediaIndex == 0 {
+			*mediaIndex = 1
+		}
+		if *mediaIndex < 1 || *mediaIndex > len(media.MediaItems) {
+			for i, item := range media.MediaItems {
+				fmt.Printf("%d: %s\n", i+1, item.Title)
 			}
-			media, err = ext.Extract(ctx, media.Episodes[*mediaIndex-1].URL, extractor.ExtractOptions{})
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
-			}
+			fmt.Fprintln(os.Stderr, "请使用 -media 指定列表序号，或使用 /video/N 链接")
+			os.Exit(1)
 		}
 		mode := "complete"
 		if *videoOnly {
@@ -366,7 +361,7 @@ func handleDownload(args []string) {
 		if *audioOnly {
 			mode = "audio"
 		}
-		if err := downloadTwitter(ctx, twitter.MediaClient(credService.GetAnonymousClient("twitter")), media, *outputDir, mode, *audioFormat, *videoIdx, *videoKey); err != nil {
+		if err := downloadTwitter(ctx, twitter.MediaClient(credService.GetAnonymousClient("twitter")), media.MediaItems[*mediaIndex-1], *outputDir, mode, *audioFormat, *videoIdx, *videoKey); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

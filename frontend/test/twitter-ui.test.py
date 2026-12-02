@@ -1,8 +1,17 @@
+import os
+from pathlib import Path
+
 from playwright.sync_api import expect, sync_playwright
 
 MOCK = """
 const base = 'https://x.com/i/status/100';
-const episodes = [200, 201].map((id, i) => ({id: String(id), title: `视频 ${i + 1}`, url: `${base}?mfetch_media=${id}`}));
+const variant = (id, quality, width, height, size, size_estimate) =>
+  ({id: 0, stream_key: `100:${id}:${quality}`, codec: 'h264', quality_label: quality, width, height, size, size_estimate});
+const item = (id, index, streams, type = 'video') =>
+  ({id, index, postId: '100', type, title: `媒体 ${index}`, coverUrl: '', durationSeconds: 12, sourceUrl: base, progressiveStreams: streams});
+const first = item('200', 1, [variant('200', '1080p60', 1920, 1080, 100 * 1048576), variant('200', '360p', 640, 360, 1024)]);
+const second = item('201', 2, [variant('201', '720p', 720, 1280, undefined, 20 * 1048576), variant('201', '270p', 270, 480)]);
+const gif = item('202', 3, [variant('202', '270p', 480, 270, 128)], 'animated');
 export const DesktopService = {
   getAccounts: async () => [],
   downloadHistory: async () => [],
@@ -12,10 +21,23 @@ export const DesktopService = {
   startDownload: async (params) => { window.lastDownload = params; },
   extract: async (url, account) => {
     if (account) throw Error('X 只能匿名解析');
-    const id = new URL(url).searchParams.get('mfetch_media');
-    const gif = id === '201';
-    const progressiveStreams = id ? [{id: 0, stream_key: `100:${id}:http-500`, codec: 'h264', quality_label: '720 × 1280', has_audio: !gif, animated: gif, size: 1024, width: 720, height: 1280}] : [];
-    return {id: id ?? '100', title: '测试帖子', siteId: 'twitter', coverUrl: '', sourceUrl: url, usedAccountId: '', episodes, progressiveStreams, videoStreams: [], audioStreams: [], images: [], durationSeconds: 10};
+    const host = new URL(url).hostname;
+    if (host === 'www.bilibili.com' || host === 'www.youtube.com') {
+      const video = (id, label, size, codec = 'avc1') => ({id, codec, quality_label: label,
+        width: 1920, height: 1080, bandwidth: 1000, size: size * 1048576, container: 'mp4'});
+      const audio = (id, rate, size) => ({id, codec: 'mp4a.40.2', container: 'm4a',
+        quality: `${rate}Kbps`, bandwidth: rate * 1000, size: size * 1048576});
+      const youtube = host === 'www.youtube.com';
+      return {siteId: youtube ? 'youtube' : 'bilibili', title: '多画质样本', coverUrl: '', sourceUrl: url, usedAccountId: '',
+        videoStreams: youtube ? ['4K', '1440P', '1080P', '720P', '480P', '360P', '240P'].map((label, i) =>
+          ({...video(120 - i, label, 70 - i * 10), ...(i === 0 ? {width: 3840, height: 2160} : {})}))
+          : [video(80, '1080P', 14), video(80, '1080P', 10, 'hev1'), video(64, '720P', 0)],
+        audioStreams: [audio(30280, 192, 2), audio(30232, 96, 1)], images: []};
+    }
+    const path = new URL(url).pathname;
+    const mediaItems = path.endsWith('/video/2') ? [second] : path.endsWith('/101') ? [gif] : path.endsWith('/102') ? [first] : [first, second, {...gif, type: 'video'}];
+    const unavailableMedia = path.endsWith('/102') ? 1 : 0;
+    return {id: '100', title: '测试帖子', siteId: 'twitter', coverUrl: '', sourceUrl: url, usedAccountId: '', mediaItems, unavailableMedia, videoStreams: [], audioStreams: [], images: []};
   },
 };
 export const events = {progress: {on: () => () => {}}};
@@ -26,6 +48,8 @@ with sync_playwright() as playwright:
     page = browser.new_page(viewport={"width": 960, "height": 680})
     page.route("**/src/mygo.ts", lambda route: route.fulfill(content_type="text/javascript", body=MOCK))
     page.goto("http://127.0.0.1:5178")
+    page.wait_for_load_state("networkidle")
+    screenshots = os.getenv("MFETCH_PICKER_SCREENSHOTS")
     x_brand = page.get_by_text("X", exact=True)
     x_icon = x_brand.locator("svg")
     for theme, color in [("light", "rgb(32, 36, 39)"), ("dark", "rgb(232, 236, 239)")]:
@@ -35,30 +59,116 @@ with sync_playwright() as playwright:
         x_brand.hover()
         expect(x_brand).to_have_css("color", color)
         expect(x_icon).to_have_css("fill", color)
-    page.get_by_role("textbox", name="你的链接").fill("https://x.com/i/status/100")
-    page.get_by_role("button", name="下载", exact=True).click()
-    picker = page.get_by_role("combobox", name="媒体")
-    picker.click()
-    second_media = page.get_by_role("option", name="视频 2")
-    expect(second_media).to_be_visible()
-    assert second_media.evaluate("""(item) => {
-        const menu = item.closest('[data-reka-popper-content-wrapper]');
-        const overlay = document.querySelector('.modal-overlay');
-        return Number(getComputedStyle(menu).zIndex) > Number(getComputedStyle(overlay).zIndex);
-    }""")
-    second_media.click()
-    expect(page.get_by_text("GIF 动图 · 无声 MP4", exact=False)).to_be_visible()
-    expect(page.get_by_role("button", name="仅音频", exact=True)).to_be_disabled()
-    picker.click()
-    page.get_by_role("option", name="视频 1").click()
-    expect(page.get_by_role("button", name="仅音频", exact=True)).to_be_enabled()
-    page.get_by_role("button", name="仅音频", exact=True).click()
-    page.get_by_role("button", name="原始", exact=True).click()
-    page.get_by_role("button", name="下载原始音频", exact=True).click()
+
+    def screenshot(name):
+        if screenshots:
+            page.screenshot(path=Path(screenshots) / name)
+
+    def open_link(url):
+        page.get_by_role("textbox", name="你的链接").fill(url)
+        page.get_by_role("button", name="下载", exact=True).click()
+        return page.get_by_role("dialog", name="选择资源")
+
+    def open_post(path):
+        return open_link("https://x.com/i/status/" + path)
+
+    page.locator("html").evaluate("el => el.dataset.theme = 'light'")
+    legacy = open_link("https://www.bilibili.com/video/BV1uYWq6UEFb/")
+    expect(legacy.get_by_role("button", name="完整视频")).to_be_visible()
+    expect(legacy.locator(".size-badge")).to_have_text(["约 16 MB"])
+    screenshot("01-bilibili.png")
+    legacy.get_by_role("button", name="高级设置", exact=False).click()
+    page.get_by_role("button", name="HEVC", exact=True).click()
+    expect(legacy.locator(".size-badge")).to_have_text(["约 12 MB"])
+    page.get_by_role("combobox", name="音质").click()
+    page.get_by_role("option", name="96Kbps").click()
+    expect(legacy.locator(".size-badge")).to_have_text(["约 11 MB"])
+    page.get_by_role("button", name="关闭高级设置").click()
+    legacy.get_by_role("button", name="仅视频").click()
+    expect(legacy.locator(".size-badge")).to_have_text(["10 MB"])
+    legacy.get_by_role("button", name="仅音频").click()
+    legacy.get_by_role("button", name="M4A", exact=True).click()
+    expect(legacy.locator(".size-badge")).to_have_text(["2 MB", "1 MB"])
+    legacy.get_by_role("button", name="MP3", exact=True).click()
+    expect(legacy.locator(".size-badge")).to_have_count(0)
+    legacy.get_by_role("button", name="关闭").click()
+
+    youtube = open_link("https://www.youtube.com/watch?v=jNQXAC9IVRw")
+    expect(youtube.get_by_role("button", name="4K", exact=True)).to_be_visible()
+    scroll = youtube.locator(".resource-content.themed-scrollbar")
+    assert scroll.evaluate("el => el.scrollHeight > el.clientHeight")
+    screenshot("02-youtube.png")
+    youtube.get_by_role("button", name="关闭").click()
+
+    single = open_post("102")
+    highest = single.get_by_role("button", name="1080P60", exact=True)
+    expect(highest).to_have_attribute("aria-pressed", "true")
+    expect(highest).to_have_attribute("title", "1920 × 1080")
+    expect(single.get_by_text("1920 × 1080", exact=True)).to_have_count(0)
+    expect(single.get_by_text("100 MB", exact=True)).to_be_visible()
+    expect(single.get_by_text("有 1 项资源暂不可用")).to_be_visible()
+    expect(single.get_by_role("button", name="仅音频", exact=True)).to_have_count(0)
+    expect(single.get_by_role("button", name="下载视频")).to_be_enabled()
+    footer_height = single.locator(".media-label").first.bounding_box()["height"]
+    screenshot("03-x-single.png")
+    single_height = single.bounding_box()["height"]
+    single.get_by_role("button", name="关闭").click()
+
+    animated = open_post("101")
+    expect(animated.get_by_text("GIF 动图 · 00:12 · MP4")).to_be_visible()
+    expect(animated.get_by_role("button", name="下载动图")).to_be_enabled()
+    expect(animated.get_by_role("combobox")).to_have_count(0)
+    screenshot("04-x-gif.png")
+    animated.get_by_role("button", name="关闭").click()
+
+    indexed = open_post("100/video/2")
+    expect(indexed.get_by_role("button", name="720P", exact=True)).to_have_attribute("title", "720 × 1280")
+    expect(indexed.get_by_text("约 20 MB", exact=True)).to_be_visible()
+    indexed.get_by_role("button", name="关闭").click()
+
+    batch = open_post("100")
+    expect(batch.get_by_role("button", name="下载所选资源（3）")).to_be_enabled()
+    assert abs(batch.bounding_box()["height"] - single_height) < 1
+    expect(batch.get_by_role("combobox")).to_have_count(2)
+    assert abs(batch.locator(".media-label").first.bounding_box()["height"] - footer_height) < 1
+    expect(batch.get_by_text("视频 1", exact=True)).to_have_count(0)
+    expect(batch.locator(".duration-badge")).to_have_count(3)
+    page.locator("html").evaluate("el => el.dataset.theme = 'dark'")
+    screenshot("05-x-batch-dark.png")
+    page.set_viewport_size({"width": 415, "height": 470})
+    body = batch.locator(".rmodal-body")
+    assert body.evaluate("el => el.scrollHeight > el.clientHeight")
+    footer = batch.get_by_role("button", name="下载所选资源（3）")
+    before_scroll = footer.bounding_box()["y"]
+    body.evaluate("el => el.scrollTop = el.scrollHeight")
+    assert abs(footer.bounding_box()["y"] - before_scroll) < 1
+    page.set_viewport_size({"width": 960, "height": 680})
+    all_items = batch.get_by_role("checkbox", name="全选")
+    expect(all_items).to_be_checked()
+    all_items.click()
+    expect(all_items).not_to_be_checked()
+    expect(batch.get_by_role("button", name="下载所选资源（0）")).to_be_disabled()
+    all_items.click()
+    batch.get_by_role("combobox", name="视频 1画质").click()
+    expect(page.get_by_role("option")).to_have_text(["1080P60", "360P"])
+    screenshot("06-x-quality-menu.png")
+    page.get_by_role("option", name="360P").click()
+    expect(all_items).to_be_checked()
+    expect(batch.get_by_role("combobox", name="视频 2画质")).to_have_text("720P")
+    batch.get_by_role("combobox", name="视频 2画质").click()
+    page.get_by_role("option", name="270P").click()
+    expect(batch.locator(".size-badge")).to_have_text(["1 KB", "128 B"])
+    expect(batch.get_by_text("已选 3 项 · 1.1 KB（合计不完整）")).to_be_visible()
+    batch.get_by_role("button", name="视频 3", exact=True).click()
+    expect(all_items).to_have_attribute("aria-checked", "mixed")
+    batch.get_by_role("button", name="下载所选资源（2）").click()
     page.wait_for_function("window.lastDownload !== undefined")
     request = page.evaluate("window.lastDownload")
-    assert request["ProgressiveKey"] == "100:200:http-500"
+    assert request["TwitterMedia"] == [
+        {"PostID": "100", "MediaID": "200", "StreamKey": "100:200:360p"},
+        {"PostID": "100", "MediaID": "201", "StreamKey": "100:201:270p"},
+    ]
     assert request["VideoID"] == request["AudioID"] == -1
-    assert request["Mode"] == "audio" and request["AudioFormat"] == "original"
+    assert request["Mode"] == "complete" and request["AudioFormat"] == ""
     browser.close()
-    print("X 品牌悬浮、媒体选择、GIF 禁用音频及直连下载参数通过")
+    print("资源弹窗定向测试通过")

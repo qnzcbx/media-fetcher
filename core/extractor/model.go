@@ -6,9 +6,10 @@ import "time"
 type MediaType string
 
 const (
-	MediaTypeVideo MediaType = "video"
-	MediaTypeAudio MediaType = "audio"
-	MediaTypeImage MediaType = "image"
+	MediaTypeVideo    MediaType = "video"
+	MediaTypeAudio    MediaType = "audio"
+	MediaTypeImage    MediaType = "image"
+	MediaTypeAnimated MediaType = "animated"
 )
 
 // VideoStream 描述单个可下载的视频流轨道信息。
@@ -19,6 +20,7 @@ type VideoStream struct {
 	DynamicRange    string            `json:"dynamic_range,omitempty"`
 	MIMEType        string            `json:"mime_type,omitempty"`
 	Size            int64             `json:"size,omitempty"`
+	SizeEstimate    int64             `json:"size_estimate,omitempty"`
 	ID              int               `json:"id"`                          // 兼容既有整数画质/格式代码（例如 Bilibili 116/80 或 YouTube itag）
 	QualityGroupKey string            `json:"quality_group_key,omitempty"` // 前端画质卡片分组键（如 "1080p-60fps-SDR"）；为空时回退按 ID 分组
 	StreamKey       string            `json:"stream_key,omitempty"`        // 平台内唯一轨道键，用于精确选择与下载前重解析匹配
@@ -67,25 +69,39 @@ type Episode struct {
 	URL   string `json:"url"`
 }
 
+// MediaItem 表示同一帖子中具有独立资源身份和画质的媒体。
+type MediaItem struct {
+	ID                 string        `json:"id"`
+	PostID             string        `json:"postId"`
+	Index              int           `json:"index"` // 上游媒体顺序；显式链接使用平台指定序号
+	Type               MediaType     `json:"type"`
+	Title              string        `json:"title"`
+	CoverURL           string        `json:"coverUrl"`
+	DurationSeconds    float64       `json:"durationSeconds"`
+	SourceURL          string        `json:"sourceUrl"`
+	ProgressiveStreams []VideoStream `json:"progressiveStreams"`
+}
+
 // MediaInfo 统一且结构化地承载自各站点解析出的媒体资源元数据与流描述符。
 type MediaInfo struct {
-	Episodes           []Episode     `json:"episodes,omitempty"`
-	SeasonTitle        string        `json:"season_title,omitempty"`
-	EpisodeTitle       string        `json:"episode_title,omitempty"`
-	SiteID             string        `json:"site_id"`
-	ID                 string        `json:"id"`
-	Title              string        `json:"title"`
-	Author             string        `json:"author,omitempty"`
-	CoverURL           string        `json:"cover_url,omitempty"`
-	Duration           time.Duration `json:"duration,omitempty"`
-	Type               MediaType     `json:"type"`
-	IsAnonymous        bool          `json:"is_anonymous"`
-	UsedAccountID      string        `json:"used_account_id,omitempty"`
-	ProgressiveStreams []VideoStream `json:"progressive_streams,omitempty"` // 直连文件，可包含音视频；不作为独立音轨
-	VideoStreams       []VideoStream `json:"video_streams,omitempty"`
-	AudioStreams       []AudioStream `json:"audio_streams,omitempty"`
-	Images             []ImageItem   `json:"images,omitempty"`
-	SourceURL          string        `json:"source_url"`
+	Episodes         []Episode     `json:"episodes,omitempty"`
+	SeasonTitle      string        `json:"season_title,omitempty"`
+	EpisodeTitle     string        `json:"episode_title,omitempty"`
+	SiteID           string        `json:"site_id"`
+	ID               string        `json:"id"`
+	Title            string        `json:"title"`
+	Author           string        `json:"author,omitempty"`
+	CoverURL         string        `json:"cover_url,omitempty"`
+	Duration         time.Duration `json:"duration,omitempty"`
+	Type             MediaType     `json:"type"`
+	IsAnonymous      bool          `json:"is_anonymous"`
+	UsedAccountID    string        `json:"used_account_id,omitempty"`
+	MediaItems       []MediaItem   `json:"media_items,omitempty"`
+	UnavailableMedia int           `json:"unavailable_media,omitempty"`
+	VideoStreams     []VideoStream `json:"video_streams,omitempty"`
+	AudioStreams     []AudioStream `json:"audio_streams,omitempty"`
+	Images           []ImageItem   `json:"images,omitempty"`
+	SourceURL        string        `json:"source_url"`
 }
 
 // ExtractOptions 配置解析调用的参数与认证要求。

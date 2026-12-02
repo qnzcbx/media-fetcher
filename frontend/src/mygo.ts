@@ -67,7 +67,7 @@ export interface DownloadFileState {
 }
 
 export interface DownloadParams {
-  ProgressiveKey: string;
+  TwitterMedia: TwitterSelection[];
   Mode: string;
   AudioFormat: string;
   PreviewURLs: string[];
@@ -145,8 +145,8 @@ export interface LifecycleState {
 
 /** MediaInfoResponse 发送给前端的媒体信息响应结构体 */
 export interface MediaInfoResponse {
-  durationSeconds: number;
-  progressiveStreams: VideoStream[];
+  mediaItems: MediaItem[];
+  unavailableMedia: number;
   episodes: Episode[];
   sourceUrl: string;
   seasonTitle: string;
@@ -162,6 +162,20 @@ export interface MediaInfoResponse {
   audioStreams: AudioStream[];
   images: ImageItem[];
 }
+
+export interface MediaItem {
+  id: string;
+  postId: string;
+  index: number;
+  type: MediaType;
+  title: string;
+  coverUrl: string;
+  durationSeconds: number;
+  sourceUrl: string;
+  progressiveStreams: VideoStream[];
+}
+
+export type MediaType = string;
 
 export interface PollResult {
   state: string;
@@ -218,6 +232,12 @@ export interface SafeAccount {
   isActive: boolean;
 }
 
+export interface TwitterSelection {
+  PostID: string;
+  MediaID: string;
+  StreamKey: string;
+}
+
 export interface VideoStream {
   has_audio?: boolean;
   animated?: boolean;
@@ -225,6 +245,7 @@ export interface VideoStream {
   dynamic_range?: string;
   mime_type?: string;
   size?: number;
+  size_estimate?: number;
   id: number;
   quality_group_key?: string;
   stream_key?: string;

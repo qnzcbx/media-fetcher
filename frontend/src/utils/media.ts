@@ -1,4 +1,6 @@
 import type { AudioStream, VideoStream } from "../mygo";
+import type { AudioFormat } from "./preferences";
+import { formatMediaSize } from "./fileMetadata";
 
 // 同画质分组，代表轨道用于卡片显示，streams 保留全部编码。
 export type UniqueVideoStream = {
@@ -30,6 +32,14 @@ const rank = (codec: string) => ({ AVC: 0, HEVC: 1, VP9: 2, AV1: 3 }[codecLabel(
 export const videoGroupKey = (stream: VideoStream) => stream.quality_group_key || String(stream.id);
 
 export const videoStreamKey = (stream: VideoStream) => stream.stream_key || `${stream.id}|${stream.codec}`;
+
+export const videoQualityLabel = (stream: VideoStream) =>
+  stream.quality_label.replace(/(\d)p(?=\d|\b)/g, "$1P");
+
+export const videoDetails = (stream: VideoStream) => [
+  stream.width > 0 && stream.height > 0 ? `${stream.width} × ${stream.height}` : "",
+  stream.frame_rate ? `${stream.frame_rate} fps` : "",
+].filter(Boolean).join(" · ");
 
 export const getUniqueVideoStreams = (streams: VideoStream[]): UniqueVideoStream[] => {
   const groups = new Map<string, VideoStream[]>();
@@ -110,4 +120,27 @@ export const resolveVideoContainer = (videoCodec: string, audioCodec?: string): 
     return "mkv";
   }
   return "mp4";
+};
+
+// 仅使用已有元数据。合并和改封装后的大小以估算展示。
+export const videoSizeLabel = (video: VideoStream, audio?: AudioStream, progressive = false) => {
+  if (progressive) return formatMediaSize(video.size, video.size_estimate);
+  if (audio) {
+    const videoBytes = (video.size ?? 0) > 0 ? video.size : video.size_estimate;
+    return videoBytes && videoBytes > 0 && audio.size && audio.size > 0
+      ? formatMediaSize(videoBytes + audio.size, undefined, true) : undefined;
+  }
+  const container = video.container || video.mime_type?.split(";")[0]?.split("/")[1];
+  return formatMediaSize(video.size, video.size_estimate, container !== resolveVideoContainer(video.codec));
+};
+
+export const audioSizeLabel = (audio: AudioStream, format: AudioFormat) => {
+  const codec = normalizeAudioFamily(audio.codec);
+  if ((format === "mp3" && codec !== "mp3") || (format === "m4a" && codec !== "aac")) {
+    // 转码后的大小取决于输出参数及内容，源音轨大小不能用作估算。
+    return undefined;
+  }
+  const container = audio.container || audio.mime_type?.split(";")[0]?.split("/")[1];
+  const direct = codec === "aac" ? container === "m4a" || container === "mp4" : container === codec;
+  return formatMediaSize(audio.size, undefined, !direct);
 };

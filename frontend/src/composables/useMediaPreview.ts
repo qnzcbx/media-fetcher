@@ -9,7 +9,7 @@ export const useMediaPreview = () => {
   const loadPreviews = async (media: MediaInfoResponse) => {
     const current = ++generation;
     previewMap.value = {};
-    const urls = new Set([media.coverUrl, ...(media.images ?? []).map((item) => item.url)]);
+    const urls = new Set([media.coverUrl, ...(media.mediaItems ?? []).map(item => item.coverUrl), ...(media.images ?? []).map((item) => item.url)]);
     await Promise.all([...urls].filter(Boolean).map(async (url) => {
       try {
         const preview = await fetchPreviewBase64(url, media.siteId);

@@ -339,7 +339,7 @@ func (s *DesktopService) InitTray() error {
 		menu := mygo.NewMenu([]*mygo.MenuItem{
 			{
 				ID:    "show",
-				Label: "显示主窗口",
+				Label: "打开 " + AppDisplayName,
 				Click: func(*mygo.MenuItem, *mygo.Window) {
 					s.ShowMainWindow()
 				},
@@ -362,7 +362,7 @@ func (s *DesktopService) InitTray() error {
 			},
 			{
 				ID:    "open-dir",
-				Label: "打开下载目录",
+				Label: "下载目录",
 				Click: func(*mygo.MenuItem, *mygo.Window) {
 					go func() {
 						_ = s.OpenDownloadDirectory(s.configuredDownloadDir())
@@ -380,7 +380,7 @@ func (s *DesktopService) InitTray() error {
 			mygo.Separator(),
 			{
 				ID:    "quit",
-				Label: "退出 " + AppDisplayName,
+				Label: "退出",
 				Click: func(*mygo.MenuItem, *mygo.Window) {
 					go s.RequestQuit()
 				},

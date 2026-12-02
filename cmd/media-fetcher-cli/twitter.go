@@ -12,7 +12,7 @@ import (
 	"media-fetcher/pkg/fsutil"
 )
 
-func downloadTwitter(ctx context.Context, client *http.Client, media *extractor.MediaInfo, dir, mode, audioFormat string, index int, key string) error {
+func downloadTwitter(ctx context.Context, client *http.Client, media extractor.MediaItem, dir, mode, audioFormat string, index int, key string) error {
 	streams := media.ProgressiveStreams
 	if key != "" {
 		index = -1
@@ -33,7 +33,6 @@ func downloadTwitter(ctx context.Context, client *http.Client, media *extractor.
 		if mode == "audio" {
 			return fmt.Errorf("此资源没有音轨")
 		}
-		mode = "video"
 	}
 	client.Timeout = 0
 	if err := os.MkdirAll(dir, 0755); err != nil {

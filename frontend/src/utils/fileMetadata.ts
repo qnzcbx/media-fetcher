@@ -38,6 +38,12 @@ export function formatFileSize(bytes: number) {
   return `${Number(bytes.toFixed(unit ? 1 : 0))} ${units[unit]}`;
 }
 
+export function formatMediaSize(size?: number, estimate?: number, repackaged = false) {
+  if (size && size > 0) return `${repackaged ? "约 " : ""}${formatFileSize(size)}`;
+  if (estimate && estimate > 0) return `约 ${formatFileSize(estimate)}`;
+  return undefined;
+}
+
 export function formatDuration(seconds?: number) {
   if (!seconds || !Number.isFinite(seconds) || seconds < 0) return "";
   const total = Math.floor(seconds);

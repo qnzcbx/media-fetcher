@@ -335,9 +335,6 @@ func PrepareProgressiveMP4(ctx context.Context, input, dir, mode, audioFormat st
 	format := "mp4"
 	switch mode {
 	case "complete":
-		if !hasAudio {
-			return "", "", fmt.Errorf("此资源没有音轨")
-		}
 		return input, format, ctx.Err()
 	case "video":
 		if !hasAudio && len(p.Streams) == 1 {

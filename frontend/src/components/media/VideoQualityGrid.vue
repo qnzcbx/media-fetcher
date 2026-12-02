@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import MediaQualityCard from "./MediaQualityCard.vue";
 import MediaQualityGrid from "./MediaQualityGrid.vue";
-import { pickVideoStreamForGroup, type UniqueVideoStream } from "../../utils/media";
+import { computed } from "vue";
+import type { AudioStream } from "../../mygo";
+import { pickVideoStreamForGroup, videoDetails, videoQualityLabel, videoSizeLabel, type UniqueVideoStream } from "../../utils/media";
 
 const props = defineProps<{
   videoStreams: UniqueVideoStream[];
@@ -9,8 +11,12 @@ const props = defineProps<{
   coverUrl: string;
   selectedVideoID: number;
   selectedVideoGroupKey?: string;
+  selectedVideoKey?: string;
   selectedVideoCodec: string;
   showUnlockCard?: boolean;
+  progressive?: boolean;
+  audioStream?: AudioStream;
+  complete?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -18,10 +24,11 @@ const emit = defineEmits<{
   (e: "unlock"): void;
 }>();
 
-const selectQuality = (item: UniqueVideoStream) => {
-  const target = pickVideoStreamForGroup(item, props.selectedVideoCodec);
-  emit("select", target.id, target.codec, item.groupKey, target.stream_key ?? "");
-};
+const cards = computed(() => props.videoStreams.map(item => {
+  const stream = pickVideoStreamForGroup(item, props.selectedVideoCodec);
+  const displayed = item.streams.find(track => props.selectedVideoKey && track.stream_key === props.selectedVideoKey) ?? stream;
+  return { item, stream, displayed };
+}));
 </script>
 
 <template>
@@ -36,12 +43,15 @@ const selectQuality = (item: UniqueVideoStream) => {
     />
 
     <MediaQualityCard
-      v-for="item in videoStreams"
+      v-for="{ item, stream, displayed } in cards"
       :key="item.groupKey"
       :cover="previewMap[coverUrl]"
-      :label="item.stream.quality_label"
+      :label="videoQualityLabel(item.stream)"
+      :sizeLabel="complete && !audioStream ? undefined : videoSizeLabel(displayed, audioStream, progressive)"
+      :details="videoDetails(displayed)"
+      :emptyCoverLabel="progressive && !coverUrl ? '暂无封面' : undefined"
       :selected="selectedVideoGroupKey ? selectedVideoGroupKey === item.groupKey : selectedVideoID === item.stream.id"
-      @select="selectQuality(item)"
+      @select="emit('select', stream.id, stream.codec, item.groupKey, stream.stream_key ?? '')"
     />
   </MediaQualityGrid>
 </template>
