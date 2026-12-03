@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
+	"media-fetcher/core/extractor/tiktok"
 )
 
 const (
@@ -19,11 +21,12 @@ const (
 )
 
 type extractSnapshot struct {
-	siteID       string
-	canonicalURL string
-	accountID    string
-	media        *extractor.MediaInfo
-	expiresAt    time.Time
+	siteID        string
+	canonicalURL  string
+	accountID     string
+	media         *extractor.MediaInfo
+	expiresAt     time.Time
+	tiktokPreview *tiktok.DownloadBatch
 }
 
 func (s *DesktopService) now() time.Time {
@@ -42,9 +45,81 @@ func (s *DesktopService) extractSnapshotTTL() time.Duration {
 
 // ClearExtractSnapshot 主动清除当前内存解析快照（关闭资源选择弹窗或切换资源时调用）。
 func (s *DesktopService) ClearExtractSnapshot() {
+	s.resetExtractSnapshot()
+}
+
+func (s *DesktopService) resetExtractSnapshot() uint64 {
 	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
+	s.clearSnapshotLocked()
+	s.snapshotGeneration++
+	return s.snapshotGeneration
+}
+
+func (s *DesktopService) clearSnapshotLocked() {
+	if s.tiktokPending != nil {
+		s.tiktokPending()
+		s.tiktokPending = nil
+	}
+	if s.snapshot != nil && s.snapshot.tiktokPreview != nil {
+		s.snapshot.tiktokPreview.Close()
+	}
+	if s.snapshotTimer != nil {
+		s.snapshotTimer.Stop()
+		s.snapshotTimer = nil
+	}
 	s.snapshot = nil
-	s.snapshotMu.Unlock()
+}
+
+func (s *DesktopService) setTikTokPending(generation uint64, cancel context.CancelFunc) bool {
+	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
+	if s.snapshotGeneration != generation {
+		return false
+	}
+	s.tiktokPending = cancel
+	return true
+}
+
+func (s *DesktopService) clearTikTokPending(generation uint64) {
+	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
+	if s.snapshotGeneration == generation {
+		s.tiktokPending = nil
+	}
+}
+
+func (s *DesktopService) saveTikTokPreview(generation uint64, batch *tiktok.DownloadBatch) bool {
+	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
+	if s.snapshotGeneration != generation {
+		return false
+	}
+	s.clearSnapshotLocked()
+	ttl := s.extractSnapshotTTL()
+	snap := &extractSnapshot{siteID: tiktok.SiteID, expiresAt: s.now().Add(ttl), tiktokPreview: batch}
+	s.snapshot = snap
+	s.snapshotTimer = time.AfterFunc(ttl, func() {
+		s.snapshotMu.Lock()
+		defer s.snapshotMu.Unlock()
+		if s.snapshot == snap {
+			s.clearSnapshotLocked()
+		}
+	})
+	return true
+}
+
+func (s *DesktopService) tiktokPreview() *tiktok.DownloadBatch {
+	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
+	if s.snapshot == nil || s.snapshot.tiktokPreview == nil {
+		return nil
+	}
+	if !s.now().Before(s.snapshot.expiresAt) {
+		s.clearSnapshotLocked()
+		return nil
+	}
+	return s.snapshot.tiktokPreview
 }
 
 func (s *DesktopService) invalidateExtractSnapshotForAccount(siteID, accountID string) {
@@ -54,7 +129,7 @@ func (s *DesktopService) invalidateExtractSnapshotForAccount(siteID, accountID s
 		return
 	}
 	if strings.EqualFold(s.snapshot.siteID, siteID) && (accountID == "" || s.snapshot.accountID == accountID) {
-		s.snapshot = nil
+		s.clearSnapshotLocked()
 	}
 }
 
@@ -64,16 +139,18 @@ func isSnapshotEligibleSite(siteID string) bool {
 	return strings.EqualFold(strings.TrimSpace(siteID), "youtube")
 }
 
-func (s *DesktopService) saveExtractSnapshot(rawURL, accountID string, media *extractor.MediaInfo) {
+func (s *DesktopService) saveExtractSnapshotForGeneration(generation uint64, rawURL, accountID string, media *extractor.MediaInfo) {
 	s.snapshotMu.Lock()
 	defer s.snapshotMu.Unlock()
+	if s.snapshotGeneration != generation {
+		return
+	}
+	s.clearSnapshotLocked()
 	if media == nil || !isSnapshotEligibleSite(media.SiteID) || (len(media.VideoStreams) == 0 && len(media.AudioStreams) == 0) {
-		s.snapshot = nil
 		return
 	}
 	canonical := normalizeSnapshotURL(rawURL, media.SourceURL)
 	if canonical == "" {
-		s.snapshot = nil
 		return
 	}
 	s.snapshot = &extractSnapshot{
@@ -102,7 +179,7 @@ func (s *DesktopService) lookupExtractSnapshot(siteID, rawURL, accountID string)
 		return nil
 	}
 	if !now.Before(snap.expiresAt) {
-		s.snapshot = nil
+		s.clearSnapshotLocked()
 		s.snapshotMu.Unlock()
 		return nil
 	}

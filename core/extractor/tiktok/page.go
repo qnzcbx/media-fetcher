@@ -1,4 +1,4 @@
-package main
+package tiktok
 
 import (
 	"bytes"
@@ -15,15 +15,19 @@ import (
 	"time"
 
 	"golang.org/x/net/html"
+	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
 	"media-fetcher/pkg/httpguard"
 )
 
 const maxPage = 8 << 20
+const SiteID = "tiktok"
 
 var (
 	postPath  = regexp.MustCompile(`^/@[A-Za-z0-9_.-]{0,64}/(video|photo)/([1-9][0-9]{0,19})/?$`)
 	shortPath = regexp.MustCompile(`^/[A-Za-z0-9]{4,24}/?$`)
+	postID    = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
+	shareLink = regexp.MustCompile(`https://[^\s<>"'，。！？；【】（）]+`)
 )
 
 type target struct{ address, id, kind string }
@@ -37,7 +41,11 @@ func httpsURL(raw string) *url.URL {
 }
 
 func parseTarget(raw string) (target, error) {
-	u := httpsURL(strings.TrimSpace(raw))
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "https://") || strings.ContainsAny(raw, " \t\r\n") {
+		raw = strings.TrimRight(shareLink.FindString(raw), ",.)]）】")
+	}
+	u := httpsURL(raw)
 	if u == nil {
 		return target{}, extractor.ErrInvalidURL
 	}
@@ -49,14 +57,19 @@ func parseTarget(raw string) (target, error) {
 			return target{address: "https://www.tiktok.com" + strings.TrimSuffix(path, "/"), id: m[2], kind: m[1]}, nil
 		}
 		if suffix, ok := strings.CutPrefix(path, "/t"); ok && shortPath.MatchString(suffix) {
-			return target{address: "https://" + host + path}, nil
+			return target{address: "https://www.tiktok.com" + strings.TrimSuffix(path, "/") + "/"}, nil
 		}
 	case "vm.tiktok.com", "vt.tiktok.com":
 		if shortPath.MatchString(path) {
-			return target{address: "https://" + host + path}, nil
+			return target{address: "https://" + host + strings.TrimSuffix(path, "/") + "/"}, nil
 		}
 	}
 	return target{}, extractor.ErrInvalidURL
+}
+
+func CleanSource(raw string) string {
+	t, _ := parseTarget(raw)
+	return t.address
 }
 
 func mediaHost(host string) bool {
@@ -114,7 +127,7 @@ func fetchPage(ctx context.Context, start target, jar http.CookieJar) ([]byte, t
 	if err != nil {
 		return nil, target{}, extractor.ErrInvalidURL
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0")
+	downloader.ApplySafeHeaders(req, nil, "", "")
 	req.Header.Set("Accept", "text/html")
 	client := pageClient(start, jar)
 	defer client.CloseIdleConnections()
@@ -146,6 +159,9 @@ func fetchPage(ctx context.Context, start target, jar http.CookieJar) ([]byte, t
 
 func statusError(code int) error {
 	kind := extractor.ErrAPIDenied
+	if code == http.StatusTooManyRequests {
+		return fmt.Errorf("%w：TikTok 请求过于频繁（HTTP 429）", kind)
+	}
 	switch {
 	case code == 404 || code == 410:
 		kind = extractor.ErrResourceExpired
@@ -176,10 +192,7 @@ func networkError(ctx context.Context, err error) error {
 }
 
 type addressList struct {
-	URLs   []string    `json:"UrlList"`
-	Width  int         `json:"Width"`
-	Height int         `json:"Height"`
-	Size   json.Number `json:"DataSize"`
+	URLs []string `json:"UrlList"`
 }
 
 type imageEntry struct {
@@ -201,20 +214,13 @@ type post struct {
 	Prohibited bool `json:"isProhibited"`
 	TakenDown  int  `json:"takeDown"`
 	Video      struct {
-		Width, Height, Duration                  int
-		CodecType, Cover, PlayAddr, DownloadAddr string
-		PlayAddrStruct                           addressList
-		BitrateInfo                              []struct {
-			Bitrate           int
-			CodecType, Format string
-			PlayAddr          addressList
+		Cover, PlayAddr, DownloadAddr string
+		BitrateInfo                   []struct {
+			Format   string
+			PlayAddr addressList
 		}
 	}
 	ImagePost *struct{ Images []imageEntry }
-	Music     struct {
-		ID      json.Number
-		PlayURL string
-	}
 }
 
 type detail struct {

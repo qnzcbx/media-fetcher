@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/core/extractor/lofter"
+	"media-fetcher/core/extractor/tiktok"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/core/extractor/youtube"
 	coreruntime "media-fetcher/core/runtime"
@@ -84,6 +86,7 @@ func getRegistry(credService *auth.CredentialService) *extractor.Registry {
 	reg.Register(twitter.New(credService))
 	reg.Register(bluesky.New())
 	reg.Register(instagram.New())
+	reg.Register(tiktok.New())
 	reg.Register(lofter.New(credService))
 	return reg
 }
@@ -117,6 +120,9 @@ func handleExtract(args []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 
+	if ext.SiteID() == tiktok.SiteID {
+		targetURL = tiktok.CleanSource(targetURL)
+	}
 	fmt.Printf("正在使用 [%s] 解析器解析: %s\n", ext.SiteID(), targetURL)
 	media, err := ext.Extract(ctx, targetURL, extractor.ExtractOptions{
 		AccountID:   *accountID,
@@ -343,14 +349,23 @@ func handleDownload(args []string) {
 		cancel()
 	}()
 
+	if ext.SiteID() == tiktok.SiteID {
+		targetURL = tiktok.CleanSource(targetURL)
+	}
 	fmt.Printf("正在解析资源: %s\n", targetURL)
 	resolve := func(ctx context.Context, opt extractor.ExtractOptions) (*extractor.MediaInfo, error) {
 		return ext.Extract(ctx, targetURL, opt)
 	}
-	var batch *instagram.DownloadBatch
+	var download downloader.MediaPlanDownload
 	if inst, ok := ext.(*instagram.Extractor); ok {
-		batch = instagram.NewDownloadBatch(inst, targetURL)
+		batch := instagram.NewDownloadBatch(inst, targetURL)
 		resolve = batch.Extract
+		download = batch.Download
+	} else if ext.SiteID() == tiktok.SiteID {
+		batch := tiktok.NewDownloadBatch(targetURL)
+		defer batch.Close()
+		resolve = batch.Extract
+		download = batch.Download
 	}
 	media, err := resolve(ctx, extractor.ExtractOptions{
 		AccountID:   *accountID,
@@ -387,22 +402,35 @@ func handleDownload(args []string) {
 		}
 		return
 	}
-	if media.SiteID == bluesky.SiteID || media.SiteID == instagram.SiteID {
+	if media.SiteID == bluesky.SiteID || media.SiteID == instagram.SiteID || media.SiteID == tiktok.SiteID {
 		if *audioOnly || *videoOnly || *audioIdx != -1 || *audioKey != "" || *audioFormat != "original" {
 			fmt.Fprintln(os.Stderr, "该媒体集合仅支持下载完整资源")
 			os.Exit(1)
 		}
 		items := media.MediaItems
-		if *mediaIndex < 0 || *mediaIndex > len(items) || (*mediaIndex == 0 && len(items) > 1 && (*videoKey != "" || *videoIdx != -1)) {
+		if *mediaIndex < 0 || (*mediaIndex == 0 && len(items) > 1 && (*videoKey != "" || *videoIdx != -1)) {
 			fmt.Fprintln(os.Stderr, "无效的媒体序号，指定规格时请使用 -media 选择单项")
 			os.Exit(1)
 		}
 		if *mediaIndex > 0 {
-			items = items[*mediaIndex-1 : *mediaIndex]
+			if media.SiteID == tiktok.SiteID {
+				at := slices.IndexFunc(items, func(item extractor.MediaItem) bool { return item.Index == *mediaIndex })
+				if at == -1 {
+					fmt.Fprintln(os.Stderr, "所选媒体不可用")
+					os.Exit(1)
+				}
+				items = items[at : at+1]
+			} else {
+				if *mediaIndex > len(items) {
+					fmt.Fprintln(os.Stderr, "无效的媒体序号")
+					os.Exit(1)
+				}
+				items = items[*mediaIndex-1 : *mediaIndex]
+			}
 		}
 		failed := false
 		for _, item := range items {
-			if err := downloadCollectionItem(ctx, media.SiteID, nil, item, *outputDir, "complete", "", *videoIdx, *videoKey, batch); err != nil {
+			if err := downloadCollectionItem(ctx, media.SiteID, nil, item, *outputDir, "complete", "", *videoIdx, *videoKey, download); err != nil {
 				fmt.Fprintf(os.Stderr, "媒体 %d：%v\n", item.Index, err)
 				failed = true
 				if ctx.Err() != nil {

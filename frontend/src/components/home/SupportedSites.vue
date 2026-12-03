@@ -10,6 +10,7 @@ import BrandIcon from "../icons/BrandIcon.vue";
     <span class="brand-hover" :style="{ '--brand-color': brands.twitter.color }"><BrandIcon name="twitter" /> X</span>
     <span class="brand-hover" :style="{ '--brand-color': brands.bluesky.color }"><BrandIcon name="bluesky" variant="color" /> Bluesky</span>
     <span class="brand-hover" :style="{ '--brand-color': brands.instagram.color }"><BrandIcon name="instagram" /> Instagram</span>
+    <span class="brand-hover" :style="{ '--brand-color': brands.tiktok.color }"><BrandIcon name="tiktok" /> TikTok</span>
     <span class="brand-hover" :style="{ '--brand-color': brands.lofter.color }"><BrandIcon name="lofter" /> LOFTER</span>
   </div>
 </template>

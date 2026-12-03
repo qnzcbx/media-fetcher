@@ -33,3 +33,5 @@ X 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/
 Bluesky 蝴蝶标识取自 [Simple Icons](https://simpleicons.org/?q=bluesky)，使用相同的 CC0-1.0 项目许可，保留原始路径与 viewBox。浅色和深色主题使用 [Bluesky 品牌色板](https://bsky.social/about/support/branding)中的蓝色。商标权归 Bluesky Social PBC。
 
 Instagram 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/instagram.svg)（CC0-1.0 项目），保留原始路径与 viewBox，颜色沿用应用主题。商标权归相应权利人。
+
+TikTok 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/tiktok.svg)（CC0-1.0 项目），保留原始路径与 viewBox，颜色沿用应用主题。商标权归相应权利人。

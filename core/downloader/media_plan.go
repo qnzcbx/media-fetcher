@@ -19,6 +19,7 @@ import (
 )
 
 type MediaPlanProgress func(stage string, bytes, total, overallBytes, overallTotal int64)
+type MediaPlanDownload func(context.Context, extractor.MediaItem, extractor.VideoStream, string, MediaPlanProgress) (string, string, error)
 
 // DownloadMediaPlan 下载并校验媒体所需的实际轨道，文件保留在任务临时目录。
 func DownloadMediaPlan(ctx context.Context, client *http.Client, plan extractor.MediaDownloadPlan, dir, referer string, report MediaPlanProgress) (string, string, error) {

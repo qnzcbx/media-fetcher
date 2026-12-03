@@ -14,6 +14,7 @@ import (
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/instagram"
+	"media-fetcher/core/extractor/tiktok"
 	"media-fetcher/core/extractor/twitter"
 )
 
@@ -39,6 +40,9 @@ func validateMediaSelections(selections []MediaSelection, site string) error {
 		}
 		if site == instagram.SiteID {
 			valid = instagram.ValidSelection(selected.PostID, selected.MediaID, selected.StreamKey)
+		}
+		if site == tiktok.SiteID {
+			valid = tiktok.ValidSelection(selected.PostID, selected.MediaID, selected.StreamKey)
 		}
 		if !valid || selected.PostID != postID || seen[selected.MediaID] {
 			return errors.New("无效的媒体选择")
@@ -66,13 +70,19 @@ func matchMediaSelection(site string, media *extractor.MediaInfo, selected Media
 
 // 整组任务共用一个取消信号和一次新解析，按选择顺序逐个下载。
 func (s *DesktopService) doMediaCollectionDownload(ctx context.Context, params DownloadParams, ext extractor.Extractor) error {
-	var batch *instagram.DownloadBatch
+	var download downloader.MediaPlanDownload
 	resolve := func(ctx context.Context, opt extractor.ExtractOptions) (*extractor.MediaInfo, error) {
 		return ext.Extract(ctx, params.URL, opt)
 	}
 	if inst, ok := ext.(*instagram.Extractor); ok {
-		batch = instagram.NewDownloadBatch(inst, params.URL)
+		batch := instagram.NewDownloadBatch(inst, params.URL)
 		resolve = batch.Extract
+		download = batch.Download
+	} else if ext.SiteID() == tiktok.SiteID {
+		batch := tiktok.NewDownloadBatch(params.URL)
+		defer batch.Close()
+		resolve = batch.Extract
+		download = batch.Download
 	}
 	media, err := resolve(ctx, extractor.ExtractOptions{})
 	if err != nil {
@@ -91,7 +101,7 @@ func (s *DesktopService) doMediaCollectionDownload(ctx context.Context, params D
 		}
 		item, stream, err := matchMediaSelection(site, media, selected)
 		if err == nil {
-			err = s.downloadCollectionItem(ctx, params, site, item, stream, client, batch)
+			err = s.downloadCollectionItem(ctx, params, site, item, stream, client, download)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -105,7 +115,7 @@ func (s *DesktopService) doMediaCollectionDownload(ctx context.Context, params D
 	return ctx.Err()
 }
 
-func (s *DesktopService) downloadCollectionItem(ctx context.Context, params DownloadParams, site string, item extractor.MediaItem, stream extractor.VideoStream, client *http.Client, batch *instagram.DownloadBatch) error {
+func (s *DesktopService) downloadCollectionItem(ctx context.Context, params DownloadParams, site string, item extractor.MediaItem, stream extractor.VideoStream, client *http.Client, download downloader.MediaPlanDownload) error {
 	createdAt := time.Now()
 	workDir, err := os.MkdirTemp("", "media-fetcher-work-*")
 	if err != nil {
@@ -118,11 +128,11 @@ func (s *DesktopService) downloadCollectionItem(ctx context.Context, params Down
 	}
 	format := stream.Container
 	var path string
-	if site == instagram.SiteID {
-		if batch == nil {
+	if site == instagram.SiteID || site == tiktok.SiteID {
+		if download == nil {
 			return extractor.ErrUnsupportedMedia
 		}
-		path, format, err = batch.Download(ctx, item, stream, workDir, func(stage string, n, total, overall, totalAll int64) {
+		path, format, err = download(ctx, item, stream, workDir, func(stage string, n, total, overall, totalAll int64) {
 			s.emitDownload(params.TaskID, item.ID, ProgressInfo{Stage: stage, Downloaded: n, Total: total, OverallDownloaded: overall, OverallTotal: totalAll})
 		})
 		if err != nil {

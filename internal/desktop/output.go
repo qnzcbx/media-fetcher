@@ -11,6 +11,7 @@ import (
 
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/instagram"
+	"media-fetcher/core/extractor/tiktok"
 	"media-fetcher/pkg/fsutil"
 )
 
@@ -25,6 +26,9 @@ func validateDownload(p DownloadParams) error {
 			if len(p.TwitterMedia) == 0 {
 				if instagram.CleanSource(p.URL) != "" {
 					return validateMediaSelections(selected, instagram.SiteID)
+				}
+				if tiktok.CleanSource(p.URL) != "" {
+					return validateMediaSelections(selected, tiktok.SiteID)
 				}
 				return validateMediaSelections(selected, bluesky.SiteID)
 			}

@@ -58,6 +58,13 @@ try {
   assert.equal(isAutoDetectableMediaURL("https://www.instagram.com/tv/BkQjCfsBIzi/"), true);
   assert.equal(isAutoDetectableMediaURL("https://www.instagram.com/instagram/"), false);
   assert.equal(isAutoDetectableMediaURL("https://instagram.com.example/p/C_dm5PsPFwc/"), false);
+  assert.equal(extractSingleSupportedURL("分享照片 https://tiktok.com/@fixture/photo/9876500000000000123/?from=app"), "https://www.tiktok.com/@fixture/photo/9876500000000000123");
+  assert.equal(extractSingleSupportedURL("https://vt.tiktok.com/Share12?q=1"), "https://vt.tiktok.com/Share12/");
+  assert.equal(extractSingleSupportedURL("https://vm.tiktok.com/Share12/"), "https://vm.tiktok.com/Share12/");
+  assert.equal(extractSingleSupportedURL("https://tiktok.com/t/Share12#share"), "https://www.tiktok.com/t/Share12/");
+  assert.equal(isAutoDetectableMediaURL("https://www.tiktok.com/@fixture"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.tiktok.com.invalid/@fixture/video/9876500000000000123"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.douyin.com/video/9876500000000000123"), false);
   assert.equal(extractSingleSupportedURL(`Bluesky ${blueskyPost}?ref=share#tracking`), blueskyPost);
   assert.equal(
     extractSingleSupportedURL("at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l3vgf77uco2g"),

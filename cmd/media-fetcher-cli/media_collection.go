@@ -11,10 +11,11 @@ import (
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/instagram"
+	"media-fetcher/core/extractor/tiktok"
 	"media-fetcher/pkg/fsutil"
 )
 
-func downloadCollectionItem(ctx context.Context, site string, client *http.Client, media extractor.MediaItem, dir, mode, audioFormat string, index int, key string, batch *instagram.DownloadBatch) error {
+func downloadCollectionItem(ctx context.Context, site string, client *http.Client, media extractor.MediaItem, dir, mode, audioFormat string, index int, key string, download downloader.MediaPlanDownload) error {
 	streams := media.ProgressiveStreams
 	if key != "" {
 		index = -1
@@ -46,11 +47,11 @@ func downloadCollectionItem(ctx context.Context, site string, client *http.Clien
 	defer os.RemoveAll(work)
 	format := f.Container
 	var path string
-	if site == instagram.SiteID {
-		if batch == nil {
+	if site == instagram.SiteID || site == tiktok.SiteID {
+		if download == nil {
 			return extractor.ErrUnsupportedMedia
 		}
-		path, format, err = batch.Download(ctx, media, f, work, nil)
+		path, format, err = download(ctx, media, f, work, nil)
 		if err != nil {
 			return err
 		}

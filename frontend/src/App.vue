@@ -494,7 +494,7 @@ const handleStartDownload = async (mode: string, format: string) => {
     closeResourcePicker();
 };
 
-const isCollectionSite = (site: string) => ["twitter", "bluesky", "instagram"].includes(site);
+const isCollectionSite = (site: string) => ["twitter", "bluesky", "instagram", "tiktok"].includes(site);
 
 const handleCollectionDownload = async (selection: MediaSelection[], onAccepted?: (card: GalleryCard) => void) => {
   if (isParsing.value || !snapshot || mediaInfo.value !== snapshot.media) return;

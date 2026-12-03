@@ -39,6 +39,7 @@ Media Fetcher 是一款基于 **Go Core + MyGo (v0.10.0) + Vue 3** 构建的本�
 - **Windows 代理路径统一**：Go HTTP 客户端与外部 `yt-dlp` 采用一致的代理优先级：**环境变量代理（`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`）→ Windows 系统代理（只读 `Internet Settings` 并遵守 `ProxyOverride` 绕过规则）→ 直连（兼容 TUN 虚拟网卡模式）**，不硬编码本地代理端口，也不修改系统全局网络设置。
   - Bluesky 对去中心化媒体使用经过 DNS 地址检查的 HTTPS 直连；平台自有端点兼容 TUN 虚拟 IP。独立 PDS 和 `did:web` 主机需要能解析并连通公网地址。
   - Instagram 的公开页面和 CDN 同样使用地址检查与受限跳转，其已知平台域名兼容 TUN 虚拟 IP。
+  - TikTok 的公开页面、短链和 CDN 使用受限跳转。每个预览快照或下载批次维护独立的匿名会话，签名地址仅保留在 Go 内存中。
 
 ---
 
@@ -51,6 +52,7 @@ Media Fetcher 是一款基于 **Go Core + MyGo (v0.10.0) + Vue 3** 构建的本�
 | **X（Twitter）** | 公开帖子 HTTPS MP4、竖屏、GIF 动图、`/video/N` 和多媒体连续下载。桌面保存原始 MP4，CLI 可提取单轨 | 匿名模式，仅支持可探测的直连 MP4。动图保存为无声 MP4。不支持静态图片、HLS、登录、Spaces 或直播 |
 | **Bluesky** | Go 原生匿名解析。支持 Handle、DID 和 AT URI；单图、多图和 Gallery、视频、动图，以及引用帖自己附带的媒体。按帖子顺序多选下载，优先保存 PDS 存储的 Blob | Blob 是平台存储版本，可能已由上传端或平台处理。原图不可用时可使用 Bluesky CDN 全尺寸图。外链动图限 Tenor/GIPHY 的直连 GIF，不递归解析引用帖或第三方页面，不支持仅有 HLS 的视频或账号登录 |
 | **Instagram** | Go 原生匿名解析 `/p/`、`/reel/` 和历史 `/tv/`；支持完整构图图片、视频和混合轮播按原顺序下载。完整 MP4 直连与静态 DASH 单文件轨道原生处理，分离音视频由 FFmpeg 无损封装 | 仅限公开媒体。原生规格不足或可恢复的网络故障时按媒体身份补充可下载规格。暂不支持 DRM、动态或多段 DASH、HLS、登录、主页批量下载及 Stories |
+| **TikTok** | 匿名解析国际版公开视频、图片轮播和官方分享短链。桌面与 CLI 支持可验证的原始 MP4 规格和完整构图图片，保留平台水印 | 原生优先，符合条件时使用现有 yt-dlp 补充。当前范围为公开单帖和整文件，平台访问限制会直接反馈 |
 | **LOFTER** | 匿名解析公开图片与图文帖子，支持缩略图预览与多选下载 | 仅支持公开可访问帖子 |
 
 > **分工明确**：对于 YouTube 和 X，外部 `yt-dlp` **仅用于元数据与可用轨道 JSON 提取（`--skip-download --dump-single-json`）**，所有媒体文件的 HTTP 下载、分块 Range 重试、进度汇报与 FFmpeg 封装均由 Media Fetcher 自有 Go Core 完成。
@@ -112,9 +114,13 @@ go run ./cmd/media-fetcher-cli extract -account ACCOUNT_ID "https://www.bilibili
 # 下载完整视频（按编码自动无损封装 MP4 / WebM / MKV）
 go run ./cmd/media-fetcher-cli download -output ".\downloads" "https://www.youtube.com/watch?v=jNQXAC9IVRw"
 
-# Bluesky 和 Instagram 按帖子顺序下载全部可用媒体，可用 -media 2 只下载第 2 项
+# Bluesky、Instagram 和 TikTok 按帖子顺序下载全部可用媒体，可用 -media 2 选择第 2 项
 go run ./cmd/media-fetcher-cli download -output ".\downloads" "https://bsky.app/profile/bsky.app/post/3mnslrkd6ok2g"
 go run ./cmd/media-fetcher-cli download -output ".\downloads" "https://www.instagram.com/p/C_dm5PsPFwc/"
+
+# $TikTokPostURL 为官方长链或短链，先用 extract 查看可用规格，再用 -video-key 精确选择
+go run ./cmd/media-fetcher-cli extract $TikTokPostURL
+go run ./cmd/media-fetcher-cli download -output ".\downloads" $TikTokPostURL
 
 # 按解析输出的 StreamKey 精确指定轨道（如 VP9 + Opus 无损封装 WebM）
 go run ./cmd/media-fetcher-cli download -output ".\downloads" -video-key 242 -audio-key 250 "https://www.youtube.com/watch?v=jNQXAC9IVRw"

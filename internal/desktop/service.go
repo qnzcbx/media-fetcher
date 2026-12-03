@@ -24,6 +24,7 @@ import (
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/core/extractor/lofter"
+	"media-fetcher/core/extractor/tiktok"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/core/extractor/youtube"
 	"media-fetcher/pkg/vault"
@@ -42,19 +43,22 @@ type DesktopService struct {
 	activeDownload bool
 	downloadDone   chan struct{}
 	// 预览缓存与短 TTL 内存解析快照（绝不持久化签名 URL）
-	previewCache  sync.Map
-	previewMu     sync.Mutex
-	previewKeys   []string
-	snapshotMu    sync.Mutex
-	snapshot      *extractSnapshot
-	snapshotTTL   time.Duration
-	snapshotNow   func() time.Time
-	historyDir    string
-	historyMu     sync.Mutex
-	thumbnailJobs map[string]*thumbnailJob // 由 historyMu 保护。
-	fileMu        sync.Mutex
-	deletePlans   map[string]deleteSnapshot
-	recycleFile   func(string) error
+	previewCache       sync.Map
+	previewMu          sync.Mutex
+	previewKeys        []string
+	snapshotMu         sync.Mutex
+	snapshot           *extractSnapshot
+	snapshotGeneration uint64
+	snapshotTimer      *time.Timer
+	tiktokPending      context.CancelFunc
+	snapshotTTL        time.Duration
+	snapshotNow        func() time.Time
+	historyDir         string
+	historyMu          sync.Mutex
+	thumbnailJobs      map[string]*thumbnailJob // 由 historyMu 保护。
+	fileMu             sync.Mutex
+	deletePlans        map[string]deleteSnapshot
+	recycleFile        func(string) error
 
 	// 原生剪贴板状态（后台仅记录变化序号，不持续读取剪贴板内容）
 	clipboardMu       sync.Mutex
@@ -106,6 +110,7 @@ func NewDesktopService() (*DesktopService, error) {
 	reg.Register(twitter.New(credService))
 	reg.Register(bluesky.New())
 	reg.Register(instagram.New())
+	reg.Register(tiktok.New())
 	reg.Register(lofter.New(credService))
 
 	historyDir, err := historyDirectory()
@@ -146,7 +151,7 @@ type MediaInfoResponse struct {
 }
 
 func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResponse, error) {
-	s.ClearExtractSnapshot()
+	generation := s.resetExtractSnapshot()
 	ext, err := s.registry.Find(urlStr)
 	if err != nil {
 		return MediaInfoResponse{}, fmt.Errorf("找不到对应的解析器: %v", err)
@@ -157,14 +162,33 @@ func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResp
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 
-	media, err := ext.Extract(ctx, urlStr, extractor.ExtractOptions{
+	options := extractor.ExtractOptions{
 		AccountID:   accountID,
 		RequireAuth: false,
-	})
+	}
+	var media *extractor.MediaInfo
+	if ext.SiteID() == tiktok.SiteID {
+		if !s.setTikTokPending(generation, cancel) {
+			return MediaInfoResponse{}, context.Canceled
+		}
+		batch := tiktok.NewDownloadBatch(urlStr)
+		media, err = batch.Extract(ctx, options)
+		if err != nil || !s.saveTikTokPreview(generation, batch) {
+			batch.Close()
+			s.clearTikTokPending(generation)
+			if err == nil {
+				err = context.Canceled
+			}
+		}
+	} else {
+		media, err = ext.Extract(ctx, urlStr, options)
+		if err == nil {
+			s.saveExtractSnapshotForGeneration(generation, urlStr, accountID, media)
+		}
+	}
 	if err != nil {
 		return MediaInfoResponse{}, fmt.Errorf("解析失败: %v", err)
 	}
-	s.saveExtractSnapshot(urlStr, accountID, media)
 
 	return MediaInfoResponse{
 		MediaItems: media.MediaItems, UnavailableMedia: media.UnavailableMedia,
@@ -208,6 +232,21 @@ func (s *DesktopService) GetAccounts() []SafeAccount {
 }
 
 func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (string, error) {
+	if siteId == tiktok.SiteID {
+		batch := s.tiktokPreview()
+		if batch == nil {
+			return "", extractor.ErrResourceExpired
+		}
+		data, declared, err := batch.Preview(context.Background(), imgUrl)
+		if err != nil {
+			return "", err
+		}
+		contentType, err := checkedPreviewType(declared, data)
+		if err != nil {
+			return "", errors.New("无法识别 TikTok 封面")
+		}
+		return fmt.Sprintf("data:%s;base64,%s", contentType, base64.StdEncoding.EncodeToString(data)), nil
+	}
 	if siteId == "twitter" && !twitter.IsCoverURL(imgUrl) {
 		return "", errors.New("X 封面地址不受支持")
 	}
@@ -447,7 +486,7 @@ func (s *DesktopService) StartDownload(params DownloadParams) error {
 		return err
 	}
 	if (ext.SiteID() == "twitter") != (len(params.TwitterMedia) > 0) ||
-		(ext.SiteID() == bluesky.SiteID || ext.SiteID() == instagram.SiteID) != (len(params.MediaSelections) > 0) {
+		(ext.SiteID() == bluesky.SiteID || ext.SiteID() == instagram.SiteID || ext.SiteID() == tiktok.SiteID) != (len(params.MediaSelections) > 0) {
 		s.downloadMu.Unlock()
 		return errors.New("下载请求与平台不匹配")
 	}

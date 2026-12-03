@@ -6,6 +6,9 @@ const LOFTER_POST_RE = /^\/post\/[^/?#]+(?:\/)?$/i;
 const URL_TOKEN_RE = /(?:https?|at):\/\/[^\s<>"'，。！？；【】（）]+/g;
 const BLUESKY_POST_RE = /^\/profile\/([^/]+)\/post\/([A-Za-z0-9._~:-]{1,512})\/?$/;
 const INSTAGRAM_POST_RE = /^\/(p|reel|tv)\/([A-Za-z0-9_-]{1,32})\/?$/;
+const TIKTOK_POST_RE = /^\/@[A-Za-z0-9_.-]{0,64}\/(?:video|photo)\/[1-9][0-9]{0,19}\/?$/;
+const TIKTOK_SHARE_RE = /^\/t\/[A-Za-z0-9]{4,24}\/?$/;
+const TIKTOK_SHORT_RE = /^\/[A-Za-z0-9]{4,24}\/?$/;
 const BLUESKY_AT_RE = /^at:\/\/([^/]+)\/app\.bsky\.feed\.post\/([^/]+)$/;
 const BLUESKY_HANDLE_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
@@ -36,7 +39,7 @@ export const extractSupportedURL = (text: string): string => {
     const candidate = link.replace(/[\]）)]+$/, "");
     const siteId = getSiteIdFromURL(candidate);
     if (siteId === "bluesky") return blueskyPostURL(candidate);
-    if (siteId === "instagram") return cleanSupportedURL(candidate);
+    if (siteId === "instagram" || siteId === "tiktok") return cleanSupportedURL(candidate);
     if (siteId) return new URL(candidate).href;
   }
   return "";
@@ -53,6 +56,11 @@ export const cleanSupportedURL = (rawUrl: string): string => {
     if (siteId === "instagram") {
       const post = INSTAGRAM_POST_RE.exec(parsed.pathname);
       return post ? `https://www.instagram.com/${post[1]}/${post[2]}/` : "";
+    }
+    if (siteId === "tiktok") {
+      const pathname = parsed.pathname.replace(/\/$/, "");
+      const canonicalHost = host === "tiktok.com" ? "www.tiktok.com" : host;
+      return `https://${canonicalHost}${pathname}${TIKTOK_POST_RE.test(pathname) ? "" : "/"}`;
     }
     const kept = new URLSearchParams();
     if (siteId === "bilibili") {
@@ -79,7 +87,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
 export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return false;
-  if (siteId === "bluesky" || siteId === "instagram") return true;
+  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok") return true;
   try {
     const parsed = new URL(rawUrl);
     if (siteId === "youtube" || siteId === "twitter") return true;
@@ -119,6 +127,12 @@ export const getSiteIdFromURL = (url: string): string => {
     const host = hostname.toLowerCase();
     if (host === "instagram.com" || host === "www.instagram.com") {
       return protocol === "https:" && !parsed.port && INSTAGRAM_POST_RE.test(pathname) ? "instagram" : "";
+    }
+    if (host === "tiktok.com" || host === "www.tiktok.com") {
+      return protocol === "https:" && !parsed.port && (TIKTOK_POST_RE.test(pathname) || TIKTOK_SHARE_RE.test(pathname)) ? "tiktok" : "";
+    }
+    if (host === "vm.tiktok.com" || host === "vt.tiktok.com") {
+      return protocol === "https:" && !parsed.port && TIKTOK_SHORT_RE.test(pathname) ? "tiktok" : "";
     }
     if (["x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.twitter.com"].includes(host)) return !parsed.port && X_STATUS_RE.test(pathname) ? "twitter" : "";
     if (host === "www.bilibili.com" || host === "bilibili.com" || host === "m.bilibili.com") return "bilibili";
