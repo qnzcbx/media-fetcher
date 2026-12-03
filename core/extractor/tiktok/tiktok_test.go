@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"image/png"
 	"io"
 	"net/http"
@@ -196,34 +197,37 @@ func videoFixture(t *testing.T, dimensions string) []byte {
 func TestVideoRankingRefreshAndDenied(t *testing.T) {
 	high, low := videoFixture(t, "160x90"), videoFixture(t, "96x54")
 	for _, tc := range []struct {
-		name      string
-		status    int
-		wantLoads int
-		changed   bool
-		want      error
+		name                     string
+		firstStatus, freshStatus int
+		wantLoads, wantDownloads int
+		changed                  bool
+		want                     error
 	}{
-		{"过期后只刷新同一规格", http.StatusGone, 2, false, nil},
-		{"拒绝访问不刷新", http.StatusForbidden, 1, false, extractor.ErrAPIDenied},
-		{"新会话缺少原规格", http.StatusGone, 2, true, extractor.ErrResourceExpired},
+		{"新会话下载相同 URL 成功", http.StatusGone, http.StatusOK, 2, 2, false, nil},
+		{"新会话的相同 URL 仍失效", http.StatusGone, http.StatusGone, 2, 2, false, extractor.ErrResourceExpired},
+		{"拒绝访问不刷新", http.StatusForbidden, http.StatusOK, 1, 1, false, extractor.ErrAPIDenied},
+		{"新会话缺少原规格", http.StatusGone, http.StatusOK, 2, 1, true, extractor.ErrResourceExpired},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := NewDownloadBatch(fixtureURL)
 			defer b.Close()
-			loads := 0
+			loads, downloads := 0, 0
+			const highURL = "https://" + mediaHostFixture + "/high"
 			b.readPage = func(_ context.Context, t target, jar http.CookieJar) (pageData, target, error) {
 				loads++
 				u, _ := url.Parse(t.address)
 				jar.SetCookies(u, []*http.Cookie{{Name: "anonymous", Value: strconv.Itoa(loads), Domain: ".tiktok.com", Path: "/"}})
 				p := fixturePost()
-				p.Video.PlayAddr = "https://" + mediaHostFixture + "/low?session=" + strconv.Itoa(loads)
-				p.Video.DownloadAddr = "https://" + mediaHostFixture + "/high?session=" + strconv.Itoa(loads)
+				p.Video.PlayAddr = "https://" + mediaHostFixture + "/low"
+				p.Video.DownloadAddr = highURL
 				return pageData{Post: p}, t, nil
 			}
 			b.mediaClient = func(jar http.CookieJar) *http.Client {
+				session := strconv.Itoa(loads)
 				return &http.Client{Jar: jar, Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
 					c, err := r.Cookie("anonymous")
-					if err != nil || c.Value != r.URL.Query().Get("session") {
-						t.Error("签名媒体和匿名会话被混用")
+					if err != nil || c.Value != session {
+						t.Error("媒体请求未使用对应的匿名会话")
 						return fixtureResponse(r, 403, nil)
 					}
 					if r.Referer() != fixtureURL {
@@ -232,8 +236,17 @@ func TestVideoRankingRefreshAndDenied(t *testing.T) {
 					if r.URL.Path == "/low" {
 						return fixtureResponse(r, 200, low)
 					}
-					if c.Value == "1" && r.Header.Get("Range") == "" {
-						return fixtureResponse(r, tc.status, nil)
+					if r.URL.String() != highURL {
+						t.Errorf("规格地址被改变：%s", r.URL)
+					}
+					if r.Header.Get("Range") == "" {
+						downloads++
+						if c.Value == "1" {
+							return fixtureResponse(r, tc.firstStatus, nil)
+						}
+						if tc.freshStatus != http.StatusOK {
+							return fixtureResponse(r, tc.freshStatus, nil)
+						}
 					}
 					if tc.changed && c.Value == "2" {
 						return fixtureResponse(r, 200, low)
@@ -257,8 +270,94 @@ func TestVideoRankingRefreshAndDenied(t *testing.T) {
 				t.Fatalf("横屏排序或音轨状态错误：%+v", item.ProgressiveStreams)
 			}
 			file, format, err := b.Download(ctx, item, choice, t.TempDir(), nil)
-			if !errors.Is(err, tc.want) || loads != tc.wantLoads || tc.want == nil && (file == "" || format != "mp4") {
-				t.Fatalf("下载刷新行为错误：%v，网页读取 %d 次", err, loads)
+			if !errors.Is(err, tc.want) || loads != tc.wantLoads || downloads != tc.wantDownloads ||
+				tc.want == nil && (file == "" || format != "mp4") || tc.want != nil && (file != "" || format != "") {
+				t.Fatalf("下载刷新行为错误：%v，网页读取 %d 次，完整下载 %d 次", err, loads, downloads)
+			}
+		})
+	}
+}
+
+func TestPhotoDownloadIdentity(t *testing.T) {
+	pngBytes := func(rgb color.RGBA) []byte {
+		var out bytes.Buffer
+		img := image.NewRGBA(image.Rect(0, 0, 32, 24))
+		img.SetRGBA(16, 12, rgb)
+		encoder := png.Encoder{CompressionLevel: png.NoCompression}
+		if err := encoder.Encode(&out, img); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	original, replacement := pngBytes(color.RGBA{R: 255, A: 255}), pngBytes(color.RGBA{B: 255, A: 255})
+	if len(original) != len(replacement) || bytes.Equal(original, replacement) {
+		t.Fatal("替换图片必须与原图等长且内容不同")
+	}
+	const address = "https://p16.tiktokcdn-us.com/tos-fixture/firstObject~original.png"
+	const mirror = "https://p19.tiktokcdn-us.com/tos-fixture/"
+	for _, tc := range []struct {
+		name, landing string
+		swap          bool
+		want          error
+		wantDownloads int
+	}{
+		{"同一内容通过镜像及变换路径下载", mirror + "firstObject~display.png", false, nil, 1},
+		{"同尺寸等长的替换内容无法发布", mirror + "firstObject~display.png", true, extractor.ErrResourceExpired, 1},
+		{"同 CDN 跳转到另一对象被拒绝", mirror + "otherObject~display.png", false, extractor.ErrAPIDenied, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			b := NewDownloadBatch(fixtureURL)
+			defer b.Close()
+			p := fixturePost()
+			p.ImagePost = &struct{ Images []imageEntry }{Images: []imageEntry{
+				{Width: 32, Height: 24, Image: addressList{URLs: []string{address}}},
+			}}
+			loads, downloads := 0, 0
+			b.readPage = func(_ context.Context, tgt target, _ http.CookieJar) (pageData, target, error) {
+				loads++
+				return pageData{Post: p}, tgt, nil
+			}
+			b.mediaClient = func(jar http.CookieJar) *http.Client {
+				c := newMediaClient(jar)
+				c.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+					if r.URL.String() == address {
+						resp, err := fixtureResponse(r, http.StatusFound, nil)
+						if r.Header.Get("Range") != "" {
+							resp.Header.Set("Location", mirror+"firstObject~display.png")
+						} else {
+							resp.Header.Set("Location", tc.landing)
+						}
+						return resp, err
+					}
+					if r.Header.Get("Range") == "" {
+						downloads++
+					}
+					if tc.swap && (r.Header.Get("Range") == "" || loads > 1) {
+						return fixtureResponse(r, http.StatusOK, replacement)
+					}
+					return fixtureResponse(r, http.StatusOK, original)
+				})
+				return c
+			}
+			info, err := b.Extract(ctx, extractor.ExtractOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			item := info.MediaItems[0]
+			file, format, err := b.Download(ctx, item, item.ProgressiveStreams[0], t.TempDir(), nil)
+			if !errors.Is(err, tc.want) || downloads != tc.wantDownloads {
+				t.Fatalf("图片下载结果错误：%v，完整下载 %d 次", err, downloads)
+			}
+			if tc.want != nil {
+				if file != "" || format != "" {
+					t.Fatal("无效图片被当作可发布文件返回")
+				}
+				return
+			}
+			got, err := os.ReadFile(file)
+			if err != nil || format != "png" || !bytes.Equal(got, original) {
+				t.Fatalf("镜像文件内容不符：%v，格式 %s", err, format)
 			}
 		})
 	}

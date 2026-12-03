@@ -108,12 +108,32 @@ func DownloadMediaPlan(ctx context.Context, client *http.Client, plan extractor.
 	}
 }
 
+// checkTrackPrefix 校验探测时记录的文件前缀，不改变后续解码的读取位置。
+func checkTrackPrefix(file io.ReaderAt, track extractor.MediaDownloadTrack) error {
+	if track.PrefixBytes == 0 && track.PrefixHash == "" {
+		return nil
+	}
+	if track.PrefixBytes <= 0 {
+		return extractor.ErrResourceExpired
+	}
+	length := int64(track.PrefixBytes)
+	h := sha256.New()
+	n, err := io.Copy(h, io.NewSectionReader(file, 0, length))
+	if err != nil || n != length || hex.EncodeToString(h.Sum(nil)) != track.PrefixHash {
+		return extractor.ErrResourceExpired
+	}
+	return nil
+}
+
 func checkImage(path string, track extractor.MediaDownloadTrack) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
+	if err := checkTrackPrefix(f, track); err != nil {
+		return "", err
+	}
 	cfg, format, err := image.DecodeConfig(f)
 	if err != nil || cfg.Width != track.Width || cfg.Height != track.Height || int64(cfg.Width)*int64(cfg.Height) > 32_000_000 {
 		return "", errors.New("图片内容与所选分辨率不一致")
@@ -141,19 +161,11 @@ func checkMP4(ctx context.Context, path string, track extractor.MediaDownloadTra
 		f.Close()
 		return errors.New("下载文件不是 MP4 轨道")
 	}
-	if track.PrefixBytes > 0 {
-		if _, err = f.Seek(0, io.SeekStart); err != nil {
-			f.Close()
-			return err
-		}
-		h := sha256.New()
-		n, copyErr := io.Copy(h, io.LimitReader(f, int64(track.PrefixBytes)))
-		if copyErr != nil || n != int64(track.PrefixBytes) || hex.EncodeToString(h.Sum(nil)) != track.PrefixHash {
-			f.Close()
-			return extractor.ErrResourceExpired
-		}
-	}
+	err = checkTrackPrefix(f, track)
 	f.Close()
+	if err != nil {
+		return err
+	}
 	info, err := ProbeMedia(ctx, path)
 	if ctx.Err() != nil {
 		return ctx.Err()

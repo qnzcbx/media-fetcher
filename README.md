@@ -55,7 +55,7 @@ Media Fetcher 是一款基于 **Go Core + MyGo (v0.10.0) + Vue 3** 构建的本�
 | **TikTok** | 匿名解析国际版公开视频、图片轮播和官方分享短链。桌面与 CLI 支持可验证的原始 MP4 规格和完整构图图片，保留平台水印 | 原生优先，符合条件时使用现有 yt-dlp 补充。当前范围为公开单帖和整文件，平台访问限制会直接反馈 |
 | **LOFTER** | 匿名解析公开图片与图文帖子，支持缩略图预览与多选下载 | 仅支持公开可访问帖子 |
 
-> **分工明确**：对于 YouTube 和 X，外部 `yt-dlp` **仅用于元数据与可用轨道 JSON 提取（`--skip-download --dump-single-json`）**，所有媒体文件的 HTTP 下载、分块 Range 重试、进度汇报与 FFmpeg 封装均由 Media Fetcher 自有 Go Core 完成。
+> YouTube 和 X 使用 `yt-dlp` 提取元数据与可用媒体规格。Instagram 和 TikTok 优先原生解析，符合条件时用 `yt-dlp` 补充媒体规格。Go Core 负责下载媒体文件、分块 Range 重试、进度汇报和调用 FFmpeg 封装。
 
 ---
 
@@ -81,7 +81,7 @@ Windows 完整发布包在构建阶段通过 `scripts/fetch-bundled-tools-window
 | 组件 | 固定版本 | 用途 | 默认随包位置 |
 | --- | --- | --- | --- |
 | **FFmpeg & ffprobe** | `n9.0.2-39-g7adfbe40dc` (`BtbN` LGPL Shared) | 全站点无损封装（MP4 / WebM / MKV）、单轨封装、M4A/MP3 转码、封装校验与时长读取 | `<安装目录>\tools\ffmpeg\`（`ffmpeg.exe`、`ffprobe.exe` 及 LGPL 共享 DLL，不含 `ffplay.exe`） |
-| **yt-dlp** | `2026.11.23`（官方目录版 `yt-dlp_win.zip`） | **仅用于 YouTube 和 X 元数据与轨道解析**，不参与媒体下载 | `<安装目录>\tools\yt-dlp\` |
+| **yt-dlp** | `2026.11.23`（官方目录版 `yt-dlp_win.zip`） | 提取 YouTube 和 X 的元数据与媒体规格，按需补充 Instagram 和 TikTok 的媒体规格。Go Core 执行媒体下载 | `<安装目录>\tools\yt-dlp\` |
 | **Deno** | `v2.9.8`（官方 Windows x64） | 供 `yt-dlp` 求解 YouTube EJS 挑战（同时兼容 Node.js ≥ 22 与 QuickJS-NG ≥ 0.12） | `<安装目录>\tools\deno.exe` |
 
 Go CLI 与桌面端共用 `core/runtime` 工具发现核心，统一按以下顺序解析：

@@ -71,6 +71,9 @@ func newMediaClient(jar http.CookieJar) *http.Client {
 			if len(via) >= 4 || !mediaURL(req.URL.String()) {
 				return fmt.Errorf("%w：TikTok 媒体跳转超出 CDN 范围", extractor.ErrAPIDenied)
 			}
+			if object := imageObjectKey(via[0].URL); object != "" && imageObjectKey(req.URL) != object {
+				return fmt.Errorf("%w：TikTok 图片跳转改变了媒体对象", extractor.ErrAPIDenied)
+			}
 			req.Header.Del("Cookie")
 			req.Header.Del("Authorization")
 			return nil

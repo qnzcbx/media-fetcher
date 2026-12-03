@@ -103,13 +103,10 @@ func mediaError(ctx context.Context, err error) error {
 	return err
 }
 
-func (b *DownloadBatch) retrieve(ctx context.Context, spec variant, work, expiredAddress string, progress downloader.MediaPlanProgress) (string, string, error) {
+func (b *DownloadBatch) retrieve(ctx context.Context, spec variant, work string, progress downloader.MediaPlanProgress) (string, string, error) {
 	plan := spec.plan
 	lastErr := extractor.ErrResourceExpired
 	for i, address := range append([]string{plan.Main.URL}, spec.mirrors...) {
-		if address == expiredAddress {
-			continue
-		}
 		if i > 0 {
 			data, err := prefix(ctx, b.client, b.ref, address, plan.Main.PrefixBytes)
 			if err != nil {
@@ -145,6 +142,16 @@ func (b *DownloadBatch) retrieve(ctx context.Context, spec variant, work, expire
 	return "", "", lastErr
 }
 
+func (b *DownloadBatch) selectedVariant(item extractor.MediaItem, key string) (variant, bool) {
+	spec, ok := b.variants[item.ID][key]
+	if ok && spec.plan.Kind == extractor.DownloadImage {
+		// 快照中的指纹用于核对原图；刷新会话不能把替换内容变成新的校验基准。
+		selected := item.DownloadPlans[key].Main
+		ok = spec.plan.Main.PrefixBytes == selected.PrefixBytes && spec.plan.Main.PrefixHash == selected.PrefixHash
+	}
+	return spec, ok
+}
+
 func (b *DownloadBatch) Download(ctx context.Context, item extractor.MediaItem, stream extractor.VideoStream, work string, progress downloader.MediaPlanProgress) (string, string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", "", err
@@ -155,11 +162,11 @@ func (b *DownloadBatch) Download(ctx context.Context, item extractor.MediaItem, 
 	if b.info == nil || b.info.ID != item.PostID || !ValidSelection(item.PostID, item.ID, stream.StreamKey) {
 		return "", "", extractor.ErrResourceExpired
 	}
-	old, ok := b.variants[item.ID][stream.StreamKey]
+	old, ok := b.selectedVariant(item, stream.StreamKey)
 	if !ok {
 		return "", "", extractor.ErrResourceExpired
 	}
-	file, format, err := b.retrieve(ctx, old, work, "", progress)
+	file, format, err := b.retrieve(ctx, old, work, progress)
 	if err == nil || !retryable(err) || b.refreshed {
 		return file, format, err
 	}
@@ -167,15 +174,12 @@ func (b *DownloadBatch) Download(ctx context.Context, item extractor.MediaItem, 
 	if _, b.refreshErr = b.load(ctx, item.PostID); b.refreshErr != nil {
 		return "", "", b.refreshErr
 	}
-	fresh, ok := b.variants[item.ID][stream.StreamKey]
+	fresh, ok := b.selectedVariant(item, stream.StreamKey)
 	if !ok {
 		return "", "", fmt.Errorf("%w：TikTok 所选媒体或规格已失效", extractor.ErrResourceExpired)
 	}
-	expired := ""
-	if errors.Is(err, extractor.ErrResourceExpired) && len(old.mirrors) == 0 {
-		expired = old.plan.Main.URL
-	}
-	file, format, err = b.retrieve(ctx, fresh, work, expired, progress)
+	// 地址可能保持不变，重新验证后的匿名会话仍有一次下载机会。
+	file, format, err = b.retrieve(ctx, fresh, work, progress)
 	if !errors.Is(err, extractor.ErrNetworkFailed) || item.Type != extractor.MediaTypeVideo || b.supplemented {
 		return file, format, err
 	}
@@ -189,7 +193,7 @@ func (b *DownloadBatch) Download(ctx context.Context, item extractor.MediaItem, 
 	}
 	for _, spec := range specs {
 		if spec.stream.StreamKey == stream.StreamKey && spec.plan.Main.URL != fresh.plan.Main.URL {
-			return b.retrieve(ctx, spec, work, expired, progress)
+			return b.retrieve(ctx, spec, work, progress)
 		}
 	}
 	return "", "", fmt.Errorf("%w：TikTok 补充解析未找到所选视频规格", extractor.ErrResourceExpired)

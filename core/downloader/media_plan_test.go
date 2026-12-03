@@ -3,7 +3,9 @@ package downloader
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
@@ -41,6 +43,19 @@ func TestDownloadMediaPlanImage(t *testing.T) {
 	if path, format, err := DownloadMediaPlan(context.Background(), server.Client(), plan, dir, "", nil); err != nil || path == "" || format != "png" {
 		t.Fatalf("实际图片格式识别失败：%s，%v", format, err)
 	}
+	t.Run("可选图片前缀校验", func(t *testing.T) {
+		signed := plan
+		signed.Main.PrefixBytes = 32
+		signed.Main.PrefixHash = fmt.Sprintf("%x", sha256.Sum256(pngData.Bytes()[:32]))
+		if path, format, err := DownloadMediaPlan(context.Background(), server.Client(), signed, t.TempDir(), "", nil); err != nil || path == "" || format != "png" {
+			t.Fatalf("有效前缀影响了图片解码：%s，%v", format, err)
+		}
+		signed.Main.PrefixBytes++
+		path, format, err := DownloadMediaPlan(context.Background(), server.Client(), signed, t.TempDir(), "", nil)
+		if path != "" || format != "" || !errors.Is(err, extractor.ErrResourceExpired) {
+			t.Fatalf("前缀校验失配时返回了可发布结果：%q，%q，%v", path, format, err)
+		}
+	})
 	for _, test := range []struct {
 		name string
 		kind extractor.MediaDownloadKind

@@ -11,6 +11,7 @@ import (
 	_ "image/png"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"regexp"
@@ -113,13 +114,25 @@ func mediaLinks(raw []string, limit int) []string {
 	return urls
 }
 
+func imageObjectKey(u *url.URL) string {
+	dir, name := path.Split(u.EscapedPath())
+	object, _, _ := strings.Cut(name, "~")
+	key := dir + object
+	if !imageObject.MatchString(key) {
+		return ""
+	}
+	return key
+}
+
 func imageID(urls []string) string {
 	var key string
 	for _, raw := range urls {
 		u := httpsURL(raw)
-		object, _, hasTransform := strings.Cut(path.Base(u.Path), "~")
-		identity := path.Dir(u.Path) + "/" + object
-		if !hasTransform || !imageObject.MatchString(identity) || key != "" && key != identity {
+		if u == nil || !strings.Contains(u.EscapedPath(), "~") {
+			return ""
+		}
+		identity := imageObjectKey(u)
+		if identity == "" || key != "" && key != identity {
 			return ""
 		}
 		key = identity
@@ -162,7 +175,8 @@ func probeImage(ctx context.Context, c *http.Client, ref string, img imageEntry,
 			stream: extractor.VideoStream{StreamKey: fmt.Sprintf("image:%dx%d:%s", cfg.Width, cfg.Height, format),
 				Width: cfg.Width, Height: cfg.Height, Container: format, Size: data.total, QualityLabel: "完整图片"},
 			plan: extractor.MediaDownloadPlan{Kind: extractor.DownloadImage, Main: extractor.MediaDownloadTrack{
-				URL: address, Width: cfg.Width, Height: cfg.Height, Size: data.total, Range: data.ranged}},
+				URL: address, Width: cfg.Width, Height: cfg.Height, Size: data.total, Range: data.ranged,
+				PrefixBytes: len(data.data), PrefixHash: fmt.Sprintf("%x", sha256.Sum256(data.data))}},
 		}
 		if cfg.Width == img.Width && cfg.Height == img.Height {
 			break
