@@ -77,6 +77,64 @@ func TestLofterPreviewIncludesLaterParagraphsAndKeepsFullBody(t *testing.T) {
 	}
 }
 
+func TestLofterArticleCoverRequiresMatchingCollectionAndTrustedCDN(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, want string
+		collectionID    int64
+	}{
+		{"可信合集", "http://imglf6.lf127.net/story.jpg", "https://imglf6.lf127.net/story.jpg", 19},
+		{"合集身份不符", "https://imglf6.lf127.net/story.jpg", "", 20},
+		{"外部域名", "https://example.org/story.jpg", "", 19},
+		{"无封面", "", "", 19},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			post := postDetails{Type: 1, Content: "<p>正文</p>", CollectionID: 19,
+				Collection: &collectionMeta{ID: tc.collectionID, CoverURL: tc.raw}}
+			media, err := post.media("123", "https://reader.lofter.com/post/4_7b", extractor.ExtractOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if media.LofterWork.CollectionCoverURL != tc.want || media.CoverURL != "" {
+				t.Fatalf("文章封面 %q，资源封面 %q", media.LofterWork.CollectionCoverURL, media.CoverURL)
+			}
+			if (media.LofterWork.CollectionURL != "") != (tc.collectionID == post.CollectionID) {
+				t.Fatalf("所属合集未正确核验：%q", media.LofterWork.CollectionURL)
+			}
+		})
+	}
+}
+
+func TestLofterCollectionImageCountUsesContentAndIndependentPhotos(t *testing.T) {
+	const cover = `"firstImageUrl":"https://imglf5.lf127.net/generated.jpg"`
+	for _, tc := range []struct {
+		name, payload string
+		want          int
+		kind          string
+	}{
+		{"纯文字附平台预览图", `{"showFullText":true,"post":{"type":1,"content":"<p>纯文字</p>",` + cover + `}}`, 0, "article"},
+		{"完整图文", `{"showFullText":true,"post":{"type":1,"content":"<p>正文<img src='https://imglf5.lf127.net/inside.jpg'></p>",` + cover + `}}`, 1, "article"},
+		{"仅列表摘要", `{"showFullText":false,"post":{"type":1,"content":"<p>摘要</p>",` + cover + `}}`, -1, "article"},
+		{"普通图片帖", `{"post":{"type":2,"photoLinks":[{"orign":"//imglf5.lf127.net/one.jpg"}],` + cover + `}}`, 1, "image"},
+		{"无可下载的插图", `{"showFullText":true,"post":{"type":1,"content":"<img src='javascript:bad'>",` + cover + `}}`, 0, "article"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			post := postDetails{ID: 123, BlogID: 4, Permalink: "4_7b", Blog: blogInfo{Name: "reader"}}
+			full, err := decodePost(json.RawMessage(tc.payload), &post)
+			if err != nil {
+				t.Fatal(err)
+			}
+			item := collectionItem(post, blogInfo{}, 0, full)
+			value := -1
+			if item.ImageCount != nil {
+				value = *item.ImageCount
+			}
+			if item.Unavailable || item.Kind != tc.kind || value != tc.want {
+				t.Fatalf("类型=%q，图片数=%d，可用=%v", item.Kind, value, !item.Unavailable)
+			}
+		})
+	}
+}
+
 func TestLofterCollectionPagesPreservePlatformOrder(t *testing.T) {
 	offsets := []string{}
 	repeat := false
@@ -107,7 +165,7 @@ func TestLofterCollectionPagesPreservePlatformOrder(t *testing.T) {
 			total = 42
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"meta": map[string]int{"status": 200}, "response": map[string]any{
-			"collection": map[string]any{"id": 123, "name": "测试合集", "postCount": total},
+			"collection": map[string]any{"id": 123, "name": "测试合集", "postCount": total, "coverUrl": "//imglf4.lf127.net/cover.png"},
 			"blogInfo":   map[string]any{"blogId": 55, "blogName": "reader", "blogNickName": "作者"}, "items": rows, "offset": -1,
 		}})
 	}))
@@ -120,6 +178,9 @@ func TestLofterCollectionPagesPreservePlatformOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := info.LofterCollection
+	if result.CoverURL != "https://imglf4.lf127.net/cover.png" {
+		t.Fatalf("合集封面 %q", result.CoverURL)
+	}
 	if len(result.Works) != 19 || result.Total != 20 || strings.Join(offsets, ",") != "0,15" || strings.Contains(info.SourceURL, "incantation") {
 		t.Fatalf("分页结果：%d/%d，请求偏移：%v", len(result.Works), result.Total, offsets)
 	}

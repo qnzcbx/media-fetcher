@@ -66,15 +66,17 @@ type ImageItem struct {
 
 // LofterWork 是正文预览与原文导出的共同来源。
 type LofterWork struct {
-	PublishedAt   int64    `json:"publishedAt,omitempty"`
-	WordCount     int      `json:"wordCount"`
-	Paragraphs    []string `json:"paragraphs"`
-	Truncated     bool     `json:"truncated,omitempty"`
-	CollectionURL string   `json:"collectionUrl,omitempty"`
-	HTML          string   `json:"-"`
+	CollectionCoverURL string   `json:"-"`
+	PublishedAt        int64    `json:"publishedAt,omitempty"`
+	WordCount          int      `json:"wordCount"`
+	Paragraphs         []string `json:"paragraphs"`
+	Truncated          bool     `json:"truncated,omitempty"`
+	CollectionURL      string   `json:"collectionUrl,omitempty"`
+	HTML               string   `json:"-"`
 }
 
 type LofterCollection struct {
+	CoverURL    string                 `json:"-"`
 	Description string                 `json:"description,omitempty"`
 	Total       int                    `json:"total"`
 	Works       []LofterCollectionItem `json:"works"`
@@ -85,9 +87,8 @@ type LofterCollectionItem struct {
 	Title       string `json:"title"`
 	SourceURL   string `json:"sourceUrl,omitempty"`
 	Kind        string `json:"kind,omitempty"`
-	HasImages   bool   `json:"hasImages,omitempty"`
 	WordCount   int    `json:"wordCount,omitempty"`
-	ImageCount  int    `json:"imageCount,omitempty"`
+	ImageCount  *int   `json:"imageCount"` // nil 表示未知，0 表示确认无图。
 	Unavailable bool   `json:"unavailable,omitempty"`
 }
 

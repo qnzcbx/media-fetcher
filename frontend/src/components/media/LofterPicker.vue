@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import { Circle, CircleCheck, CircleMinus, Layers, LoaderCircle } from "@lucide/vue";
 import ResourcePickerFrame from "./ResourcePickerFrame.vue";
 import ImageSelectionGrid from "./ImageSelectionGrid.vue";
-import type { LofterArchiveOptions, MediaInfoResponse } from "../../mygo";
+import type { LofterArchiveOptions, LofterCollectionItem, MediaInfoResponse } from "../../mygo";
+import { cancelLofterCollectionImages, verifyLofterCollectionImages } from "../../api/media";
 import type { MediaPreviews } from "../../composables/useMediaPreview";
 
 const props = defineProps<{
@@ -24,6 +25,12 @@ const emit = defineEmits<{
 }>();
 
 const collection = computed(() => props.media.lofterCollection);
+const checkedWorks = ref<LofterCollectionItem[]>();
+const works = computed(() => checkedWorks.value ?? collection.value?.works ?? []);
+const unknownImages = computed(() =>
+  works.value.filter((item) => !item.unavailable && item.imageCount == null).length,
+);
+const hasImages = (item: LofterCollectionItem) => (item.imageCount ?? 0) > 0;
 const work = computed(() => props.media.lofterWork);
 const previewText = computed(() => {
   const paragraphs = work.value?.paragraphs ?? [];
@@ -52,16 +59,19 @@ const canExport = computed(
 );
 const canDownloadImages = computed(() =>
   collection.value
-    ? collection.value.works.some((item) => item.hasImages && !item.unavailable)
+    ? works.value.some((item) => !item.unavailable && (item.imageCount == null || hasImages(item)))
     : images.value.length > 0,
 );
 const mode = ref<"images" | "document">("document");
+const verifyingImages = ref(false);
+const imageCheckError = ref(false);
+let imageCheckID = "";
 const format = ref("md");
 const merge = ref(false);
 const selected = ref(new Set<string>());
 const available = computed(() =>
-  (collection.value?.works ?? []).filter(
-    (item) => !item.unavailable && (mode.value === "document" || item.hasImages),
+  works.value.filter(
+    (item) => !item.unavailable && (mode.value === "document" || hasImages(item)),
   ),
 );
 const chosen = computed(() => available.value.filter((item) => selected.value.has(item.id)));
@@ -75,6 +85,7 @@ const blocked = computed(
   () =>
     props.busy ||
     props.parsing ||
+    (mode.value === "images" && verifyingImages.value) ||
     (collection.value || mode.value === "images" ? !selectedCount.value : !canExport.value),
 );
 const formats = [
@@ -87,24 +98,62 @@ const saving = [
   { merge: false, title: "分别保存" },
   { merge: true, title: "合并导出" },
 ];
-const selectedMeta = (item: NonNullable<typeof collection.value>["works"][number]) =>
+const selectedMeta = (item: LofterCollectionItem) =>
   [
-    item.kind === "image" ? "图片帖" : item.hasImages ? "图文文章" : "文章",
+    item.kind === "image" ? "图片帖" : hasImages(item) ? "图文文章" : "文章",
     item.wordCount && `${item.wordCount} 字`,
     item.imageCount ? `${item.imageCount} 张图片` : undefined,
   ]
     .filter(Boolean)
     .join(" · ");
 
+const stopImageCheck = () => {
+  const id = imageCheckID;
+  imageCheckID = "";
+  verifyingImages.value = false;
+  if (id) void cancelLofterCollectionImages(id).catch(() => {});
+};
+
+const checkCollectionImages = async () => {
+  if (!collection.value || !unknownImages.value || verifyingImages.value) return;
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+  imageCheckID = id;
+  verifyingImages.value = true;
+  imageCheckError.value = false;
+  try {
+    const result = await verifyLofterCollectionImages(props.media.sourceUrl, props.media.usedAccountId, id);
+    if (imageCheckID === id) checkedWorks.value = result;
+  } catch {
+    if (imageCheckID === id) imageCheckError.value = true;
+  } finally {
+    if (imageCheckID === id) {
+      imageCheckID = "";
+      verifyingImages.value = false;
+    }
+  }
+};
+
+const switchMode = (next: "images" | "document") => {
+  mode.value = next;
+  if (next === "images") void checkCollectionImages();
+  else stopImageCheck();
+};
+onBeforeUnmount(stopImageCheck);
+
 watch(
   () => props.media,
   (media) => {
-    mode.value = media.lofterCollection || media.type === "document" ? "document" : "images";
-    selected.value = new Set(
-      (media.lofterCollection?.works ?? [])
-        .filter((item) => !item.unavailable)
-        .map((item) => item.id),
-    );
+    stopImageCheck();
+    checkedWorks.value = undefined;
+    imageCheckError.value = false;
+    const accessible = (media.lofterCollection?.works ?? []).filter((item) => !item.unavailable);
+    const pictureCollection = accessible.length > 0 &&
+      accessible.every((item) => item.kind === "image" && hasImages(item));
+    mode.value = media.lofterCollection
+      ? pictureCollection ? "images" : "document"
+      : media.type === "document" ? "document" : "images";
+    selected.value = new Set(accessible.map((item) => item.id));
     merge.value = false;
   },
   { immediate: true },
@@ -165,7 +214,7 @@ const download = () => {
       {{ collection.description }}
     </p>
     <div
-      v-if="canExport && canDownloadImages"
+      v-if="canExport && (canDownloadImages || (collection && mode === 'images'))"
       class="media-parameter-segments mode-switch"
       role="group"
       aria-label="归档方式"
@@ -174,7 +223,7 @@ const download = () => {
         class="segmented-option"
         type="button"
         :aria-pressed="mode === 'images'"
-        @click="mode = 'images'"
+        @click="switchMode('images')"
       >
         图片下载
       </button>
@@ -182,7 +231,7 @@ const download = () => {
         class="segmented-option"
         type="button"
         :aria-pressed="mode === 'document'"
-        @click="mode = 'document'"
+        @click="switchMode('document')"
       >
         作品导出
       </button>
@@ -190,6 +239,17 @@ const download = () => {
     <template v-if="collection">
       <p v-if="collection.total > collection.works.length" class="work-meta" role="status">
         平台未提供 {{ collection.total - collection.works.length }} 篇作品的信息。
+      </p>
+      <div v-if="mode === 'images' && unknownImages" class="image-check">
+        <span role="status">
+          {{ verifyingImages ? `正在核验 ${unknownImages} 篇作品的图片…`
+            : imageCheckError ? "图片核验未完成" : `${unknownImages} 篇作品待核验` }}
+        </span>
+        <button v-if="verifyingImages" class="collection-link" type="button" @click="stopImageCheck">取消核验</button>
+        <button v-else class="collection-link" type="button" @click="checkCollectionImages">继续核验</button>
+      </div>
+      <p v-else-if="mode === 'images' && !available.length" class="work-meta" role="status">
+        合集没有可下载的图片。
       </p>
       <button
         class="select-all"
@@ -204,12 +264,12 @@ const download = () => {
         全选 <small>{{ chosen.length }}/{{ available.length }}</small>
       </button>
       <ul class="work-list">
-        <li v-for="item in collection.works" :key="item.id">
+        <li v-for="item in works" :key="item.id">
           <button
             class="work-row"
             type="button"
             :aria-pressed="chosen.some((row) => row.id === item.id)"
-            :disabled="item.unavailable || (mode === 'images' && !item.hasImages)"
+            :disabled="item.unavailable || (mode === 'images' && !hasImages(item))"
             @click="toggle(item.id)"
           >
             <span class="row-content"
@@ -217,7 +277,8 @@ const download = () => {
               ><small>{{ selectedMeta(item) }}</small></span
             >
             <small v-if="item.unavailable">不可用</small>
-            <small v-else-if="mode === 'images' && !item.hasImages">无可选图片</small>
+            <small v-else-if="mode === 'images' && item.imageCount == null">待核验</small>
+            <small v-else-if="mode === 'images' && !hasImages(item)">无图片</small>
             <CircleCheck v-else-if="selected.has(item.id)" :size="19" class="selected-mark" />
             <Circle v-else :size="19" />
           </button>
@@ -278,7 +339,8 @@ const download = () => {
           @click="download"
         >
           {{ mode === "images" ? "下载图片" : "导出作品"
-          }}{{ collection || mode === "images" ? `（${selectedCount}）` : "" }}
+          }}{{ collection && mode === "images" ? `（${selectedCount} 篇）`
+            : collection || mode === "images" ? `（${selectedCount}）` : "" }}
         </button>
       </div>
     </template>
@@ -296,6 +358,7 @@ const download = () => {
 .work-meta,
 .collection-description,
 .mode-switch,
+.image-check,
 .select-all,
 .work-list {
   flex-shrink: 0;
@@ -345,6 +408,13 @@ const download = () => {
 .mode-switch {
   align-self: flex-start;
   margin-inline-start: 0;
+}
+.image-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-sub);
+  font-size: 13px;
 }
 .select-all {
   display: inline-flex;

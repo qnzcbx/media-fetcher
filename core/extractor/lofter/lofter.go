@@ -104,7 +104,6 @@ type postDetails struct {
 	PublishedAt  int64           `json:"publishTime"`
 	CollectionID int64           `json:"collectionId"`
 	Collection   *collectionMeta `json:"postCollection"`
-	Image        string          `json:"firstImageUrl"`
 	Source       string          `json:"blogPageUrl"`
 	Permalink    string          `json:"permalink"`
 	Blog         blogInfo        `json:"blogInfo"`
@@ -156,7 +155,7 @@ func (e *LofterExtractor) Extract(ctx context.Context, raw string, opt extractor
 		return nil, fmt.Errorf("%w: LOFTER 未返回作品", extractor.ErrAPIDenied)
 	}
 	var post postDetails
-	if err := decodePost(response.Posts[0], &post); err != nil {
+	if _, err := decodePost(response.Posts[0], &post); err != nil {
 		return nil, fmt.Errorf("%w: LOFTER 作品结构无效", extractor.ErrAPIDenied)
 	}
 	if post.unavailable() || (post.ID != 0 && strconv.FormatInt(post.ID, 10) != target.PostID) ||
@@ -166,17 +165,18 @@ func (e *LofterExtractor) Extract(ctx context.Context, raw string, opt extractor
 	return post.media(target.PostID, CleanSource(raw), opt)
 }
 
-func decodePost(data json.RawMessage, post *postDetails) error {
+func decodePost(data json.RawMessage, post *postDetails) (bool, error) {
 	var wrapper struct {
-		Post json.RawMessage `json:"post"`
+		Post         json.RawMessage `json:"post"`
+		ShowFullText bool            `json:"showFullText"`
 	}
 	if err := json.Unmarshal(data, &wrapper); err != nil {
-		return err
+		return false, err
 	}
 	if len(wrapper.Post) > 0 {
 		data = wrapper.Post
 	}
-	return json.Unmarshal(data, post)
+	return wrapper.ShowFullText, json.Unmarshal(data, post)
 }
 
 func (e *LofterExtractor) client(opt extractor.ExtractOptions) (*http.Client, error) {

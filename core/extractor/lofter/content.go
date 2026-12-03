@@ -88,6 +88,7 @@ func (p postDetails) media(id, source string, opt extractor.ExtractOptions) (*ex
 	work := &extractor.LofterWork{PublishedAt: p.PublishedAt, Paragraphs: []string{}}
 	if p.CollectionID > 0 && p.Collection != nil && p.Collection.ID == p.CollectionID {
 		work.CollectionURL = collectionURL(strconv.FormatInt(p.CollectionID, 10))
+		work.CollectionCoverURL = p.Collection.coverURL()
 	}
 	media.LofterWork = work
 	body := p.Content
@@ -107,11 +108,6 @@ func (p postDetails) media(id, source string, opt extractor.ExtractOptions) (*ex
 	default:
 		return nil, fmt.Errorf("%w: LOFTER 作品类型 %d", extractor.ErrUnsupportedMedia, p.Type)
 	}
-	root := &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div}
-	nodes, err := html.ParseFragment(strings.NewReader(body), root)
-	if err != nil {
-		return nil, fmt.Errorf("%w: LOFTER 正文无效", extractor.ErrAPIDenied)
-	}
 	imageIndices := make(map[string]int)
 	addImage := func(raw string) int {
 		key := strings.TrimSpace(raw)
@@ -126,8 +122,9 @@ func (p postDetails) media(id, source string, opt extractor.ExtractOptions) (*ex
 		imageIndices[key] = i
 		return i
 	}
-	for _, node := range nodes {
-		copyContent(root, node, addImage)
+	root, err := parseContent(body, addImage)
+	if err != nil {
+		return nil, fmt.Errorf("%w: LOFTER 正文无效", extractor.ErrAPIDenied)
 	}
 	links, err := photoURLs(photos)
 	if err != nil {
@@ -180,6 +177,18 @@ func (p postDetails) media(id, source string, opt extractor.ExtractOptions) (*ex
 	}
 	work.HTML = out.String()
 	return media, nil
+}
+
+func parseContent(body string, addImage func(string) int) (*html.Node, error) {
+	root := &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div}
+	nodes, err := html.ParseFragment(strings.NewReader(body), root)
+	if err != nil {
+		return nil, err
+	}
+	for _, node := range nodes {
+		copyContent(root, node, addImage)
+	}
+	return root, nil
 }
 
 func imageNode(index int, alt string) *html.Node {

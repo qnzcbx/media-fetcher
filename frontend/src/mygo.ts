@@ -165,9 +165,8 @@ export interface LofterCollectionItem {
   title: string;
   sourceUrl?: string;
   kind?: string;
-  hasImages?: boolean;
   wordCount?: number;
-  imageCount?: number;
+  imageCount: number | null;
   unavailable?: boolean;
 }
 
@@ -309,6 +308,7 @@ export interface Window {}
 
 export const DesktopService = {
   cancelDownload: bind<[], void>("DesktopService.CancelDownload", () => []),
+  cancelLofterCollectionImages: bind<[string], void>("DesktopService.CancelLofterCollectionImages", (requestID: string) => [requestID]),
   /** ClearExtractSnapshot 主动清除当前内存解析快照（关闭资源选择弹窗或切换资源时调用）。 */
   clearExtractSnapshot: bind<[], void>("DesktopService.ClearExtractSnapshot", () => []),
   /** ConfirmForceQuit 在用户明确确认退出活跃下载后取消任务、等待清理并退出应用。 */
@@ -362,6 +362,7 @@ export const DesktopService = {
   syncLifecyclePreferences: bind<[LifecyclePreferences], void>("DesktopService.SyncLifecyclePreferences", (prefs: LifecyclePreferences) => [prefs]),
   /** ValidateDownloadDirectory 在目录解析之外检查实际写入能力。 */
   validateDownloadDirectory: bind<[string], string>("DesktopService.ValidateDownloadDirectory", (path: string) => [path]),
+  verifyLofterCollectionImages: bind<[string, string, string], LofterCollectionItem[]>("DesktopService.VerifyLofterCollectionImages", (rawURL: string, accountID: string, requestID: string) => [rawURL, accountID, requestID]),
 } as const;
 
 // ---- Events ----

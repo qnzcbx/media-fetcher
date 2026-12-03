@@ -47,6 +47,7 @@ type DesktopService struct {
 	snapshotMu         sync.Mutex
 	snapshot           *extractSnapshot
 	lofterPreviews     map[string]bool
+	lofterImageCheck   *lofterImageCheck
 	snapshotGeneration uint64
 	snapshotTimer      *time.Timer
 	tiktokPending      context.CancelFunc
@@ -236,12 +237,16 @@ type previewKey struct {
 }
 
 func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (string, error) {
+	return s.fetchPreviewBase64(context.Background(), imgUrl, siteId)
+}
+
+func (s *DesktopService) fetchPreviewBase64(ctx context.Context, imgUrl string, siteId string) (string, error) {
 	if siteId == tiktok.SiteID {
 		batch := s.tiktokPreview()
 		if batch == nil {
 			return "", extractor.ErrResourceExpired
 		}
-		data, declared, err := batch.Preview(context.Background(), imgUrl)
+		data, declared, err := batch.Preview(ctx, imgUrl)
 		if err != nil {
 			return "", err
 		}
@@ -278,7 +283,7 @@ func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (strin
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
@@ -838,16 +843,13 @@ func (s *DesktopService) completeDownload(ctx context.Context, params DownloadPa
 		}
 	}
 	cover := params.CoverPreview
-	if cover == "" {
+	if cover == "" && kind != "document" {
 		cover = params.previews[media.CoverURL]
 	}
 	if cover == "" && kind == "video" && media.CoverURL != "" {
 		if cached, ok := s.previewCache.Load(previewKey{media.SiteID, mediacore.PreviewURL(media.SiteID, media.CoverURL)}); ok {
 			cover = cached.(string)
 		}
-	}
-	if kind == "document" {
-		cover = ""
 	}
 	if kind == "image" {
 		for _, img := range media.Images {

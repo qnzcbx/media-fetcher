@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"media-fetcher/core/extractor"
+	"media-fetcher/pkg/httpguard"
 )
 
 const collectionPath = "/front/blog/collection/share"
@@ -42,8 +43,13 @@ type collectionMeta struct {
 	ID          int64  `json:"id"`
 	BlogID      int64  `json:"blogId"`
 	Name        string `json:"name"`
+	CoverURL    string `json:"coverUrl"`
 	Description string `json:"description"`
 	PostCount   int    `json:"postCount"`
+}
+
+func (c collectionMeta) coverURL() string {
+	return httpguard.NormalizeCDN(c.CoverURL, CDNHost)
 }
 
 type collectionPage struct {
@@ -78,6 +84,7 @@ func (e *LofterExtractor) extractCollection(ctx context.Context, client *http.Cl
 				info.Title = "LOFTER 合集 " + id
 			}
 			result.Description = plainLabel(page.Collection.Description)
+			result.CoverURL = page.Collection.coverURL()
 			result.Total = page.Collection.PostCount
 			if result.Total < 0 || result.Total > CollectionLimit {
 				return nil, fmt.Errorf("%w: 合集最多支持 %d 篇", extractor.ErrUnsupportedMedia, CollectionLimit)
@@ -86,10 +93,11 @@ func (e *LofterExtractor) extractCollection(ctx context.Context, client *http.Cl
 		before := len(result.Works)
 		for index, row := range page.Items {
 			var post postDetails
-			if err := decodePost(row, &post); err != nil {
+			full, err := decodePost(row, &post)
+			if err != nil {
 				return nil, fmt.Errorf("%w: 合集作品结构无效", extractor.ErrAPIDenied)
 			}
-			item := collectionItem(post, page.Blog, offset+index)
+			item := collectionItem(post, page.Blog, offset+index, full)
 			if seen[item.ID] {
 				continue
 			}
@@ -109,7 +117,7 @@ func (e *LofterExtractor) extractCollection(ctx context.Context, client *http.Cl
 	return nil, fmt.Errorf("%w: 合集分页超出上限", extractor.ErrUnsupportedMedia)
 }
 
-func collectionItem(post postDetails, blog blogInfo, index int) extractor.LofterCollectionItem {
+func collectionItem(post postDetails, blog blogInfo, index int, full bool) extractor.LofterCollectionItem {
 	id := strconv.FormatInt(post.ID, 10)
 	if post.ID <= 0 {
 		id = "unavailable-" + strconv.Itoa(index+1)
@@ -125,7 +133,7 @@ func collectionItem(post postDetails, blog blogInfo, index int) extractor.Lofter
 	target, err := parseLofterIDs(source)
 	item := extractor.LofterCollectionItem{
 		ID: id, Title: post.title(id), SourceURL: source, WordCount: post.WordCount,
-		HasImages: post.Image != "", Unavailable: post.unavailable() || err != nil || target.PostID != id ||
+		Unavailable: post.unavailable() || err != nil || target.PostID != id ||
 			(post.BlogID > 0 && target.BlogID != strconv.FormatInt(post.BlogID, 10)),
 	}
 	switch post.Type {
@@ -133,19 +141,56 @@ func collectionItem(post postDetails, blog blogInfo, index int) extractor.Lofter
 		item.Kind = "article"
 	case 2, 5:
 		item.Kind = "image"
-		raw := post.PhotoLinks
-		if post.Type == 5 {
-			raw = post.Images
-		}
-		if photos, err := photoURLs(raw); err == nil {
-			item.ImageCount = len(photos)
-		}
-		item.HasImages = item.HasImages || item.ImageCount > 0
 	default:
 		item.Unavailable = true
 	}
 	if item.Unavailable {
 		item.SourceURL = ""
+	} else {
+		item.ImageCount = collectionImageCount(post, full)
 	}
 	return item
+}
+
+// 列表只采用独立图片清单和已标明完整的正文。firstImageUrl 仅供平台展示。
+func collectionImageCount(post postDetails, full bool) *int {
+	urls := make(map[string]int)
+	addImage := func(raw string) int {
+		if normalized := ImageURL(raw); normalized != "" {
+			if urls[normalized] == 0 {
+				urls[normalized] = len(urls) + 1
+			}
+			return urls[normalized]
+		}
+		return 0
+	}
+	switch post.Type {
+	case 1:
+		if !full || strings.TrimSpace(post.Content) == "" {
+			return nil
+		}
+	case 2, 5:
+		raw := post.PhotoLinks
+		if post.Type == 5 {
+			raw = post.Images
+		}
+		photos, err := photoURLs(raw)
+		if err != nil || len(photos) == 0 {
+			return nil
+		}
+		for _, addr := range photos {
+			addImage(addr)
+		}
+	}
+	if full {
+		body := post.Content
+		if post.Type != 1 && strings.TrimSpace(body) == "" {
+			body = post.Caption
+		}
+		if _, err := parseContent(body, addImage); err != nil {
+			return nil
+		}
+	}
+	count := len(urls)
+	return &count
 }

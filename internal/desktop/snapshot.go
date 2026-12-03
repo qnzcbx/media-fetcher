@@ -59,6 +59,7 @@ func (s *DesktopService) resetExtractSnapshot() uint64 {
 }
 
 func (s *DesktopService) clearSnapshotLocked() {
+	s.cancelLofterImageCheckLocked()
 	if s.tiktokPending != nil {
 		s.tiktokPending()
 		s.tiktokPending = nil
@@ -153,6 +154,11 @@ func (s *DesktopService) saveExtractSnapshotForGeneration(generation uint64, raw
 	}
 	s.clearSnapshotLocked()
 	if media != nil && media.SiteID == lofter.SiteID {
+		if media.LofterCollection != nil {
+			// 合集仅保存用于当前弹窗核验的元数据，下载仍重新解析。
+			s.snapshot = &extractSnapshot{siteID: lofter.SiteID, canonicalURL: media.SourceURL, accountID: accountID, media: media}
+			return
+		}
 		s.lofterPreviews = make(map[string]bool)
 		for _, image := range media.Images {
 			if addr := lofter.ImageURL(image.URL); addr != "" {

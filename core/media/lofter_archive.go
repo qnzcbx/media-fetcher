@@ -51,8 +51,9 @@ type LofterArchiveOutput struct {
 }
 
 // ArchiveLofter 按平台次序解析所选作品，两个入口仅接收进度和已发布文件。
+// onUnpublished 的错误为空时表示该作品已确认无图，无需发布。
 func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extractor.MediaInfo, dir string, opt LofterArchiveOptions,
-	fetch LofterImageDownload, onOutput func(LofterArchiveOutput), onError func(string, error), onProgress func(string)) (BatchResult, error) {
+	fetch LofterImageDownload, onOutput func(LofterArchiveOutput), onUnpublished func(string, error), onProgress func(string)) (BatchResult, error) {
 	if err := ValidateLofterArchive(opt); err != nil {
 		return BatchResult{}, err
 	}
@@ -89,6 +90,10 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 	}
 	var selected []orderedWork
 	for i, item := range parsed.LofterCollection.Works {
+		if opt.Format == "images" && len(chosen) == 0 &&
+			(item.Unavailable || item.ImageCount != nil && *item.ImageCount == 0) {
+			continue
+		}
 		if len(chosen) == 0 || chosen[item.ID] {
 			selected = append(selected, orderedWork{item, i + 1})
 		}
@@ -107,6 +112,9 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 		}
 	}
 	if len(selected) == 0 {
+		if opt.Format == "images" {
+			return BatchResult{}, nil
+		}
 		return BatchResult{}, fmt.Errorf("%w: 合集未返回可选作品", extractor.ErrResourceExpired)
 	}
 
@@ -121,6 +129,7 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 	}
 
 	collectionDir := ""
+	withoutImages := 0
 	defer func() {
 		if collectionDir != "" {
 			_ = os.Remove(collectionDir)
@@ -137,18 +146,22 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 			onProgress(eventID)
 		}
 		archiveErr := func() error {
-			if item.Unavailable || item.SourceURL == "" {
-				return fmt.Errorf("%w: 作品不可访问", extractor.ErrAPIDenied)
-			}
-			if opt.Format == "images" && !item.HasImages {
-				return fmt.Errorf("%w: 作品不含图片", extractor.ErrUnsupportedMedia)
-			}
-			work, err := ext.Extract(ctx, item.SourceURL, extractor.ExtractOptions{AccountID: parsed.UsedAccountID})
+			work, err := loadLofterCollectionWork(ctx, ext, item, parsed.UsedAccountID)
 			if err != nil {
 				return err
 			}
-			if work.ID != item.ID || work.LofterWork == nil {
-				return extractor.ErrResourceExpired
+			if opt.Format == "images" {
+				images := downloadableLofterImages(work.Images)
+				if len(images) == 0 {
+					withoutImages++
+					if onUnpublished != nil {
+						onUnpublished(item.ID, nil)
+					}
+					return nil
+				}
+				imageWork := *work
+				imageWork.Images = images
+				work = &imageWork
 			}
 			if opt.Merge {
 				return merged.add(ctx, entry.position, work, fetch)
@@ -171,12 +184,13 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 		if archiveErr != nil && ctx.Err() == nil {
 			if opt.Merge {
 				merged.missing(item.Title, archiveReason(archiveErr))
-			} else if onError != nil {
-				onError(item.ID, archiveErr)
+			} else if onUnpublished != nil {
+				onUnpublished(item.ID, archiveErr)
 			}
 		}
 		return archiveErr
 	})
+	result.Succeeded -= withoutImages
 	if !opt.Merge || ctx.Err() != nil || result.Succeeded == 0 {
 		return result, err
 	}

@@ -35,26 +35,44 @@ const article = {
 };
 const x = {id:"history-x",taskId:"fixture",siteId:"twitter",kind:"image",title:"来源标记示例",sourceUrl:"https://x.com/i/status/100",status:"done",thumbnail:"sample.jpg",finalPath:"C:/fixture/X 图片.jpg",createdAt:"2026-01-01",completedAt:"2026-01-01"};
 const b = {...x,id:"history-bili",siteId:"bilibili",kind:"audio",title:"Bilibili 封面",sourceUrl:"https://www.bilibili.com/video/BV1Q541167Qg",finalPath:"C:/fixture/封面验证.m4a",durationSeconds:10};
-const d = {...x,id:"history-doc",siteId:"lofter",kind:"document",title:"归档文档",sourceUrl:post(2),thumbnail:"",finalPath:"C:/fixture/归档文档.docx"};
+const d = {...x,id:"history-doc",siteId:"lofter",kind:"document",title:"归档文档",sourceUrl:post(2),thumbnail:"",finalPath:"C:/fixture/归档文档.docx",format:"docx"};
+const articleCover = {...d,id:"history-cover",title:"沿海手记——一篇用来核对下载卡片多行省略效果的很长中文文章标题，继续沿着海岸线寻找远处的灯塔与小路",thumbnail:"cover.jpg",finalPath:"C:/fixture/沿海手记第一篇.md",format:"md"};
+const articleSibling = {...articleCover,id:"history-sibling",title:"沿海手记第二篇",finalPath:"C:/fixture/沿海手记第二篇.html",format:"html"};
+const articleMerge = {...articleCover,id:"history-merge",title:"沿海手记合集",finalPath:"C:/fixture/沿海手记合集.docx",format:"docx"};
+const articleBroken = {...articleCover,id:"history-broken",title:"封面不可用的文章",thumbnail:"broken.jpg",finalPath:"C:/fixture/封面不可用的文章.txt",format:"txt"};
 const video = {id:80,quality_label:"1080P",codec:"avc1",container:"mp4",width:1920,height:1080,bandwidth:1000};
 const audio = {id:30280,quality:"192Kbps",codec:"mp4a.40.2",container:"m4a",bandwidth:192000};
+const works = Array.from({length:18}, (_,i) => ({id:String(i+11), title:`篇目 ${i+1}`,
+  kind:i===0 ? "image" : "article", imageCount: i===0 ? 2 : i===2 || i===3 ? null : 0,
+  wordCount:i>0 ? 123 : 0, unavailable:i===1}));
 export const DesktopService = {
   getAccounts: async () => [],
-  downloadHistory: async () => [x,b,d,...Array.from({length:15}, (_, i) => ({...x,id:`gallery-${i}`}))],
-  galleryThumbnail: async id => id === "history-bili" ? biliCover : sampleCover,
+  downloadHistory: async () => [x,b,d,articleCover,articleSibling,articleMerge,articleBroken,...Array.from({length:15}, (_, i) => ({...x,id:`gallery-${i}`}))],
+  galleryThumbnail: async id => {
+    if (id === "history-bili") return biliCover;
+    if (id === "history-broken") return "data:image/png;base64,bm90IGFuIGltYWdl";
+    return sampleCover;
+  },
   getDownloadFileStates: async () => [],
   fetchPreviewBase64: async (url, site) => site === "bilibili" ? biliCover : sampleCover,
   clearExtractSnapshot: async () => {},
   validateDownloadDirectory: async () => "C:/fixture",
   startDownload: async params => { window.lastDownload = params },
+  verifyLofterCollectionImages: async (url, account, id) => {
+    (window.imageChecks ??= []).push({url, account, id});
+    if (window.holdImageCheck) await new Promise(resolve => { window.releaseImageCheck = resolve; });
+    return works.map((work, index) => ({...work, imageCount: index === 3 ? 1 : work.imageCount ?? 0}));
+  },
+  cancelLofterCollectionImages: async id => {
+    (window.cancelledImageChecks ??= []).push(id);
+    window.releaseImageCheck?.();
+  },
   extract: async url => {
     const info = {id:"1",siteId:"lofter",title:"海边的照片",author:"测试作者",sourceUrl:url,coverUrl:"",mediaItems:[],unavailableMedia:0,
       usedAccountId:"",videoStreams:[],audioStreams:[],images:[],type:"document"};
     if (url.includes("bilibili.com")) return {...info,siteId:"bilibili",title:"Bilibili 封面验证",type:"video",
       coverUrl:"http://i1.hdslb.com/bfs/archive/fixture.jpg",videoStreams:[video],audioStreams:[audio]};
-    if (url.includes("collectionId=")) return {...info,title:"沿海手记",lofterCollection:{total:18,description:"连续作品合集。",works:
-      Array.from({length:18}, (_,i)=>({id:String(i+11),title:`篇目 ${i+1}`,kind:i === 0 ? "image" : "article",
-        hasImages:i===0 || i%4===0, wordCount:i>0 ? 123 : 0, unavailable:i===1}))}};
+    if (url.includes("collectionId=")) return {...info,title:"沿海手记",lofterCollection:{total:18,description:"连续作品合集。",works}};
     if (url === post(1)) return {...info,type:"image",images,lofterWork:photoWork};
     if (url === post(2)) return {...info,title:"散文 · 雾中散步",lofterWork:article};
     return {...info,title:"图文 · 一路向海",lofterWork:{...article,paragraphs:article.paragraphs.slice(0,3),truncated:true},images};
@@ -93,6 +111,23 @@ with sync_playwright() as playwright:
 
     expect(page.locator(".source-badge svg").first).to_have_css("width", "18px")
     shot(page, "06-home-history-badges.png")
+    text_card = page.locator("[data-download-card-id='history-doc']")
+    cover_card = page.locator("[data-download-card-id='history-cover']")
+    expect(text_card.locator(".article-title")).to_have_text("归档文档")
+    expect(text_card.locator(".article-format")).to_have_text("DOCX")
+    expect(text_card.locator(".placeholder")).to_have_count(0)
+    expect(text_card.locator(".article-title")).to_have_css("color", "rgb(32, 36, 39)")
+    expect(cover_card.locator("img")).to_be_visible()
+    expect(cover_card.locator(".source-badge")).to_have_attribute("title", "LOFTER")
+    expect(cover_card.locator(".play")).to_have_count(0)
+    expect(cover_card.locator(".article-caption--image .article-title")).to_have_css("-webkit-line-clamp", "2")
+    expect(cover_card.locator(".article-format")).to_have_count(0)
+    assert cover_card.locator(".article-title").evaluate("el => el.scrollHeight > el.clientHeight")
+    shot(page, "08-article-history-light.png")
+    page.locator("html").evaluate("el => el.dataset.theme = 'dark'")
+    expect(text_card.locator(".article-title")).to_have_css("color", "rgb(232, 236, 239)")
+    shot(page, "09-article-history-dark.png")
+    page.locator("html").evaluate("el => el.dataset.theme = 'light'")
     photo = open_url("https://fixture.lofter.com/post/a_1")
     height = photo.bounding_box()["height"]
     expect(photo.get_by_role("button", name="下载图片（2）")).to_be_enabled()
@@ -144,6 +179,22 @@ with sync_playwright() as playwright:
     expect(collection_dialog.get_by_text("18 篇", exact=True)).to_be_visible()
     expect(collection_dialog.get_by_role("button", name=re.compile(r"^篇目 2 .*不可用$"))).to_be_disabled()
     expect(collection_dialog.get_by_role("button", name="导出作品（17）")).to_be_enabled()
+    assert page.evaluate("(window.imageChecks ?? []).length") == 0
+    expect(collection_dialog.get_by_role("button", name=re.compile(r"^篇目 4 文章"))).to_be_enabled()
+    page.evaluate("window.holdImageCheck = true")
+    collection_dialog.get_by_role("button", name="图片下载", exact=True).click()
+    expect(collection_dialog.get_by_text("正在核验 2 篇作品的图片…")).to_be_visible()
+    expect(collection_dialog.get_by_role("button", name=re.compile(r"^篇目 4 .*待核验$"))).to_be_disabled()
+    collection_dialog.get_by_role("button", name="取消核验", exact=True).click()
+    expect(collection_dialog.get_by_role("button", name="下载图片（1 篇）")).to_be_enabled()
+    assert page.evaluate("window.cancelledImageChecks[0] === window.imageChecks[0].id")
+    page.evaluate("window.holdImageCheck = false")
+    collection_dialog.get_by_role("button", name="继续核验", exact=True).click()
+    expect(collection_dialog.get_by_role("button", name="下载图片（2 篇）")).to_be_enabled()
+    expect(collection_dialog.get_by_role("button", name=re.compile(r"^篇目 3 .*无图片$"))).to_be_disabled()
+    expect(collection_dialog.get_by_role("button", name=re.compile(r"^篇目 4 图文文章"))).to_be_enabled()
+    collection_dialog.get_by_role("button", name="作品导出", exact=True).click()
+    expect(collection_dialog.get_by_role("button", name="导出作品（17）")).to_be_enabled()
     assert collection_dialog.locator(".mode-switch").bounding_box()["height"] >= 28
     assert collection_dialog.bounding_box()["height"] == height
     assert collection_dialog.locator(".rmodal-body").evaluate("body => body.scrollHeight > body.clientHeight")
@@ -179,14 +230,23 @@ with sync_playwright() as playwright:
     assert drawer_content.evaluate("el => getComputedStyle(el, '::-webkit-scrollbar').width") == "6px"
     assert drawer_content.evaluate("el => { el.scrollTop = 50; return el.scrollTop > 0; }")
     drawer.get_by_role("button", name="文章", exact=True).click()
-    expect(drawer.locator("[data-download-card-id]")).to_have_count(1)
+    expect(drawer.locator("[data-download-card-id]")).to_have_count(5)
     expect(drawer.locator("[data-download-card-id='history-doc']")).to_be_visible()
+    expect(drawer.locator("[data-download-card-id='history-sibling'] .article-caption--image")).to_have_text("沿海手记第二篇")
+    expect(drawer.locator("[data-download-card-id='history-merge'] .article-caption--image")).to_have_text("沿海手记合集")
+    expect(drawer.locator("[data-download-card-id='history-broken'] .article-format")).to_have_text("TXT")
+    expect(drawer.locator("[data-download-card-id='history-broken'] img")).to_have_count(0)
+    shot(page, "10-article-history-drawer.png")
     drawer.get_by_role("button", name="关闭", exact=True).click()
     page.get_by_role("button", name="打开详细管理页").click()
     expect(page.locator(".meta-brand-icon").first).to_have_css("width", "17px")
     shot(page, "07-download-history-badges.png")
     page.get_by_role("button", name="文章", exact=True).click()
     expect(page.get_by_text("归档文档.docx", exact=True)).to_be_visible()
+    expect(page.locator("[data-record-id='history-cover'] .cover img")).to_be_visible()
+    expect(page.locator("[data-record-id='history-doc'] .cover .placeholder")).to_be_visible()
+    expect(page.locator(".list-container .article-title")).to_have_count(0)
+    shot(page, "11-article-history-list.png")
     assert not failures, failures
     browser.close()
 

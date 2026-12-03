@@ -30,21 +30,24 @@ func downloadLofterArchive(ctx context.Context, ext extractor.Extractor, parsed 
 			}
 			opt.WorkIDs = append(opt.WorkIDs, parsed.LofterCollection.Works[n-1].ID)
 		}
-	} else if format == "images" && parsed.LofterCollection != nil {
-		for _, item := range parsed.LofterCollection.Works {
-			if item.HasImages {
-				opt.WorkIDs = append(opt.WorkIDs, item.ID)
-			}
-		}
-		if len(opt.WorkIDs) == 0 {
-			return errors.New("合集没有标记为含图的作品")
-		}
 	}
 	fetch := media.LofterImageDownloader(creds.GetAnonymousClient(lofter.SiteID))
+	skipped := 0
 	result, err := media.ArchiveLofter(ctx, ext, parsed, dir, opt, fetch, func(out media.LofterArchiveOutput) {
 		fmt.Println("下载完成:", out.Path)
-	}, func(id string, _ error) { fmt.Fprintln(os.Stderr, "作品未能归档：", id) }, nil)
+	}, func(id string, failure error) {
+		if failure == nil {
+			skipped++
+		} else {
+			fmt.Fprintln(os.Stderr, "作品未能归档：", id)
+		}
+	}, nil)
 	if parsed.LofterCollection != nil {
+		if format == "images" && err == nil && result.Succeeded == 0 {
+			fmt.Println("没有可下载的图片")
+		} else if skipped > 0 {
+			fmt.Printf("已跳过 %d 篇无图作品\n", skipped)
+		}
 		fmt.Printf("归档结果：成功 %d 篇，失败 %d 篇，未完成 %d 篇\n", result.Succeeded, result.Failed, result.Pending)
 	}
 	return err

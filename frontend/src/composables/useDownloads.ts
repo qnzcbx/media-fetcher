@@ -62,7 +62,10 @@ export function createDownloads(api = downloadAPI) {
 
     const card = task.cards.find((item) => item.id === task.id + "-" + event.itemId);
     if (!card || card.status === "done" || card.status === "failed") return;
-    if (event.stage === "done" && event.record) {
+    if (event.stage === "item-skipped") {
+      task.cards = task.cards.filter(item => item.id !== card.id);
+      cards.value = cards.value.filter(item => item.id !== card.id);
+    } else if (event.stage === "done" && event.record) {
       Object.assign(card, event.record, {
         retry: undefined,
         progress: undefined,

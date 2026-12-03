@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { Image, FileText, Play, Music, Ellipsis } from "@lucide/vue";
+import { Image, Play, Music, Ellipsis } from "@lucide/vue";
 import type { GalleryCard } from "../../composables/useDownloads";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
@@ -33,6 +33,7 @@ const {
   contextRootRef: rootRef,
 });
 const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, rootRef);
+const hasCover = computed(() => !!coverSource.value && !imageFailed.value);
 
 const pick = (action: string) => {
   closeMenu();
@@ -55,14 +56,19 @@ const pick = (action: string) => {
       :aria-label="card.title || '下载资源'"
       @click="card.status === 'done' ? pick('source') : toggleMenu()"
     >
-      <img
-        v-if="!imageFailed && coverSource"
-        :src="coverSource"
-        alt=""
-        @error="imageFailed = true"
-      />
-      <FileText v-if="card.kind === 'document'" class="placeholder" aria-hidden="true" />
-      <Image v-else class="placeholder" aria-hidden="true" />
+      <img v-if="hasCover" :src="coverSource" alt="" @error="imageFailed = true" />
+      <span
+        v-if="card.kind === 'document'"
+        class="article-caption"
+        :class="{ 'article-caption--image': hasCover }"
+        aria-hidden="true"
+      >
+        <span class="article-title">{{ card.title }}</span>
+        <span v-if="!hasCover && card.format" class="article-format">
+          {{ card.format.toUpperCase() }}
+        </span>
+      </span>
+      <Image v-else-if="!hasCover" class="placeholder" aria-hidden="true" />
       <span
         v-if="sourceBrand && !selecting"
         class="source-badge"
@@ -87,8 +93,9 @@ const pick = (action: string) => {
       <span
         v-if="card.fileState === 'missing' || card.fileState === 'unavailable'"
         class="file-warning"
-        >{{ card.fileState === "missing" ? "文件不存在" : "文件不可用" }}</span
       >
+        {{ card.fileState === "missing" ? "文件不存在" : "文件不可用" }}
+      </span>
       <Transition name="fade"><DownloadProgressOverlay :card="card" /></Transition>
     </button>
     <button
@@ -179,6 +186,46 @@ img {
   position: absolute;
   width: 23px;
   height: 23px;
+}
+.article-caption {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 30px 12px 24px;
+  text-align: center;
+  color: var(--text-main);
+  pointer-events: none;
+}
+.article-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.article-format {
+  color: var(--text-sub);
+  font-size: 11px;
+}
+.article-caption--image {
+  inset: auto 0 0;
+  padding: 24px 10px 9px;
+  text-align: left;
+  color: white;
+  background: linear-gradient(to top, rgb(19 21 26 / 82%), transparent);
+}
+.article-caption--image .article-title {
+  line-clamp: 2;
+}
+.cover:has(.file-warning) .article-caption--image {
+  padding-bottom: 30px;
 }
 .source-badge {
   position: absolute;

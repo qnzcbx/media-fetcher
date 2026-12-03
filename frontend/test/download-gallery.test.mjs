@@ -97,6 +97,17 @@ try {
   assert.deepEqual(archiveRequest.LofterArchive.WorkIDs, ["8"]);
   assert.deepEqual(archive.cards.value.map(card => card.status), ["queued", "done"]);
 
+  const pictures = createDownloads({ ...api, start: async request => { archiveRequest = request; } });
+  assert.equal(await pictures.doDownload({
+    ...archiveParams, LofterArchive: { Format: "images", Merge: false, WorkIDs: ["19", "8"] },
+  }, anthology, {}), true);
+  const picturesTask = archiveRequest.TaskID;
+  pictures.handleProgress(event("item-skipped", "19", picturesTask));
+  assert.deepEqual(pictures.cards.value.map(card => card.itemId), ["8"]);
+  pictures.handleProgress(event("done", "8", picturesTask, { record: { ...pictures.cards.value[0], status: "done" } }));
+  pictures.handleProgress(event("finished", "", picturesTask));
+  assert.deepEqual(pictures.cards.value.map(card => card.status), ["done"]);
+
   // 批量移除：部分失败时保留失败记录，并跳过活动任务。
   const removeState = createDownloads({
     validateDirectory: async (path) => path || "C:\\Downloads",

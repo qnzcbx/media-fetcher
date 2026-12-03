@@ -20,7 +20,7 @@ func syntheticLofterWork(id, title string) *extractor.MediaInfo {
 	return &extractor.MediaInfo{
 		ID: id, SiteID: "lofter", Title: title, Author: "中文作者", SourceURL: "https://fixture.lofter.com/post/a_" + id,
 		LofterWork: &extractor.LofterWork{HTML: `<p>开头<strong>重点</strong></p><img data-image="1"/><p>结尾 <em>斜体</em><a href="https://example.org/test">链接</a></p>`},
-		Images:     []extractor.ImageItem{{Index: 1, Filename: "001.png"}},
+		Images:     []extractor.ImageItem{{Index: 1, Filename: "001.png", URL: "https://imglf5.lf127.net/001.png"}},
 	}
 }
 
@@ -198,12 +198,12 @@ func TestLofterImageFailureAndCancellationDoNotPublish(t *testing.T) {
 
 func TestLofterSeparatePicturesKeepSuccessfulWorkAndExistingDirectory(t *testing.T) {
 	rows := []extractor.LofterCollectionItem{
-		{ID: "3", Title: "同名", SourceURL: "photo", HasImages: true},
-		{ID: "2", Title: "失败项", SourceURL: "missing", HasImages: true},
+		{ID: "3", Title: "同名", SourceURL: "photo"},
+		{ID: "2", Title: "失败项", SourceURL: "missing"},
 	}
 	collection := &extractor.MediaInfo{ID: "9", Title: "测试合集", SiteID: "lofter", LofterCollection: &extractor.LofterCollection{Total: 2, Works: rows}}
 	photo := syntheticLofterWork("3", "同名")
-	photo.Images = append(photo.Images, extractor.ImageItem{Index: 2, Filename: "002.png"})
+	photo.Images = append(photo.Images, extractor.ImageItem{Index: 2, Filename: "002.png", URL: "https://imglf5.lf127.net/002.png"})
 	f := lofterArchiveFixture{works: map[string]*extractor.MediaInfo{"photo": photo}}
 	dir := t.TempDir()
 	original := filepath.Join(dir, collection.Title)
