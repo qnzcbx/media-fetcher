@@ -30,7 +30,8 @@ import { canUnlock, resolveParseTarget, useCredentials } from "./composables/use
 import { useMediaParser } from "./composables/useMediaParser";
 import { useMediaPreview } from "./composables/useMediaPreview";
 import { useMediaSelection } from "./composables/useMediaSelection";
-import { useDownloads } from "./composables/useDownloads";
+import { useDownloads, type GalleryCard } from "./composables/useDownloads";
+import { useMediaCapture } from "./composables/useMediaCapture";
 import { usePreferences } from "./composables/usePreferences";
 import { useCreativeLogoHost } from "./composables/useCreativeLogoHost";
 import { useSmartClipboard } from "./composables/useSmartClipboard";
@@ -99,6 +100,7 @@ const {
 
 // State
 const currentView = ref<"home" | "downloads">("home");
+const homeContent = ref<HTMLElement | null>(null);
 const drawerOpen = ref(false);
 const settingsOpen = ref(false);
 const trayAvailable = ref(true);
@@ -109,8 +111,10 @@ const lifecycleModalBusy = ref(false);
 const highlightedRecordId = ref("");
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 const parsingSiteId = ref("");
+const isPreparing = ref(false);
+const pickerMedia = computed(() => isPreparing.value ? null : mediaInfo.value);
 const isHomeParsing = computed(
-  () => currentView.value === "home" && !mediaInfo.value && (isPreparing.value || isParsing.value),
+  () => currentView.value === "home" && !pickerMedia.value && (isPreparing.value || isParsing.value),
 );
 
 const creativeLogoMode = computed(() => preferences.value.creativeLogoMode);
@@ -121,6 +125,10 @@ const logoHost = useCreativeLogoHost({
   currentView,
   isParsing: isHomeParsing,
 });
+const captureMedia = useMediaCapture(homeContent, computed(() =>
+  currentView.value === "home" && !logoHost.windowSuspended.value && !drawerOpen.value &&
+  !settingsOpen.value && !showAuthManage.value && lifecycleModalMode.value === null,
+));
 
 // 切换页面、打开抽屉或弹窗时统一收起已展开的更多操作菜单。
 watch([currentView, drawerOpen, settingsOpen, showAuthManage, mediaInfo, lifecycleModalMode], () => {
@@ -157,7 +165,6 @@ const confirmLogout = async () => {
 const url = ref("");
 const episodeOptions = ref<Episode[]>([]);
 let snapshot: { url: string; media: MediaInfoResponse } | undefined;
-const isPreparing = ref(false);
 
 const autoDetectClipboardEnabled = computed(() => preferences.value.autoDetectClipboard);
 const isClipboardCheckBlocked = computed(
@@ -384,6 +391,18 @@ const applyResult = (url: string, media: MediaInfoResponse) => {
   void loadPreviews(media);
 };
 
+const twitterID = /^[1-9][0-9]{0,19}$/;
+const quickGifSelection = (media: MediaInfoResponse): TwitterSelection | undefined => {
+  if (media.siteId !== "twitter" || media.unavailableMedia !== 0 || media.mediaItems?.length !== 1) return;
+  const item = media.mediaItems[0];
+  if (item.type !== "animated" || !twitterID.test(item.postId) || !twitterID.test(item.id)) return;
+  // 解析器已按实际分辨率、帧率和码率排序。
+  const stream = item.progressiveStreams?.find(candidate =>
+    candidate.container === "mp4" && !!candidate.stream_key?.trim() && candidate.stream_key.length <= 2048,
+  );
+  if (stream?.stream_key) return { PostID: item.postId, MediaID: item.id, StreamKey: stream.stream_key };
+};
+
 const handleParse = async () => {
   if (!url.value.trim() || isPreparing.value || isParsing.value) return;
   const input = url.value;
@@ -396,6 +415,7 @@ const handleParse = async () => {
   closeActiveActionMenu();
   parsingSiteId.value = target.siteId;
   isPreparing.value = true;
+  let captured: { cardId: string; preview?: string } | undefined;
   try {
     const ready = await ensureInitialized();
     if (!ready && target.siteId === "bilibili") {
@@ -408,11 +428,18 @@ const handleParse = async () => {
     if (res) {
       episodeOptions.value = res.episodes?.length && !res.videoStreams?.length ? res.episodes : [];
       applyResult(target.url, res);
+      const selection = !isDownloading.value && currentView.value === "home" && quickGifSelection(res);
+      if (selection) {
+        await handleTwitterDownload([selection], card => {
+          captured = { cardId: card.id, preview: previewMap.value[res.mediaItems[0].coverUrl] };
+        });
+      }
     }
   } finally {
     isPreparing.value = false;
     parsingSiteId.value = "";
   }
+  if (captured) void captureMedia(captured.cardId, captured.preview);
 };
 
 const closeResourcePicker = () => {
@@ -466,7 +493,7 @@ const handleStartDownload = async (mode: string, format: string) => {
     closeResourcePicker();
 };
 
-const handleTwitterDownload = async (selection: TwitterSelection[]) => {
+const handleTwitterDownload = async (selection: TwitterSelection[], onAccepted?: (card: GalleryCard) => void) => {
   if (isParsing.value || !snapshot || mediaInfo.value !== snapshot.media || snapshot.media.siteId !== "twitter") return;
   const { url, media } = snapshot;
   const params = {
@@ -485,7 +512,7 @@ const handleTwitterDownload = async (selection: TwitterSelection[]) => {
     AudioKey: "",
     SelectedImage: [],
   };
-  if ((await doDownload(params, media, previewMap.value)) && mediaInfo.value === media)
+  if ((await doDownload(params, media, previewMap.value, onAccepted)) && mediaInfo.value === media)
     closeResourcePicker();
 };
 
@@ -541,7 +568,7 @@ const handleUnlock = () => {
     <template v-if="currentView === 'home'">
       <AppHeader @openCredentials="openCredentials" @openSettings="settingsOpen = true" />
 
-      <main class="main-content" :class="{ 'no-downloads': cards.length === 0 }">
+      <main ref="homeContent" class="main-content" :class="{ 'no-downloads': cards.length === 0 }">
         <HomeCreativeLogo
           :mode="preferences.creativeLogoMode"
           :resolvedLogo="logoHost.resolvedLogo.value"
@@ -555,6 +582,7 @@ const handleUnlock = () => {
         />
 
         <LinkInput
+          data-capture-source
           v-model="url"
           :isParsing="isPreparing || isParsing"
           @submit="clearAutoFillNotice(); handleParse()"
@@ -645,9 +673,9 @@ const handleUnlock = () => {
     />
 
     <TwitterMediaGrid
-      v-if="mediaInfo?.siteId === 'twitter'"
-      :items="mediaInfo.mediaItems"
-      :unavailable="mediaInfo.unavailableMedia"
+      v-if="pickerMedia?.siteId === 'twitter'"
+      :items="pickerMedia.mediaItems"
+      :unavailable="pickerMedia.unavailableMedia"
       :previewMap="previewMap"
       :busy="isDownloading"
       :error="downloadError"
@@ -662,8 +690,8 @@ const handleUnlock = () => {
       :selectedEpisodeURL="selectedEpisodeURL"
       @retryEpisode="handleEpisode(selectedEpisodeURL)"
       @selectEpisode="handleEpisode"
-      v-else-if="mediaInfo"
-      :mediaInfo="mediaInfo"
+      v-else-if="pickerMedia"
+      :mediaInfo="pickerMedia"
       :parseError="episodeError || parseError || credentialError || downloadError"
       :downloadBusy="isDownloading"
       :previewMap="previewMap"

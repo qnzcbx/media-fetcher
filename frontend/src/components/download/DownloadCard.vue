@@ -63,7 +63,7 @@ const pick = (action: string) => {
 </script>
 
 <template>
-  <article ref="rootRef" class="tile" @contextmenu.prevent="toggleMenu" @keydown.esc="closeMenu">
+  <article ref="rootRef" class="tile" :data-download-card-id="card.id" @contextmenu.prevent="toggleMenu" @keydown.esc="closeMenu">
     <button
       ref="coverRef"
       class="cover"

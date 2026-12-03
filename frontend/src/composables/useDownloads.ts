@@ -78,7 +78,7 @@ export function createDownloads(api = downloadAPI) {
     params: Request,
     seeds: Pick<GalleryCard, "kind" | "title" | "siteId" | "preview" | "resourceId" | "animated">[],
   ) => {
-    if (active.value || !seeds.length) return false;
+    if (active.value || !seeds.length) return;
     error.value = "";
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
       byte.toString(16).padStart(2, "0"),
@@ -115,18 +115,19 @@ export function createDownloads(api = downloadAPI) {
       task.accepted = true;
       cards.value = [...task.cards, ...cards.value];
       if (task.terminal) active.value = undefined;
-      return true;
+      return task.cards;
     } catch (cause) {
       active.value = undefined;
       error.value = cause instanceof Error ? cause.message : "无法启动下载，请重试";
-      return false;
+      return;
     }
   };
 
-  const doDownload = (
+  const doDownload = async (
     params: Request,
     media: MediaInfoResponse,
     previews: Record<string, string>,
+    onAccepted?: (card: GalleryCard) => void,
   ) => {
     if (params.TwitterMedia?.length) {
       const seeds = params.TwitterMedia.flatMap((selected) => {
@@ -149,11 +150,14 @@ export function createDownloads(api = downloadAPI) {
             ]
           : [];
       });
-      if (seeds.length !== params.TwitterMedia.length) return Promise.resolve(false);
-      return start(params, seeds);
+      if (seeds.length !== params.TwitterMedia.length) return false;
+      const accepted = await start(params, seeds);
+      const firstCard = accepted?.[0];
+      if (firstCard) onAccepted?.(firstCard);
+      return !!accepted;
     }
     const shared = { siteId: media.siteId, title: media.title };
-    return start(
+    return !!(await start(
       params,
       media.images?.length
         ? media.images
@@ -172,7 +176,7 @@ export function createDownloads(api = downloadAPI) {
               preview: previews[media.coverUrl],
             },
           ],
-    );
+    ));
   };
 
   const doCancel = async () => {

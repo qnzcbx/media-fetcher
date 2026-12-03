@@ -12,13 +12,23 @@ const item = (id, index, streams, type = 'video') =>
 const first = item('200', 1, [variant('200', '1080p60', 1920, 1080, 100 * 1048576), variant('200', '360p', 640, 360, 1024)]);
 const second = item('201', 2, [variant('201', '720p', 720, 1280, undefined, 20 * 1048576), variant('201', '270p', 270, 480)]);
 const gif = item('202', 3, [variant('202', '270p', 480, 270, 128)], 'animated');
+const standaloneGif = {...gif, index: 1, progressiveStreams: [
+  {...variant('202', '720p60', 1280, 720, 1024), frame_rate: '60', bandwidth: 500, container: 'mp4'},
+  {...variant('202', '720p30', 1280, 720, 1024), frame_rate: '30', bandwidth: 900, container: 'mp4'},
+  {...gif.progressiveStreams[0], container: 'mp4'},
+]};
 export const DesktopService = {
   getAccounts: async () => [],
   downloadHistory: async () => [],
   getDownloadFileStates: async () => [],
   clearExtractSnapshot: async () => {},
   validateDownloadDirectory: async () => 'C:/test',
-  startDownload: async (params) => { window.lastDownload = params; },
+  startDownload: async (params) => {
+    (window.downloadRequests ??= []).push(params);
+    window.lastDownload = params;
+    if (window.rejectDownload) throw Error('下载位置不可用，请重试');
+    if (window.holdDownload) await new Promise(resolve => { window.acceptDownload = resolve; });
+  },
   extract: async (url, account) => {
     if (account) throw Error('X 只能匿名解析');
     const host = new URL(url).hostname;
@@ -35,7 +45,7 @@ export const DesktopService = {
         audioStreams: [audio(30280, 192, 2), audio(30232, 96, 1)], images: []};
     }
     const path = new URL(url).pathname;
-    const mediaItems = path.endsWith('/video/2') ? [second] : path.endsWith('/101') ? [gif] : path.endsWith('/102') ? [first] : [first, second, {...gif, type: 'video'}];
+    const mediaItems = path.endsWith('/video/2') ? [second] : path.endsWith('/101') ? [standaloneGif] : path.endsWith('/102') ? [first] : [first, second, {...gif, type: 'video'}];
     const unavailableMedia = path.endsWith('/102') ? 1 : 0;
     return {id: '100', title: '测试帖子', siteId: 'twitter', coverUrl: '', sourceUrl: url, usedAccountId: '', mediaItems, unavailableMedia, videoStreams: [], audioStreams: [], images: []};
   },
@@ -113,13 +123,18 @@ with sync_playwright() as playwright:
     screenshot("03-x-single.png")
     single_height = single.bounding_box()["height"]
     single.get_by_role("button", name="关闭").click()
+    assert page.evaluate("(window.downloadRequests ?? []).length") == 0
 
+    page.evaluate("window.rejectDownload = true")
     animated = open_post("101")
     expect(animated.get_by_text("GIF 动图 · 00:12 · MP4")).to_be_visible()
+    expect(animated.get_by_role("alert")).to_contain_text("下载位置不可用，请重试")
     expect(animated.get_by_role("button", name="下载动图")).to_be_enabled()
     expect(animated.get_by_role("combobox")).to_have_count(0)
+    expect(page.locator("[data-download-card-id]")).to_have_count(0)
     screenshot("04-x-gif.png")
     animated.get_by_role("button", name="关闭").click()
+    page.evaluate("window.rejectDownload = false")
 
     indexed = open_post("100/video/2")
     expect(indexed.get_by_role("button", name="720P", exact=True)).to_have_attribute("title", "720 × 1280")
@@ -128,6 +143,7 @@ with sync_playwright() as playwright:
 
     batch = open_post("100")
     expect(batch.get_by_role("button", name="下载所选资源（3）")).to_be_enabled()
+    assert page.evaluate("window.downloadRequests.length") == 1
     assert abs(batch.bounding_box()["height"] - single_height) < 1
     expect(batch.get_by_role("combobox")).to_have_count(2)
     assert abs(batch.locator(".media-label").first.bounding_box()["height"] - footer_height) < 1
@@ -162,7 +178,7 @@ with sync_playwright() as playwright:
     batch.get_by_role("button", name="视频 3", exact=True).click()
     expect(all_items).to_have_attribute("aria-checked", "mixed")
     batch.get_by_role("button", name="下载所选资源（2）").click()
-    page.wait_for_function("window.lastDownload !== undefined")
+    page.wait_for_function("window.downloadRequests.length === 2")
     request = page.evaluate("window.lastDownload")
     assert request["TwitterMedia"] == [
         {"PostID": "100", "MediaID": "200", "StreamKey": "100:200:360p"},
@@ -170,5 +186,31 @@ with sync_playwright() as playwright:
     ]
     assert request["VideoID"] == request["AudioID"] == -1
     assert request["Mode"] == "complete" and request["AudioFormat"] == ""
+
+    busy_gif = open_post("101")
+    expect(busy_gif.get_by_role("button", name="下载动图")).to_be_disabled()
+    assert page.evaluate("window.downloadRequests.length") == 2
+
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    page.evaluate("""
+        window.holdDownload = true;
+        const observer = new MutationObserver(() => {
+          if (document.querySelector('[role="dialog"]')) window.pickerAppeared = true;
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+    """)
+    shortcut = open_post("101")
+    page.wait_for_function("typeof window.acceptDownload === 'function'")
+    expect(shortcut).to_have_count(0)
+    expect(page.locator("[data-download-card-id]")).to_have_count(0)
+    request = page.evaluate("window.lastDownload")
+    assert request["TwitterMedia"] == [
+        {"PostID": "100", "MediaID": "202", "StreamKey": "100:202:720p60"},
+    ]
+    assert request["Mode"] == "complete"
+    page.evaluate("window.acceptDownload()")
+    expect(page.locator(f'[data-download-card-id="{request["TaskID"]}-202"]')).to_be_visible()
+    assert page.evaluate("window.downloadRequests.length === 1 && !window.pickerAppeared")
     browser.close()
-    print("资源弹窗定向测试通过")
+    print("X 快捷下载、回退、任务占用与资源弹窗定向测试通过")
