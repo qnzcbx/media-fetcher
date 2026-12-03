@@ -331,7 +331,7 @@ func dashVariants(n postNode, d dashInfo) []variant {
 			kind = extractor.DownloadMux
 		}
 		s := extractor.VideoStream{StreamKey: key, Container: "mp4", Width: v.track.Width, Height: v.track.Height,
-			Codec: v.track.Codec, FrameRate: v.fps, Bandwidth: v.bandwidth}
+			Codec: v.track.Codec, FrameRate: v.fps, Bandwidth: v.bandwidth, HasAudio: kind == extractor.DownloadMux}
 		if v.track.Size > 0 && (silent || audio.track.Size > 0) {
 			s.Size = v.track.Size + audio.track.Size
 		} else if v.bandwidth > 0 && v.bandwidth <= 1_000_000_000 && d.duration > 0 && (silent || audio.bandwidth > 0 && audio.bandwidth <= 1_000_000_000) {
@@ -346,7 +346,7 @@ func mergeVariants(left, right []variant) []variant {
 	for _, spec := range right {
 		if !slices.ContainsFunc(left, func(other variant) bool {
 			return other.stream.StreamKey == spec.stream.StreamKey ||
-				other.plan.Main.URL == spec.plan.Main.URL && other.plan.Audio.URL == spec.plan.Audio.URL
+				sameTrackURLs(other.plan, spec.plan) && sameMediaPlan(other.plan, spec.plan)
 		}) {
 			left = append(left, spec)
 		}
@@ -385,7 +385,11 @@ func setVariants(item *extractor.MediaItem, specs []variant) {
 		if aCodec, bCodec := codecPriority(a.Codec), codecPriority(b.Codec); aCodec != bCodec {
 			return aCodec > bCodec
 		}
-		return specs[i].plan.Main.PrefixBytes > 0 && specs[j].plan.Main.PrefixBytes == 0
+		aDirect, bDirect := specs[i].plan.Main.PrefixBytes > 0, specs[j].plan.Main.PrefixBytes > 0
+		if aDirect != bDirect {
+			return aDirect
+		}
+		return a.StreamKey < b.StreamKey
 	})
 	item.DownloadPlans = make(map[string]extractor.MediaDownloadPlan, len(specs))
 	labels := make(map[string]int)
@@ -406,8 +410,9 @@ func setVariants(item *extractor.MediaItem, specs []variant) {
 			labels[s.QualityLabel]++
 		}
 	}
-	for _, spec := range specs {
-		s := spec.stream
+	detailCounts := make(map[string]int)
+	for i := range specs {
+		s := &specs[i].stream
 		if labels[s.QualityLabel] > 1 {
 			if codec := downloader.NormalizeVideoCodec(s.Codec); codec != "" {
 				s.QualityLabel += " · " + strings.ToUpper(codec)
@@ -415,6 +420,16 @@ func setVariants(item *extractor.MediaItem, specs []variant) {
 			if s.Bandwidth > 0 {
 				s.QualityLabel += fmt.Sprintf(" · %.2f Mbps", float64(s.Bandwidth)/1e6)
 			}
+		}
+		detailCounts[s.QualityLabel]++
+	}
+	labelCounts := make(map[string]int)
+	for _, spec := range specs {
+		s := spec.stream
+		if item.Type == extractor.MediaTypeVideo && detailCounts[s.QualityLabel] > 1 {
+			label := s.QualityLabel
+			labelCounts[label]++
+			s.QualityLabel = fmt.Sprintf("%s · 版本 %d", label, labelCounts[label])
 		}
 		item.ProgressiveStreams = append(item.ProgressiveStreams, s)
 		item.DownloadPlans[s.StreamKey] = spec.plan

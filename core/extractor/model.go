@@ -14,7 +14,7 @@ const (
 
 // VideoStream 描述单个可下载的视频流轨道信息。
 type VideoStream struct {
-	HasAudio        bool              `json:"has_audio,omitempty"` // 仅用于已确认包含音频的直连媒体
+	HasAudio        bool              `json:"has_audio,omitempty"` // 已确认此下载规格包含音轨
 	Animated        bool              `json:"animated,omitempty"`  // 平台提供的无声 MP4 动图
 	FrameRate       string            `json:"frame_rate,omitempty"`
 	DynamicRange    string            `json:"dynamic_range,omitempty"`

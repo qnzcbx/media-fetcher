@@ -3,6 +3,7 @@ package instagram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -50,7 +51,7 @@ func ytdlpTracks(ctx context.Context, t target) (map[string][]dashTrack, error) 
 		return nil, ctx.Err()
 	}
 	message := strings.ToLower(diag)
-	if strings.Contains(message, "login") || strings.Contains(message, "restricted") {
+	if strings.Contains(message, "login") || strings.Contains(message, "restricted") || strings.Contains(message, "http error 401") {
 		return nil, errLogin
 	}
 	if strings.Contains(message, "429") {
@@ -151,10 +152,48 @@ func (e *Extractor) fallbackVariants(ctx context.Context, t target, n postNode, 
 			directSeen[f.track.URL] = true
 			if spec, _, err := e.direct(ctx, t, n, f.track.URL); err == nil {
 				result = mergeVariants(result, []variant{spec})
-			} else if err == errLogin || err == errRate {
+			} else if errors.Is(err, extractor.ErrAPIDenied) {
 				return result
 			}
 		}
 	}
 	return mergeVariants(result, dashVariants(n, dash))
+}
+
+func (e *Extractor) retryVariant(ctx context.Context, t target, key string, kind extractor.MediaDownloadKind, formats []dashTrack) (variant, error) {
+	audible := kind == extractor.DownloadMux || kind == extractor.DownloadProgressive
+	node := postNode{HasAudio: &audible}
+	if ids, dash := strings.CutPrefix(key, "dash:"); dash {
+		video, audio, _ := strings.Cut(ids, ":")
+		var matching []dashTrack
+		for _, f := range formats {
+			if f.kind == "video" && f.id == video || f.kind == "audio" && f.id == audio {
+				matching = append(matching, f)
+			}
+		}
+		for _, spec := range e.fallbackVariants(ctx, t, node, dashInfo{}, matching) {
+			if spec.stream.StreamKey == key {
+				return spec, nil
+			}
+		}
+	} else if strings.HasPrefix(key, "mp4:") {
+		seen := make(map[string]bool)
+		for _, f := range formats {
+			if f.kind != "direct" || seen[f.track.URL] {
+				continue
+			}
+			if len(seen) == 2 {
+				break
+			}
+			seen[f.track.URL] = true
+			spec, _, err := e.direct(ctx, t, node, f.track.URL)
+			if errors.Is(err, extractor.ErrAPIDenied) || ctx.Err() != nil {
+				return variant{}, err
+			}
+			if err == nil && spec.stream.StreamKey == key {
+				return spec, nil
+			}
+		}
+	}
+	return variant{}, fmt.Errorf("%w：Instagram 补充解析未返回所选原规格", extractor.ErrResourceExpired)
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,15 +18,17 @@ import (
 
 // DownloadBatch 在一个顺序批次中共用链接刷新和补充解析。
 type DownloadBatch struct {
-	ext           *Extractor
-	source        string
-	client        *http.Client
-	refreshed     bool
-	latest        *extractor.MediaInfo
-	refreshErr    error
-	supplemented  bool
-	tracks        map[string][]dashTrack
-	supplementErr error
+	ext                 *Extractor
+	source              string
+	client              *http.Client
+	refreshed           bool
+	latest              *extractor.MediaInfo
+	refreshErr          error
+	supplemented        bool
+	supplementRefreshed bool
+	supplementReparsed  bool
+	tracks              map[string][]dashTrack
+	supplementErr       error
 }
 
 func NewDownloadBatch(ext *Extractor, source string) *DownloadBatch {
@@ -33,8 +36,15 @@ func NewDownloadBatch(ext *Extractor, source string) *DownloadBatch {
 }
 
 func (b *DownloadBatch) Extract(ctx context.Context, opt extractor.ExtractOptions) (*extractor.MediaInfo, error) {
+	return b.extract(ctx, opt, false)
+}
+
+func (b *DownloadBatch) extract(ctx context.Context, opt extractor.ExtractOptions, refreshSupplement bool) (*extractor.MediaInfo, error) {
 	ext := *b.ext
 	ext.supplement = b.supplemental
+	if refreshSupplement {
+		ext.supplement = b.refreshSupplemental
+	}
 	return ext.Extract(ctx, b.source, opt)
 }
 
@@ -44,6 +54,20 @@ func (b *DownloadBatch) supplemental(ctx context.Context, t target) (map[string]
 		b.tracks, b.supplementErr = b.ext.supplement(ctx, t)
 	}
 	return b.tracks, b.supplementErr
+}
+
+func (b *DownloadBatch) refreshSupplemental(ctx context.Context, t target) (map[string][]dashTrack, error) {
+	if !b.supplementRefreshed {
+		b.supplementRefreshed = true
+		b.supplemented = false
+	}
+	return b.supplemental(ctx, t)
+}
+
+func (b *DownloadBatch) usesSupplement(mediaID string, plan extractor.MediaDownloadPlan) bool {
+	return slices.ContainsFunc(b.tracks[mediaID], func(track dashTrack) bool {
+		return track.track.URL == plan.Main.URL || track.track.URL == plan.Audio.URL
+	})
 }
 
 func (b *DownloadBatch) retrieve(ctx context.Context, plan extractor.MediaDownloadPlan, dir string, report downloader.MediaPlanProgress) (string, string, error) {
@@ -100,6 +124,9 @@ func retryable(err error) bool {
 }
 
 func (b *DownloadBatch) Download(ctx context.Context, item extractor.MediaItem, stream extractor.VideoStream, work string, report downloader.MediaPlanProgress) (string, string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
 	plan, ok := item.DownloadPlans[stream.StreamKey]
 	if !ok {
 		return "", "", extractor.ErrResourceExpired
@@ -119,48 +146,80 @@ func (b *DownloadBatch) Download(ctx context.Context, item extractor.MediaItem, 
 	if err == nil || ctx.Err() != nil || !retryable(err) {
 		return path, format, err
 	}
+	expired := errors.Is(err, extractor.ErrResourceExpired)
+	cached := b.usesSupplement(item.ID, plan)
+	alreadyRefreshed := b.refreshed
 	if !b.refreshed {
 		b.refreshed = true
-		b.latest, b.refreshErr = b.Extract(ctx, extractor.ExtractOptions{})
+		b.latest, b.refreshErr = b.extract(ctx, extractor.ExtractOptions{}, expired && cached)
 	}
 	if b.refreshErr != nil {
 		return "", "", b.refreshErr
 	}
-	if b.latest.SiteID != SiteID || b.latest.ID != item.PostID {
-		return "", "", extractor.ErrResourceExpired
-	}
-	var refreshed extractor.MediaItem
-	for _, r := range b.latest.MediaItems {
-		if r.ID == item.ID && r.PostID == item.PostID {
-			refreshed = r
-			break
+	fresh, exists := b.refreshedPlan(item, stream.StreamKey)
+	if !exists && alreadyRefreshed && expired && cached && !b.supplementRefreshed && !b.supplementReparsed {
+		// 之前的批次快照可能在直连探测时丢弃了这项过期规格。
+		b.supplementReparsed = true
+		b.latest, b.refreshErr = b.extract(ctx, extractor.ExtractOptions{}, true)
+		if b.refreshErr != nil {
+			return "", "", b.refreshErr
 		}
+		fresh, exists = b.refreshedPlan(item, stream.StreamKey)
 	}
-	fresh, exists := refreshed.DownloadPlans[stream.StreamKey]
 	if !exists || !sameMediaPlan(plan, fresh) {
 		return "", "", fmt.Errorf("%w：Instagram 所选媒体或画质已失效", extractor.ErrResourceExpired)
 	}
-	path, format, err = run("refreshed", fresh)
-	if err == nil || ctx.Err() != nil || !errors.Is(err, extractor.ErrNetworkFailed) || !strings.HasPrefix(stream.StreamKey, "dash:") ||
-		!shortcode.MatchString(item.ID) {
+	// 重新解析仍可能读到批次内的旧补充结果，避免再请求同一组过期地址。
+	if !expired || !sameTrackURLs(plan, fresh) {
+		path, format, err = run("refreshed", fresh)
+	}
+	if err == nil || ctx.Err() != nil || !retryable(err) || !shortcode.MatchString(item.ID) {
+		return path, format, err
+	}
+	cached = cached || b.usesSupplement(item.ID, fresh)
+	nativeDASHFailed := errors.Is(err, extractor.ErrNetworkFailed) && strings.HasPrefix(stream.StreamKey, "dash:")
+	if !cached && !nativeDASHFailed && (!b.supplementRefreshed || item.Type != extractor.MediaTypeVideo) {
 		return path, format, err
 	}
 	t, parseErr := parseURL(b.source)
 	if parseErr != nil {
 		return "", "", parseErr
 	}
-	tracks, supplementErr := b.supplemental(ctx, t)
+	loadTracks := b.supplemental
+	if cached {
+		loadTracks = b.refreshSupplemental
+	}
+	tracks, supplementErr := loadTracks(ctx, t)
 	if supplementErr != nil {
 		return "", "", supplementErr
 	}
-	// 音频状态继承原计划，兜底必须命中完全相同的表示 ID 和媒体项。
-	audible := fresh.Kind == extractor.DownloadMux
-	for _, spec := range b.ext.fallbackVariants(ctx, t, postNode{HasAudio: &audible}, dashInfo{}, tracks[item.ID]) {
-		if spec.stream.StreamKey == stream.StreamKey && sameMediaPlan(fresh, spec.plan) {
-			return run("fallback", spec.plan)
+	spec, variantErr := b.ext.retryVariant(ctx, t, stream.StreamKey, fresh.Kind, tracks[item.ID])
+	if variantErr != nil {
+		return "", "", variantErr
+	}
+	if !sameMediaPlan(fresh, spec.plan) {
+		return "", "", fmt.Errorf("%w：Instagram 补充解析未返回所选原规格", extractor.ErrResourceExpired)
+	}
+	if sameTrackURLs(fresh, spec.plan) || expired && sameTrackURLs(plan, spec.plan) {
+		return path, format, err
+	}
+	return run("fallback", spec.plan)
+}
+
+func sameTrackURLs(a, b extractor.MediaDownloadPlan) bool {
+	return a.Main.URL == b.Main.URL && a.Audio.URL == b.Audio.URL
+}
+
+func (b *DownloadBatch) refreshedPlan(item extractor.MediaItem, key string) (extractor.MediaDownloadPlan, bool) {
+	if b.latest.SiteID == SiteID && b.latest.ID == item.PostID {
+		for _, r := range b.latest.MediaItems {
+			if r.ID == item.ID && r.PostID == item.PostID {
+				plan, ok := r.DownloadPlans[key]
+				return plan, ok
+			}
 		}
 	}
-	return "", "", fmt.Errorf("%w：Instagram 补充解析未返回所选原规格", extractor.ErrResourceExpired)
+	return extractor.MediaDownloadPlan{}, false
 }
 
 func sameMediaPlan(a, b extractor.MediaDownloadPlan) bool {

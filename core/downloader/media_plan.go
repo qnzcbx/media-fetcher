@@ -22,9 +22,16 @@ type MediaPlanProgress func(stage string, bytes, total, overallBytes, overallTot
 
 // DownloadMediaPlan 下载并校验媒体所需的实际轨道，文件保留在任务临时目录。
 func DownloadMediaPlan(ctx context.Context, client *http.Client, plan extractor.MediaDownloadPlan, dir, referer string, report MediaPlanProgress) (string, string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
 	limit := int64(500 << 20)
-	if plan.Kind == extractor.DownloadImage {
+	switch plan.Kind {
+	case extractor.DownloadImage:
 		limit = 24 << 20
+	case extractor.DownloadProgressive, extractor.DownloadSilent, extractor.DownloadMux:
+	default:
+		return "", "", extractor.ErrUnsupportedMedia
 	}
 	total := int64(-1)
 	if plan.Main.Size > 0 && (plan.Kind != extractor.DownloadMux || plan.Audio.Size > 0) {
@@ -68,7 +75,10 @@ func DownloadMediaPlan(ctx context.Context, client *http.Client, plan extractor.
 	}
 	if plan.Kind == extractor.DownloadImage {
 		format, err := checkImage(main, plan.Main)
-		return main, format, err
+		if err != nil {
+			return "", "", err
+		}
+		return main, format, nil
 	}
 	if err := checkMP4(ctx, main, plan.Main, 1, plan.Kind == extractor.DownloadProgressive); err != nil {
 		return "", "", err
@@ -144,6 +154,9 @@ func checkMP4(ctx context.Context, path string, track extractor.MediaDownloadTra
 	}
 	f.Close()
 	info, err := ProbeMedia(ctx, path)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil || info.Seconds() <= 0 || !strings.Contains(","+info.Format.Name+",", ",mp4,") {
 		return errors.New("无法验证 MP4 轨道和时长")
 	}
