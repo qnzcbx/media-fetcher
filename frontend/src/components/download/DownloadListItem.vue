@@ -4,6 +4,7 @@ import { formatFileSize, formatDuration, resolveSourceBrand } from "../../utils/
 import { progressText } from "../../utils/downloadStatus";
 import { isSelectableCard } from "../../composables/useGallerySelection";
 import { useActionMenu } from "../../composables/useActionMenu";
+import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
 import { Image, Play, Music, Ellipsis, Check } from "@lucide/vue";
 import { downloadAPI } from "../../api/download";
 import type { GalleryCard } from "../../composables/useDownloads";
@@ -24,8 +25,6 @@ const emit = defineEmits<{
   toggleSelect: [];
 }>();
 
-const thumbnail = ref("");
-const imageFailed = ref(false);
 const rowRef = ref<HTMLElement | null>(null);
 const moreBtnRef = ref<HTMLElement | null>(null);
 const menuRef = ref<HTMLElement | null>(null);
@@ -42,31 +41,7 @@ watch(
     if (selecting) closeMenu();
   },
 );
-watch(
-  () => [thumbnail.value, props.card.preview],
-  () => {
-    imageFailed.value = false;
-  },
-);
-
-watch(
-  () => [props.card.id, props.card.thumbnail],
-  async (_, __, onCleanup) => {
-    let current = true;
-    onCleanup(() => {
-      current = false;
-    });
-    thumbnail.value = "";
-    if (!props.card.thumbnail) return;
-    try {
-      const data = await downloadAPI.thumbnail(props.card.id);
-      if (current) thumbnail.value = data;
-    } catch {
-      /* 无可用缩略图时显示本地占位。 */
-    }
-  },
-  { immediate: true },
-);
+const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, rowRef);
 
 const pick = (action: string) => {
   closeMenu();
@@ -145,8 +120,8 @@ const joinBrandMeta = (text: string) =>
     <div class="thumbnail-wrapper">
       <div class="cover">
         <img
-          v-if="!imageFailed && (thumbnail || card.preview?.startsWith('data:image/'))"
-          :src="thumbnail || card.preview"
+          v-if="!imageFailed && coverSource"
+          :src="coverSource"
           alt=""
           @error="imageFailed = true"
         />

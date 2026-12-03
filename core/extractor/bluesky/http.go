@@ -45,7 +45,7 @@ func publicIP(ip netip.Addr) bool {
 // 仅对平台控制的域名兼容 TUN fake-IP。用户 DID/PDS 域名仍必须解析到公网。
 func trustedPlatformRoute(host string) bool {
 	switch host {
-	case "public.api.bsky.app", "plc.directory", "cdn.bsky.app", "video.bsky.app", "bsky.social", "media.tenor.com", "media.giphy.com":
+	case "public.api.bsky.app", "plc.directory", "cdn.bsky.app", "video.bsky.app", "video.cdn.bsky.app", "bsky.social", "media.tenor.com", "media.giphy.com":
 		return true
 	}
 	prefix, ok := strings.CutSuffix(host, ".host.bsky.network")
@@ -62,9 +62,18 @@ func publicHTTPS(u *url.URL) bool {
 
 func IsCoverURL(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && publicHTTPS(u) &&
-		(u.Host == "cdn.bsky.app" && strings.HasPrefix(u.Path, "/img/") ||
-			u.Host == "video.bsky.app" && strings.HasPrefix(u.Path, "/watch/") && strings.HasSuffix(u.Path, ".jpg"))
+	if err != nil || !publicHTTPS(u) {
+		return false
+	}
+	if u.Host == "cdn.bsky.app" {
+		return strings.HasPrefix(u.Path, "/img/")
+	}
+	parts := strings.Split(u.Path, "/")
+	if len(parts) != 5 || parts[4] != "thumbnail.jpg" || !validDID(parts[2]) || !blobPattern.MatchString(parts[3]) {
+		return false
+	}
+	return u.Host == "video.bsky.app" && parts[1] == "watch" ||
+		u.Host == "video.cdn.bsky.app" && parts[1] == "hls"
 }
 
 var transport = newTransport()

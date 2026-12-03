@@ -3,11 +3,12 @@ import MediaQualityCard from "./MediaQualityCard.vue";
 import MediaQualityGrid from "./MediaQualityGrid.vue";
 import { computed } from "vue";
 import type { AudioStream } from "../../mygo";
+import type { MediaPreviews } from "../../composables/useMediaPreview";
 import { pickVideoStreamForGroup, videoDetails, videoQualityLabel, videoSizeLabel, type UniqueVideoStream } from "../../utils/media";
 
 const props = defineProps<{
   videoStreams: UniqueVideoStream[];
-  previewMap: Record<string, string>;
+  previewMap: MediaPreviews;
   coverUrl: string;
   selectedVideoID: number;
   selectedVideoGroupKey?: string;
@@ -35,7 +36,7 @@ const cards = computed(() => props.videoStreams.map(item => {
   <MediaQualityGrid>
     <MediaQualityCard
       v-if="showUnlockCard"
-      :cover="previewMap[coverUrl]"
+      :cover="coverUrl ? previewMap[coverUrl] : ''"
       label="点击解锁高品质"
       locked
       accent-label
@@ -45,11 +46,10 @@ const cards = computed(() => props.videoStreams.map(item => {
     <MediaQualityCard
       v-for="{ item, stream, displayed } in cards"
       :key="item.groupKey"
-      :cover="previewMap[coverUrl]"
+      :cover="coverUrl ? previewMap[coverUrl] : ''"
       :label="videoQualityLabel(item.stream)"
       :sizeLabel="complete && !audioStream ? undefined : videoSizeLabel(displayed, audioStream, progressive)"
       :details="videoDetails(displayed)"
-      :emptyCoverLabel="progressive && !coverUrl ? '暂无封面' : undefined"
       :selected="selectedVideoGroupKey ? selectedVideoGroupKey === item.groupKey : selectedVideoID === item.stream.id"
       @select="emit('select', stream.id, stream.codec, item.groupKey, stream.stream_key ?? '')"
     />

@@ -13,6 +13,7 @@ import {
   SelectViewport,
 } from "reka-ui";
 import type { MediaItem, MediaSelection, VideoStream } from "../../mygo";
+import type { MediaPreviews } from "../../composables/useMediaPreview";
 import { formatDuration, formatFileSize, formatMediaSize } from "../../utils/fileMetadata";
 import { videoDetails, videoQualityLabel } from "../../utils/media";
 import ResourcePickerFrame from "./ResourcePickerFrame.vue";
@@ -22,7 +23,7 @@ import MediaQualityGrid from "./MediaQualityGrid.vue";
 const props = defineProps<{
   items: MediaItem[];
   unavailable: number;
-  previewMap: Record<string, string>;
+  previewMap: MediaPreviews;
   busy: boolean;
   error: string;
 }>();
@@ -128,12 +129,11 @@ const start = () =>
         <MediaQualityCard
           v-for="stream in single.progressiveStreams"
           :key="stream.stream_key"
-          :cover="previewMap[single.coverUrl]"
+          :cover="single.coverUrl ? previewMap[single.coverUrl] : ''"
           :label="variantLabel(single, stream)"
           :details="videoDetails(stream)"
           :duration="formatDuration(single.durationSeconds)"
           :sizeLabel="formatMediaSize(stream.size, stream.size_estimate)"
-          :emptyCoverLabel="single.coverUrl ? undefined : '暂无封面'"
           :selected="quality[single.id] === stream.stream_key"
           @select="quality[single.id] = stream.stream_key ?? ''"
         />
@@ -159,14 +159,13 @@ const start = () =>
         <MediaQualityCard
           v-for="{ item, stream } in rows"
           :key="item.id"
-          :cover="previewMap[item.coverUrl]"
+          :cover="item.coverUrl ? previewMap[item.coverUrl] : ''"
           :label="stream ? variantLabel(item, stream) : mediaLabel(item)"
           :selectionLabel="`${mediaLabel(item)} ${item.index}`"
           :details="stream && videoDetails(stream)"
           :duration="formatDuration(item.durationSeconds)"
           :badge="item.type === 'animated' ? 'GIF' : undefined"
           :sizeLabel="formatMediaSize(stream?.size, stream?.size_estimate)"
-          :emptyCoverLabel="item.coverUrl ? undefined : '暂无封面'"
           :selected="selected.has(item.id)"
           @select="toggle(item.id)"
         >

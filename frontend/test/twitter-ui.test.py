@@ -5,6 +5,8 @@ from playwright.sync_api import expect, sync_playwright
 
 MOCK = """
 const base = 'https://x.com/i/status/100';
+const cover = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const blueskyCover = 'https://video.bsky.app/watch/did%3Aplc%3Az72i7hdynmk6r22z27h6tvur/bafkreiew3laj2to7km3kli6g5dmb7xbqygqa7otzirszqvnousjallw6eq/thumbnail.jpg';
 const variant = (id, quality, width, height, size, size_estimate) =>
   ({id: 0, stream_key: `100:${id}:${quality}`, codec: 'h264', container: 'mp4', quality_label: quality, width, height, size, size_estimate});
 const item = (id, index, streams, type = 'video') =>
@@ -19,7 +21,17 @@ const standaloneGif = {...gif, index: 1, progressiveStreams: [
 ]};
 export const DesktopService = {
   getAccounts: async () => [],
-  downloadHistory: async () => [],
+  downloadHistory: async () => window.fixtureHistory ?? [],
+  fetchPreviewBase64: async () => {
+    if (window.holdPreview) return new Promise((resolve, reject) => {
+      window.finishPreview = (ok) => ok ? resolve(cover) : reject(Error('图片不可用'));
+    });
+    return cover;
+  },
+  galleryThumbnail: async (id) => {
+    (window.thumbnailRequests ??= []).push(id);
+    return cover;
+  },
   getDownloadFileStates: async () => [],
   clearExtractSnapshot: async () => {},
   validateDownloadDirectory: async () => 'C:/test',
@@ -35,12 +47,12 @@ export const DesktopService = {
     if (host === 'bsky.app') {
       const postId = 'at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/realkey';
       const image = (index) => ({
-        id: 'photo-' + index, index, postId, type: 'image', title: '图 ' + index, coverUrl: '',
+        id: 'photo-' + index, index, postId, type: 'image', title: '图 ' + index, coverUrl: 'https://cdn.bsky.app/img/test/' + index,
         durationSeconds: 0, sourceUrl: url, progressiveStreams: [
           {id: index, stream_key: 'blob-' + index, quality_label: '原始规格', container: 'png', size: index * 1024, width: 480, height: 360},
         ],
       });
-      const mediaItems = url.endsWith('/video') ? [{...first, postId, sourceUrl: url,
+      const mediaItems = url.endsWith('/3myi3k45jh22z') ? [{...first, postId, sourceUrl: url, coverUrl: blueskyCover,
         progressiveStreams: [first.progressiveStreams[0]]}] :
         url.endsWith('/single') ? [image(1)] : [image(1), image(2), image(3)];
       return {siteId: 'bluesky', id: postId, title: '公开帖子', coverUrl: '', sourceUrl: url, usedAccountId: '',
@@ -66,6 +78,13 @@ export const DesktopService = {
 };
 export const events = {progress: {on: () => () => {}}};
 """
+
+real_cover = os.getenv("MFETCH_REAL_COVER")
+if real_cover:
+    MOCK = MOCK.replace(
+        "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+        Path(real_cover).read_text(encoding="utf-8").strip(),
+    )
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
@@ -233,12 +252,27 @@ with sync_playwright() as playwright:
     single_image = open_link("https://bsky.app/profile/bsky.app/post/single")
     expect(single_image.get_by_role("button", name="下载图片")).to_be_enabled()
     expect(single_image.get_by_text("PNG · 480 × 360")).to_be_visible()
+    expect(single_image.locator(".media-cover img")).to_be_visible()
     single_image.get_by_role("button", name="关闭").click()
-    video = open_link("https://bsky.app/profile/bsky.app/post/video")
+    failed_urls = []
+    page.on("request", lambda req: failed_urls.append(req.url) if req.url.endswith("/error") else None)
+    page.evaluate("window.holdPreview = true")
+    video = open_link("https://bsky.app/profile/bsky.app/post/3myi3k45jh22z")
     expect(video.get_by_role("button", name="下载视频")).to_be_enabled()
     expect(video.locator(".duration-badge")).to_have_text("00:12")
     expect(video.get_by_role("combobox")).to_have_count(0)
     expect(video.get_by_role("button", name="仅音频")).to_have_count(0)
+    expect(video.locator(".cover-placeholder")).to_have_text("加载中...")
+    page.wait_for_function("typeof window.finishPreview === 'function'")
+    page.evaluate("window.finishPreview(false)")
+    expect(video.locator(".cover-placeholder")).to_have_text("暂无封面")
+    expect(video.locator(".media-cover img")).to_have_count(0)
+    assert not failed_urls
+    video.get_by_role("button", name="关闭").click()
+    page.evaluate("window.holdPreview = false")
+    video = open_link("https://bsky.app/profile/bsky.app/post/3myi3k45jh22z")
+    expect(video.locator(".media-cover img")).to_be_visible()
+    video.locator(".media-cover img").evaluate("(img) => img.decode()")
     video.get_by_role("button", name="关闭").click()
     bluesky = open_link("https://bsky.app/profile/bsky.app/post/many?ref=share")
     expect(bluesky.locator(".size-badge")).to_have_text(["1 KB", "2 KB", "3 KB"])
@@ -255,5 +289,31 @@ with sync_playwright() as playwright:
     assert [item["MediaID"] for item in request["MediaSelections"]] == ["photo-1", "photo-3"]
     assert [item["StreamKey"] for item in request["MediaSelections"]] == ["blob-1", "blob-3"]
     expect(page.locator("[data-download-card-id]")).to_have_count(2)
+
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    page.evaluate("window.holdPreview = true")
+    early = open_link("https://bsky.app/profile/bsky.app/post/3myi3k45jh22z")
+    expect(early.locator(".cover-placeholder")).to_have_text("加载中...")
+    early.get_by_role("button", name="下载视频").click()
+    page.wait_for_function("window.downloadRequests?.length === 1")
+    early_request = page.evaluate("window.lastDownload")
+    assert early_request["CoverPreview"] == "" and early_request["PreviewURLs"][0].endswith("/thumbnail.jpg")
+
+    page.add_init_script("""
+        window.fixtureHistory = Array.from({length: 5}, (_, i) => ({
+          id: 'video-history-' + i, taskId: 'history', title: '历史视频 ' + i, kind: 'video',
+          thumbnail: '', status: 'done', siteId: 'bluesky', sourceUrl: '',
+          finalPath: 'C:/test/video' + i + '.mp4', createdAt: '2026-10-23T01:00:00Z',
+          completedAt: '2026-10-23T01:02:00Z', resourceId: 0, codec: 'h264',
+        }));
+    """)
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    for i in range(4):
+        expect(page.locator(f'[data-download-card-id="video-history-{i}"] img')).to_be_visible()
+    assert set(page.evaluate("window.thumbnailRequests")) == {f"video-history-{i}" for i in range(4)}
+    page.get_by_role("button", name="打开详细管理页").click()
+    expect(page.locator(".thumbnail-wrapper img").first).to_be_visible()
     browser.close()
-    print("Bluesky 资源弹窗与批量选择、X 快捷下载回归通过")
+    print("Bluesky 封面状态、历史缩略图按需显示与 X 快捷下载通过")

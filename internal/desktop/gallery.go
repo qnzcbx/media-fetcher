@@ -156,16 +156,16 @@ func cleanSource(raw string) string {
 }
 
 func makeThumbnail(data []byte) ([]byte, error) {
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 32_000_000 {
-		return nil, errors.New("无法识别缩略图或尺寸过大")
+	config, err := thumbnailConfig(data)
+	if err != nil {
+		return nil, err
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
 	width, height := config.Width, config.Height
-	scale := float64(360) / float64(max(width, height))
+	scale := float64(thumbnailEdge) / float64(max(width, height))
 	if scale < 1 {
 		width = max(1, int(float64(width)*scale))
 		height = max(1, int(float64(height)*scale))
@@ -201,7 +201,7 @@ func thumbnailInput(record DownloadRecord, cover string) ([]byte, error) {
 	return data, err
 }
 
-func (s *DesktopService) saveRecord(record DownloadRecord, cover string) (DownloadRecord, error) {
+func (s *DesktopService) saveRecord(ctx context.Context, record DownloadRecord, cover string) (DownloadRecord, error) {
 	if s.historyDir == "" {
 		return record, nil
 	}
@@ -214,6 +214,9 @@ func (s *DesktopService) saveRecord(record DownloadRecord, cover string) (Downlo
 		if err == nil {
 			data, err = makeThumbnail(data)
 		}
+	}
+	if err != nil && record.Kind == "video" {
+		data, err = localVideoThumbnail(ctx, record)
 	}
 	s.historyMu.Lock()
 	defer s.historyMu.Unlock()
@@ -239,31 +242,6 @@ func (s *DesktopService) DownloadHistory() ([]DownloadRecord, error) {
 	s.historyMu.Lock()
 	defer s.historyMu.Unlock()
 	return readHistory(s.historyDir)
-}
-
-func (s *DesktopService) GalleryThumbnail(id string) (string, error) {
-	records, err := s.DownloadHistory()
-	if err != nil {
-		return "", err
-	}
-	for _, r := range records {
-		if r.ID == id && r.Thumbnail == r.ID+".jpg" && r.Thumbnail == filepath.Base(r.Thumbnail) {
-			f, err := os.Open(filepath.Join(s.historyDir, "thumbnails", r.Thumbnail))
-			if err != nil {
-				return "", err
-			}
-			defer f.Close()
-			data, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
-			if len(data) > 1<<20 {
-				return "", errors.New("缩略图大小超出限制")
-			}
-			if err != nil {
-				return "", err
-			}
-			return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data), nil
-		}
-	}
-	return "", nil
 }
 
 func (s *DesktopService) RemoveDownloadRecord(id string) error {

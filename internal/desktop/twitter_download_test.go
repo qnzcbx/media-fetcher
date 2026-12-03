@@ -128,6 +128,9 @@ func TestTwitterBatchOrderCancellationAndHistory(t *testing.T) {
 			sawAnimated := false
 			for _, rec := range history {
 				sawAnimated = sawAnimated || rec.ID == taskID+"-200" && rec.Animated
+				if rec.Thumbnail != rec.ID+".jpg" {
+					t.Fatalf("X MP4 缺少本地抽帧缩略图：%+v", rec)
+				}
 				saved, err := os.ReadFile(rec.FinalPath)
 				if err != nil || !bytes.Equal(saved, original) {
 					t.Fatalf("无声 MP4 没有原样保存: %v", err)

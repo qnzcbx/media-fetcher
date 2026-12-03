@@ -8,6 +8,7 @@ import type {
   DeletePlan,
 } from "../mygo";
 import { isActiveStatus, isProcessingStage } from "../utils/downloadStatus";
+import type { MediaPreviews } from "./useMediaPreview";
 
 type Request = Omit<DownloadParams, "TaskID">;
 export type GalleryCard = DownloadRecord & {
@@ -129,7 +130,7 @@ export function createDownloads(api = downloadAPI) {
   const doDownload = async (
     params: Request,
     media: MediaInfoResponse,
-    previews: Record<string, string>,
+    previews: MediaPreviews,
     onAccepted?: (card: GalleryCard) => void,
   ) => {
     const collection = params.TwitterMedia?.length ? params.TwitterMedia : params.MediaSelections;

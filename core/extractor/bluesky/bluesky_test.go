@@ -165,3 +165,30 @@ func TestPlaylistMetadata(t *testing.T) {
 		t.Fatalf("未正确读取时长，得到 %v %q", duration, variant)
 	}
 }
+
+func TestVideoCoverRedirectPolicy(t *testing.T) {
+	const cid = "bafkreiew3laj2to7km3kli6g5dmb7xbqygqa7otzirszqvnousjallw6eq"
+	source, _ := url.Parse("https://video.bsky.app/watch/did%3Aplc%3Az72i7hdynmk6r22z27h6tvur/" + cid + "/thumbnail.jpg")
+	if !IsCoverURL(source.String()) || !trustedPlatformRoute("video.cdn.bsky.app") {
+		t.Fatal("平台视频封面或 TUN 路径不可用")
+	}
+	client := PreviewClient()
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{"https://video.cdn.bsky.app/hls/" + did + "/" + cid + "/thumbnail.jpg", true},
+		{"https://video.cdn.bsky.app/hls/" + did + "/" + cid + "/playlist.m3u8", false},
+		{"https://video.cdn.bsky.app/hls/" + did + "/" + cid + "/other.jpg", false},
+		{"https://video.cdn.bsky.app/hls/local/" + cid + "/thumbnail.jpg", false},
+		{"https://video.cdn.bsky.app.evil.test/hls/" + did + "/" + cid + "/thumbnail.jpg", false},
+		{"http://video.cdn.bsky.app/hls/" + did + "/" + cid + "/thumbnail.jpg", false},
+		{"https://127.0.0.1/hls/" + did + "/" + cid + "/thumbnail.jpg", false},
+	} {
+		next, _ := url.Parse(tc.raw)
+		admitted := IsCoverURL(tc.raw) && client.CheckRedirect(&http.Request{URL: next}, []*http.Request{{URL: source}}) == nil
+		if admitted != tc.want {
+			t.Errorf("跳转判定 %q = %t，预期 %t", tc.raw, admitted, tc.want)
+		}
+	}
+}

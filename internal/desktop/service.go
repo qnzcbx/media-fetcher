@@ -41,18 +41,19 @@ type DesktopService struct {
 	activeDownload bool
 	downloadDone   chan struct{}
 	// 预览缓存与短 TTL 内存解析快照（绝不持久化签名 URL）
-	previewCache sync.Map
-	previewMu    sync.Mutex
-	previewKeys  []string
-	snapshotMu   sync.Mutex
-	snapshot     *extractSnapshot
-	snapshotTTL  time.Duration
-	snapshotNow  func() time.Time
-	historyDir   string
-	historyMu    sync.Mutex
-	fileMu       sync.Mutex
-	deletePlans  map[string]deleteSnapshot
-	recycleFile  func(string) error
+	previewCache  sync.Map
+	previewMu     sync.Mutex
+	previewKeys   []string
+	snapshotMu    sync.Mutex
+	snapshot      *extractSnapshot
+	snapshotTTL   time.Duration
+	snapshotNow   func() time.Time
+	historyDir    string
+	historyMu     sync.Mutex
+	thumbnailJobs map[string]*thumbnailJob // 由 historyMu 保护。
+	fileMu        sync.Mutex
+	deletePlans   map[string]deleteSnapshot
+	recycleFile   func(string) error
 
 	// 原生剪贴板状态（后台仅记录变化序号，不持续读取剪贴板内容）
 	clipboardMu       sync.Mutex
@@ -283,8 +284,8 @@ func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (strin
 	}
 	contentType := resp.Header.Get("Content-Type")
 	if siteId == bluesky.SiteID {
-		contentType = http.DetectContentType(b)
-		if !strings.HasPrefix(contentType, "image/") {
+		contentType, err = blueskyPreviewType(contentType, b)
+		if err != nil {
 			return "", errors.New("无法识别 Bluesky 封面")
 		}
 	}
@@ -927,6 +928,11 @@ func (s *DesktopService) completeDownload(ctx context.Context, params DownloadPa
 	if cover == "" {
 		cover = params.previews[media.CoverURL]
 	}
+	if cover == "" && kind == "video" && media.CoverURL != "" {
+		if cached, ok := s.previewCache.Load(media.CoverURL); ok {
+			cover = cached.(string)
+		}
+	}
 	if kind == "image" {
 		for _, img := range media.Images {
 			if img.Index == resourceID {
@@ -939,7 +945,7 @@ func (s *DesktopService) completeDownload(ctx context.Context, params DownloadPa
 	message := ""
 	if params.TaskID != "" {
 		var err error
-		record, err = s.saveRecord(record, cover)
+		record, err = s.saveRecord(ctx, record, cover)
 		if err != nil {
 			message = "文件已下载，历史记录保存失败"
 		}

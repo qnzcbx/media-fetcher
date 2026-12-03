@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { CheckCircle } from "@lucide/vue";
+import { ref, watch } from "vue";
+import type { MediaPreviews } from "../../composables/useMediaPreview";
 import type { ImageItem } from "../../mygo";
 
 const props = defineProps<{
   images: ImageItem[];
-  previewMap: Record<string, string>;
+  previewMap: MediaPreviews;
   selectedImages: number[];
 }>();
 
@@ -16,6 +18,8 @@ const emit = defineEmits<{
 const isAllSelected = () => {
   return props.selectedImages.length === props.images.length;
 };
+const failed = ref(new Set<string>());
+watch(() => props.images, () => failed.value.clear());
 </script>
 
 <template>
@@ -35,8 +39,8 @@ const isAllSelected = () => {
         @click="emit('toggle', img.index)"
       >
         <div class="video-cover image-cover">
-          <img v-if="previewMap[img.url]" :src="previewMap[img.url]" />
-          <div v-else class="preview-placeholder">加载中...</div>
+          <img v-if="previewMap[img.url] && !failed.has(img.url)" :src="previewMap[img.url]" alt="" @error="failed.add(img.url)" />
+          <div v-else class="preview-placeholder">{{ img.url && previewMap[img.url] === undefined ? "加载中..." : "暂无封面" }}</div>
           <div class="check" v-if="selectedImages.includes(img.index)">
             <CheckCircle :size="20" />
           </div>

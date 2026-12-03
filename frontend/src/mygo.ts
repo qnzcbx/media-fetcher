@@ -283,6 +283,7 @@ export const DesktopService = {
   executeDownloadDeletion: bind<[string], RecycleResult[]>("DesktopService.ExecuteDownloadDeletion", (token: string) => [token]),
   extract: bind<[string, string], MediaInfoResponse>("DesktopService.Extract", (urlStr: string, accountID: string) => [urlStr, accountID]),
   fetchPreviewBase64: bind<[string, string], string>("DesktopService.FetchPreviewBase64", (imgUrl: string, siteId: string) => [imgUrl, siteId]),
+  /** GalleryThumbnail 仅按可见卡片请求的历史记录 ID 按需读取或补齐缩略图。 */
   galleryThumbnail: bind<[string], string>("DesktopService.GalleryThumbnail", (id: string) => [id]),
   generateBiliQRCode: bind<[], BiliQRSession>("DesktopService.GenerateBiliQRCode", () => []),
   getAccounts: bind<[], SafeAccount[]>("DesktopService.GetAccounts", () => []),

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import { Image, Play, Music, Ellipsis } from "@lucide/vue";
-import { downloadAPI } from "../../api/download";
 import type { GalleryCard } from "../../composables/useDownloads";
 import { useActionMenu } from "../../composables/useActionMenu";
+import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
 import { resolveSourceBrand } from "../../utils/fileMetadata";
 import BrandIcon from "../icons/BrandIcon.vue";
 import DownloadProgressOverlay from "./DownloadProgressOverlay.vue";
@@ -16,8 +16,6 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ action: [card: GalleryCard, action: string]; cancel: [] }>();
 const sourceBrand = computed(() => resolveSourceBrand(props.card));
-const thumbnail = ref("");
-const imageFailed = ref(false);
 const rootRef = ref<HTMLElement | null>(null);
 const coverRef = ref<HTMLElement | null>(null);
 const moreBtnRef = ref<HTMLElement | null>(null);
@@ -30,31 +28,7 @@ const { isOpen: menu, close: closeMenu, toggle: toggleMenu } = useActionMenu({
   extraTriggerRef: coverTriggerRef,
   contextRootRef: rootRef,
 });
-watch(
-  () => [thumbnail.value, props.card.preview],
-  () => {
-    imageFailed.value = false;
-  },
-);
-
-watch(
-  () => [props.card.id, props.card.thumbnail],
-  async (_, __, onCleanup) => {
-    let current = true;
-    onCleanup(() => {
-      current = false;
-    });
-    thumbnail.value = "";
-    if (!props.card.thumbnail) return;
-    try {
-      const data = await downloadAPI.thumbnail(props.card.id);
-      if (current) thumbnail.value = data;
-    } catch {
-      /* 无可用缩略图时显示本地占位。 */
-    }
-  },
-  { immediate: true },
-);
+const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, rootRef);
 
 const pick = (action: string) => {
   closeMenu();
@@ -72,8 +46,8 @@ const pick = (action: string) => {
       @click="card.status === 'done' ? pick('source') : toggleMenu()"
     >
       <img
-        v-if="!imageFailed && (thumbnail || card.preview?.startsWith('data:image/'))"
-        :src="thumbnail || card.preview"
+        v-if="!imageFailed && coverSource"
+        :src="coverSource"
         alt=""
         @error="imageFailed = true"
       />

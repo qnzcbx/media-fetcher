@@ -10,6 +10,7 @@ import AudioFormatSelector from "./AudioFormatSelector.vue";
 import DownloadModeSelector from "./DownloadModeSelector.vue";
 import ImageSelectionGrid from "./ImageSelectionGrid.vue";
 import type { Episode, ImageItem, MediaInfoResponse } from "../../mygo";
+import type { MediaPreviews } from "../../composables/useMediaPreview";
 import { codecLabel, audioKey, getBestAudioStream, resolveVideoContainer, videoStreamKey } from "../../utils/media";
 import type { UniqueVideoStream } from "../../utils/media";
 import type { AudioFormat } from "../../utils/preferences";
@@ -21,7 +22,7 @@ const props = defineProps<{
   episodes?: Episode[];
   selectedEpisodeURL?: string;
   episodeBusy?: boolean;
-  previewMap: Record<string, string>;
+  previewMap: MediaPreviews;
 
   // 选择状态
   selectedVideoID: number;
@@ -100,10 +101,7 @@ const isImages = computed(
     !props.mediaInfo.videoStreams?.length &&
     !props.mediaInfo.audioStreams?.length,
 );
-const cover = computed(() => {
-  const value = props.previewMap[props.mediaInfo.coverUrl];
-  return value?.startsWith("data:image/") ? value : "";
-});
+const cover = computed(() => props.mediaInfo.coverUrl ? props.previewMap[props.mediaInfo.coverUrl] : "");
 
 const videoContainer = computed(() =>
   resolveVideoContainer(props.selectedVideoCodec, chosen.value?.id === "complete" ? selectedAudio.value?.codec : undefined),

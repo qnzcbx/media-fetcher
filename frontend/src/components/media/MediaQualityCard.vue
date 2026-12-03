@@ -12,14 +12,12 @@ const props = withDefaults(
     sizeLabel?: string;
     duration?: string;
     badge?: string;
-    emptyCoverLabel?: string;
     selected?: boolean;
     kind?: "video" | "audio";
     locked?: boolean;
     accentLabel?: boolean;
   }>(),
   {
-    cover: "",
     selected: false,
     kind: "video",
     locked: false,
@@ -56,7 +54,7 @@ watch(
     <div class="media-cover">
       <img v-if="cover && !failed" :src="cover" alt="" @error="failed = true" />
       <div v-else class="cover-placeholder">
-        {{ cover ? "暂无封面" : emptyCoverLabel || "加载中..." }}
+        {{ cover === undefined && !failed ? "加载中..." : "暂无封面" }}
       </div>
       <span v-if="sizeLabel && !locked" class="cover-badge size-badge">{{ sizeLabel }}</span>
       <span v-if="duration" class="cover-badge duration-badge">{{ duration }}</span>
