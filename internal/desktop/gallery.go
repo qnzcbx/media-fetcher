@@ -226,6 +226,7 @@ func (s *DesktopService) removeDownloadRecord(id string) error {
 		if err = writeHistory(s.historyDir, records); err != nil {
 			return err
 		}
+		s.revokeLocalViews(id)
 		if r.Thumbnail == r.ID+".jpg" && r.Thumbnail == filepath.Base(r.Thumbnail) {
 			for _, other := range records {
 				if other.Thumbnail == r.Thumbnail {

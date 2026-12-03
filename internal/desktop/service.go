@@ -55,6 +55,8 @@ type DesktopService struct {
 	snapshotNow        func() time.Time
 	historyDir         string
 	historyMu          sync.Mutex
+	viewerMu           sync.Mutex
+	viewerSessions     map[string]*localViewSession
 	thumbnailJobs      map[string]*thumbnailJob // 由 historyMu 保护。
 	fileMu             sync.Mutex
 	deletePlans        map[string]deleteSnapshot

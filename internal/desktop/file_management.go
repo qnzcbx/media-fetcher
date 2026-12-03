@@ -47,16 +47,8 @@ func (s *DesktopService) fileState(r DownloadRecord) DownloadFileState {
 		return state
 	}
 	state.Status = "available"
-	root, _ := historyDirectory()
-	protected := []string{s.historyDir, root, filepath.Join(filepath.Dir(root), "credentials")}
-	for _, dir := range protected {
-		if dir == "" {
-			continue
-		}
-		rel, e := filepath.Rel(dir, r.FinalPath)
-		if e == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return state
-		}
+	if s.isProtectedDownloadPath(r.FinalPath) {
+		return state
 	}
 	if r.FileIdentity == "" || r.FileIdentity != fileIdentity(info) {
 		state.Message = "文件身份无法确认或可能已被替换"
@@ -68,6 +60,21 @@ func (s *DesktopService) fileState(r DownloadRecord) DownloadFileState {
 	}
 	state.CanRecycle = true
 	return state
+}
+
+func (s *DesktopService) isProtectedDownloadPath(path string) bool {
+	root, _ := historyDirectory()
+	protected := []string{s.historyDir, root, filepath.Join(filepath.Dir(root), "credentials")}
+	for _, dir := range protected {
+		if dir == "" {
+			continue
+		}
+		rel, e := filepath.Rel(dir, path)
+		if e == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 func (s *DesktopService) GetDownloadFileStates(ids []string) ([]DownloadFileState, error) {
 	records, err := s.DownloadHistory()
@@ -144,6 +151,7 @@ func (s *DesktopService) recycleDownloadFiles(ids []string) ([]RecycleResult, er
 				if recycle == nil {
 					recycle = recycleFile
 				}
+				s.revokeLocalViews(r.ID)
 				err := recycle(target)
 				if err != nil {
 					result.Message = "无法移至回收站，文件仍保留"

@@ -5,6 +5,7 @@ import type { GalleryCard } from "../../composables/useDownloads";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
 import { resolveSourceBrand } from "../../utils/fileMetadata";
+import { viewableSource } from "../../utils/url";
 import BrandIcon from "../icons/BrandIcon.vue";
 import DownloadProgressOverlay from "./DownloadProgressOverlay.vue";
 
@@ -54,7 +55,7 @@ const pick = (action: string) => {
       class="cover"
       :title="card.title"
       :aria-label="card.title || '下载资源'"
-      @click="card.status === 'done' ? pick('source') : toggleMenu()"
+      @click="card.status === 'done' ? pick('view') : toggleMenu()"
     >
       <img v-if="hasCover" :src="coverSource" alt="" @error="imageFailed = true" />
       <span
@@ -117,6 +118,7 @@ const pick = (action: string) => {
           打开文件
         </button>
         <button @click="pick('folder')">打开目录</button>
+        <button v-if="viewableSource(card.sourceUrl)" @click="pick('source')">打开原网页</button>
         <button @click="pick('copy')">复制原链接</button>
       </template>
       <template v-if="card.status === 'failed' || card.status === 'cancelled'">

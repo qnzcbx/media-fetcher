@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import RecycleConfirmation from "./components/download/RecycleConfirmation.vue";
 import LifecycleModal, { type LifecycleModalMode } from "./components/common/LifecycleModal.vue";
-import { ref, computed, watch, onMounted, onUnmounted } from "vue";
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { isMyGo } from "mygo-runtime";
 import AppHeader from "./components/home/AppHeader.vue";
 import HomeCreativeLogo from "./components/home/HomeCreativeLogo.vue";
@@ -17,6 +17,7 @@ import DownloadGallery from "./components/download/DownloadGallery.vue";
 import DownloadGalleryDrawer from "./components/download/DownloadGalleryDrawer.vue";
 import SettingsDrawer from "./components/settings/SettingsDrawer.vue";
 import DownloadsView from "./views/DownloadsView.vue";
+import LocalViewerPage from "./views/LocalViewerPage.vue";
 
 import {
   DesktopService,
@@ -112,6 +113,28 @@ const {
 const currentView = ref<"home" | "downloads">("home");
 const homeContent = ref<HTMLElement | null>(null);
 const drawerOpen = ref(false);
+const appContainer = ref<HTMLElement>();
+const viewerId = ref("");
+const viewerCard = computed(() => cards.value.find((card) => card.id === viewerId.value));
+let previousScroll = 0;
+let previousFocus: HTMLElement | null = null;
+const closeViewer = async () => {
+  viewerId.value = "";
+  await nextTick();
+  if (appContainer.value) appContainer.value.scrollTop = previousScroll;
+  previousFocus?.focus({ preventScroll: true });
+  previousFocus = null;
+};
+const handleDownloadAction = (card: GalleryCard, action: string) => {
+  if (action === "view") {
+    previousScroll = appContainer.value?.scrollTop ?? 0;
+    previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    viewerId.value = card.id;
+  } else {
+    void act(card, action);
+  }
+};
+watch(viewerCard, (card) => { if (!card && viewerId.value) void closeViewer(); });
 const settingsOpen = ref(false);
 const trayAvailable = ref(true);
 const notificationsSupported = ref(true);
@@ -122,7 +145,7 @@ const highlightedRecordId = ref("");
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 const parsingSiteId = ref("");
 const isPreparing = ref(false);
-const pickerMedia = computed(() => (isPreparing.value ? null : mediaInfo.value));
+const pickerMedia = computed(() => (isPreparing.value || viewerCard.value ? null : mediaInfo.value));
 const isHomeParsing = computed(
   () =>
     currentView.value === "home" && !pickerMedia.value && (isPreparing.value || isParsing.value),
@@ -143,6 +166,7 @@ const captureMedia = useMediaCapture(
       currentView.value === "home" &&
       !logoHost.windowSuspended.value &&
       !drawerOpen.value &&
+      !viewerCard.value &&
       !settingsOpen.value &&
       !showAuthManage.value &&
       lifecycleModalMode.value === null,
@@ -151,7 +175,7 @@ const captureMedia = useMediaCapture(
 
 // 切换页面、打开抽屉或弹窗时统一收起已展开的更多操作菜单。
 watch(
-  [currentView, drawerOpen, settingsOpen, showAuthManage, mediaInfo, lifecycleModalMode],
+  [currentView, drawerOpen, viewerId, settingsOpen, showAuthManage, mediaInfo, lifecycleModalMode],
   () => {
     closeActiveActionMenu();
   },
@@ -197,6 +221,7 @@ let snapshot: { url: string; media: MediaInfoResponse } | undefined;
 const autoDetectClipboardEnabled = computed(() => preferences.value.autoDetectClipboard);
 const isClipboardCheckBlocked = computed(
   () =>
+    !!viewerCard.value ||
     isPreparing.value ||
     isParsing.value ||
     Boolean(mediaInfo.value) ||
@@ -238,10 +263,11 @@ const syncLifecyclePrefs = async () => {
 
 const syncViewContext = () => {
   if (!isMyGo()) return;
-  void DesktopService.setViewContext(currentView.value, drawerOpen.value).catch(() => {});
+  void DesktopService.setViewContext(viewerCard.value ? "viewer" : currentView.value, drawerOpen.value && !viewerCard.value).catch(() => {});
 };
 
 const focusDownloadRecord = (recordId?: string) => {
+  if (viewerCard.value) void closeViewer();
   drawerOpen.value = false;
   settingsOpen.value = false;
   lifecycleModalMode.value = null;
@@ -261,6 +287,7 @@ const focusDownloadRecord = (recordId?: string) => {
 };
 
 const handleTrayPaste = async () => {
+  if (viewerCard.value) await closeViewer();
   drawerOpen.value = false;
   settingsOpen.value = false;
   lifecycleModalMode.value = null;
@@ -282,6 +309,7 @@ const handleTrayPaste = async () => {
 const handleLifecycleEvent = (ev: LifecycleEvent) => {
   switch (ev.action) {
     case "open-home":
+      if (viewerCard.value) void closeViewer();
       drawerOpen.value = false;
       settingsOpen.value = false;
       currentView.value = "home";
@@ -372,7 +400,7 @@ watch(
   },
 );
 
-watch([currentView, drawerOpen], () => {
+watch([currentView, drawerOpen, viewerId], () => {
   syncViewContext();
 });
 
@@ -645,11 +673,11 @@ const handleUnlock = () => {
     @confirmForceQuit="handleForceQuit"
   />
 
-  <div class="app-container" :class="{ 'app-container--downloads': currentView === 'downloads' }">
+  <div ref="appContainer" class="app-container" :class="{ 'app-container--downloads': currentView === 'downloads' || viewerCard, 'app-container--viewer': viewerCard }">
     <template v-if="currentView === 'home'">
-      <AppHeader @openCredentials="openCredentials" @openSettings="settingsOpen = true" />
+      <AppHeader v-show="!viewerCard" @openCredentials="openCredentials" @openSettings="settingsOpen = true" />
 
-      <main ref="homeContent" class="main-content" :class="{ 'no-downloads': cards.length === 0 }">
+      <main v-show="!viewerCard" ref="homeContent" class="main-content" :class="{ 'no-downloads': cards.length === 0 }">
         <HomeCreativeLogo
           :mode="preferences.creativeLogoMode"
           :resolvedLogo="logoHost.resolvedLogo.value"
@@ -702,7 +730,7 @@ const handleUnlock = () => {
           :cards="cards"
           :busy="isDownloading || isRemoving"
           :error="drawerOpen ? '' : downloadError || (recycleConfirmation ? '' : managementError)"
-          @action="act"
+          @action="handleDownloadAction"
           @cancel="doCancel"
           @openDrawer="
             drawerOpen = true;
@@ -714,17 +742,18 @@ const handleUnlock = () => {
           "
         />
       </main>
-      <MediaParsingOverlay :active="isHomeParsing" :siteId="parsingSiteId" />
+      <MediaParsingOverlay :active="isHomeParsing && !viewerCard" :siteId="parsingSiteId" />
     </template>
 
     <Transition name="fade-view">
       <DownloadsView
         v-if="currentView === 'downloads'"
+        v-show="!viewerCard"
         :cards="cards"
         :busy="isDownloading || isRemoving"
         :error="downloadError || (recycleConfirmation ? '' : managementError)"
         :highlightRecordId="highlightedRecordId"
-        @action="act"
+        @action="handleDownloadAction"
         @cancel="doCancel"
         @back="currentView = 'home'"
         @removeSelected="removeMultiple"
@@ -732,12 +761,14 @@ const handleUnlock = () => {
       />
     </Transition>
 
+    <LocalViewerPage v-if="viewerCard" :key="viewerCard.id" :card="viewerCard" :action-error="recycleConfirmation ? '' : managementError" @back="closeViewer" @action="handleDownloadAction" />
+
     <DownloadGalleryDrawer
-      :open="drawerOpen"
+      :open="drawerOpen && !viewerCard"
       :cards="cards"
       :busy="isDownloading || isRemoving"
       :error="downloadError || (recycleConfirmation ? '' : managementError)"
-      @action="act"
+      @action="handleDownloadAction"
       @cancel="doCancel"
       @close="drawerOpen = false"
       @removeSelected="removeMultiple"
@@ -870,6 +901,9 @@ const handleUnlock = () => {
 /* 独立下载页由内部 .list-container 负责滚动，避免外层与列表双重滚动条。 */
 .app-container--downloads {
   overflow-y: hidden;
+}
+.app-container--viewer {
+  scrollbar-gutter: auto;
 }
 .main-content {
   flex: 1;

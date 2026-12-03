@@ -2,6 +2,7 @@
 import { ref, watch, computed } from "vue";
 import { formatFileSize, formatDuration, resolveSourceBrand } from "../../utils/fileMetadata";
 import { progressText } from "../../utils/downloadStatus";
+import { viewableSource } from "../../utils/url";
 import { isSelectableCard } from "../../composables/useGallerySelection";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
@@ -53,7 +54,7 @@ const handleItemClick = () => {
     // 活动任务不参与移除选择。
     if (selectable.value) emit("toggleSelect");
   } else if (props.card.status === "done") {
-    pick("source");
+    pick("view");
   }
 };
 
@@ -180,6 +181,7 @@ const joinBrandMeta = (text: string) =>
         <template v-if="card.status === 'done'">
           <button :disabled="card.fileState === 'missing' || card.fileState === 'unavailable'" @click.stop="pick('file')">打开文件</button>
           <button @click.stop="pick('folder')">打开目录</button>
+          <button v-if="viewableSource(card.sourceUrl)" @click.stop="pick('source')">打开原网页</button>
           <button @click.stop="pick('copy')">复制原链接</button>
         </template>
         <template v-if="card.status === 'failed' || card.status === 'cancelled'">

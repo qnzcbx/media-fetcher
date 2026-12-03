@@ -234,6 +234,7 @@ func (s *DesktopService) RegisterAppLifecycleHooks() {
 		s.lifecycleMu.Unlock()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		s.revokeLocalViews("")
 		s.destroyTray()
 	})
 	mygo.App.OnQuit(func() {

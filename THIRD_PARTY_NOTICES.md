@@ -36,11 +36,12 @@ Instagram 标识取自 [Simple Icons](https://github.com/simple-icons/simple-ico
 
 TikTok 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/tiktok.svg)（CC0-1.0 项目），保留原始路径与 viewBox，颜色沿用应用主题。商标权归相应权利人。
 
-## 四、LOFTER 导出库
+## 四、LOFTER 导出与本地阅读
 
 - [html-to-markdown v2.5.2](https://github.com/JohannesKaufmann/html-to-markdown/tree/v2.5.2) · Copyright (c) 2018 Johannes Kaufmann
 - [dom v0.3.1](https://github.com/JohannesKaufmann/dom/tree/v0.3.1) · Copyright (c) 2024 Johannes Kaufmann
 - [docxgo v2.16.0](https://github.com/mmonterroca/docxgo/tree/v2.16.0) · Copyright (c) 2024-2026 Misael Monterroca
+- [Goldmark v1.8.2](https://github.com/yuin/goldmark/tree/v1.8.2) · Copyright (c) 2019 Yusuke Inuzuka
 
 docxgo 含来自 MIT 许可前序项目的部分组件。
 

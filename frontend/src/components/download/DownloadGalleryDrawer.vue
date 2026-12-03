@@ -21,6 +21,11 @@ const emit = defineEmits<{
 }>();
 
 const filter = ref("");
+const list = ref<HTMLElement>();
+let scrollTop = 0;
+watch(list, (element) => {
+  if (element) element.scrollTop = scrollTop;
+});
 const filters = computed(() => [
   { id: "", name: "全部" },
   { id: "video", name: "视频" },
@@ -96,7 +101,7 @@ const handleRemove = () => {
       </div>
     </header>
 
-    <div class="drawer-content themed-scrollbar">
+    <div ref="list" class="drawer-content themed-scrollbar" @scroll="scrollTop = ($event.currentTarget as HTMLElement).scrollTop">
       <p v-if="error" role="alert" class="error-text">{{ error }}</p>
 
       <nav aria-label="资源类型">

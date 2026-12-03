@@ -148,6 +148,18 @@ export interface LifecycleState {
   hasActiveDownload: boolean;
 }
 
+export interface LocalDocument {
+  html: string;
+  sections: ReaderSection[];
+}
+
+export interface LocalView {
+  token: string;
+  kind: string;
+  urls: string[];
+  index: number;
+}
+
 export interface LofterArchiveOptions {
   Format: string;
   Merge: boolean;
@@ -243,6 +255,12 @@ export interface ProgressInfo {
   errorCode?: string;
 }
 
+export interface ReaderSection {
+  id: string;
+  title: string;
+  level: number;
+}
+
 export interface RecycleResult {
   id: string;
   status: string;
@@ -311,6 +329,7 @@ export const DesktopService = {
   cancelLofterCollectionImages: bind<[string], void>("DesktopService.CancelLofterCollectionImages", (requestID: string) => [requestID]),
   /** ClearExtractSnapshot 主动清除当前内存解析快照（关闭资源选择弹窗或切换资源时调用）。 */
   clearExtractSnapshot: bind<[], void>("DesktopService.ClearExtractSnapshot", () => []),
+  closeLocalView: bind<[string], void>("DesktopService.CloseLocalView", (token: string) => [token]),
   /** ConfirmForceQuit 在用户明确确认退出活跃下载后取消任务、等待清理并退出应用。 */
   confirmForceQuit: bind<[], void>("DesktopService.ConfirmForceQuit", () => []),
   /** DownloadDuration 按需补读旧记录，工具或文件不可用时仍保留历史。 */
@@ -339,6 +358,9 @@ export const DesktopService = {
   logoutAccount: bind<[string, string], void>("DesktopService.LogoutAccount", (siteID: string, accountID: string) => [siteID, accountID]),
   openDownloadDirectory: bind<[string], void>("DesktopService.OpenDownloadDirectory", (path: string) => [path]),
   openDownloadRecord: bind<[string, string], void>("DesktopService.OpenDownloadRecord", (id: string, action: string) => [id, action]),
+  openLocalDocumentLink: bind<[string], void>("DesktopService.OpenLocalDocumentLink", (raw: string) => [raw]),
+  openLocalImageFile: bind<[string, number], void>("DesktopService.OpenLocalImageFile", (token: string, index: number) => [token, index]),
+  openLocalView: bind<[string], LocalView>("DesktopService.OpenLocalView", (id: string) => [id]),
   pollBiliQRCode: bind<[string], PollResult>("DesktopService.PollBiliQRCode", (qrcodeKey: string) => [qrcodeKey]),
   prepareDownloadDeletion: bind<[string[]], DeletePlan>("DesktopService.PrepareDownloadDeletion", (ids: string[]) => [ids]),
   /**
@@ -346,6 +368,7 @@ export const DesktopService = {
    * 区分空剪贴板、非文本内容、暂时占用与读取失败，并对短暂占用做有界重试而不阻塞主线程。
    */
   readClipboardText: bind<[], ClipboardReadResult>("DesktopService.ReadClipboardText", () => []),
+  readLocalDocument: bind<[string], LocalDocument>("DesktopService.ReadLocalDocument", (token: string) => [token]),
   /** RegisterAppLifecycleHooks 在 mygo.App.Run() 前注册应用级退出与通知点击钩子。 */
   registerAppLifecycleHooks: bind<[], void>("DesktopService.RegisterAppLifecycleHooks", () => []),
   removeDownloadRecord: bind<[string], void>("DesktopService.RemoveDownloadRecord", (id: string) => [id]),

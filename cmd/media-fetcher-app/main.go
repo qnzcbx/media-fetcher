@@ -19,6 +19,9 @@ func main() {
 	}
 
 	mygo.Bind(svc)
+	if err := desktop.RegisterLocalViewerProtocol(svc); err != nil {
+		log.Fatalf("Failed to register local viewer: %v", err)
+	}
 	svc.RegisterAppLifecycleHooks()
 	mygo.App.OnSecondInstance(func([]string, string) {
 		svc.ShowMainWindow()

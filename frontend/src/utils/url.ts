@@ -47,6 +47,17 @@ export const extractSupportedURL = (text: string): string => {
 };
 
 // 按站点清洗追踪参数与片段，与 Go 侧 cleanSource 保持一致。
+// 已登记的原网页链接只允许由系统浏览器打开 HTTP(S) 地址。
+export const viewableSource = (rawUrl: string): boolean => {
+  if (!rawUrl || /[\\\r\n]/.test(rawUrl)) return false;
+  try {
+    const url = new URL(rawUrl);
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+};
+
 export const cleanSupportedURL = (rawUrl: string): string => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return "";

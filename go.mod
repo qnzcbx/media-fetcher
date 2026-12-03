@@ -7,6 +7,7 @@ require (
 	github.com/egoist/mygo v0.10.0
 	github.com/mdp/qrterminal/v3 v3.2.1
 	github.com/mmonterroca/docxgo/v2 v2.16.0
+	github.com/yuin/goldmark v1.8.2
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
