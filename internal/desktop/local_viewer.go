@@ -113,8 +113,9 @@ func (s *DesktopService) OpenLocalView(id string) (LocalView, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.viewerMu.Lock()
 	defer s.viewerMu.Unlock()
+	now := s.now()
 	for key, existing := range s.viewerSessions {
-		if !time.Now().Before(existing.expiry) {
+		if !now.Before(existing.expiry) {
 			s.closeLocalSessionLocked(key, existing)
 		}
 	}
@@ -125,7 +126,7 @@ func (s *DesktopService) OpenLocalView(id string) (LocalView, error) {
 	if s.viewerSessions == nil {
 		s.viewerSessions = make(map[string]*localViewSession)
 	}
-	s.viewerSessions[view.Token] = &localViewSession{record: record, assets: assets, ctx: ctx, cancel: cancel, expiry: time.Now().Add(viewerTTL)}
+	s.viewerSessions[view.Token] = &localViewSession{record: record, assets: assets, ctx: ctx, cancel: cancel, expiry: now.Add(viewerTTL)}
 	return view, nil
 }
 
@@ -223,12 +224,20 @@ func (s *DesktopService) localSessionLocked(token string) *localViewSession {
 	if session == nil {
 		return nil
 	}
-	if !time.Now().Before(session.expiry) {
+	now := s.now()
+	if !now.Before(session.expiry) {
 		s.closeLocalSessionLocked(token, session)
 		return nil
 	}
-	session.expiry = time.Now().Add(viewerTTL)
+	session.expiry = now.Add(viewerTTL)
 	return session
+}
+
+// RenewLocalView 维持已打开页面的查看权限，不恢复已过期或撤销的会话。
+func (s *DesktopService) RenewLocalView(token string) bool {
+	s.viewerMu.Lock()
+	defer s.viewerMu.Unlock()
+	return s.localSessionLocked(token) != nil
 }
 
 func (s *DesktopService) CloseLocalView(token string) {

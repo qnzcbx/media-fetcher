@@ -102,6 +102,7 @@ const joinBrandMeta = (text: string) =>
   <div
     ref="rowRef"
     :data-record-id="card.id"
+    :tabindex="card.status === 'done' && !isSelectionMode ? -1 : undefined"
     @mouseenter="recoverDuration"
     @focusin="recoverDuration"
     class="list-item"

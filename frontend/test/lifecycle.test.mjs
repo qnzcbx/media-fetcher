@@ -99,7 +99,7 @@ try {
   assert.equal(nonText.message, "剪贴板当前不是文本内容");
   assert.equal(input, "");
 
-  // 5. 源码与组件契约验证：SettingsDrawer「常规」分区、LifecycleModal 双模式、App.vue 生命周期同步、DownloadsView 通知定位高亮
+  // 5. 源码与组件契约验证：常规设置、关闭确认、生命周期装配和通知定位
   const settingsSrc = readFileSync(path.join(root, "src/components/settings/SettingsDrawer.vue"), "utf8");
   assert.match(settingsSrc, /<h3>常规<\/h3>/);
   assert.match(settingsSrc, /关闭主窗口时/);
@@ -117,11 +117,14 @@ try {
   assert.match(modalSrc, /确认退出/);
 
   const appSrc = readFileSync(path.join(root, "src/App.vue"), "utf8");
-  assert.match(appSrc, /events\.lifecycle\.on/);
-  assert.match(appSrc, /syncLifecyclePreferences/);
-  assert.match(appSrc, /setViewContext/);
-  assert.match(appSrc, /confirmForceQuit/);
+  assert.match(appSrc, /useAppLifecycle\(\{/);
   assert.match(appSrc, /markWindowHidden/);
+  const lifecycleSrc = readFileSync(path.join(root, "src/composables/useAppLifecycle.ts"), "utf8");
+  assert.equal([...lifecycleSrc.matchAll(/events\.lifecycle\.on\(/g)].length, 1);
+  assert.match(lifecycleSrc, /onUnmounted\(.*offLifecycle\?\.\(\)/);
+  assert.match(lifecycleSrc, /syncLifecyclePreferences/);
+  assert.match(lifecycleSrc, /setViewContext/);
+  assert.match(lifecycleSrc, /confirmForceQuit/);
 
   const downloadsSrc = readFileSync(path.join(root, "src/views/DownloadsView.vue"), "utf8");
   assert.match(downloadsSrc, /highlightRecordId/);

@@ -40,6 +40,7 @@ const props = defineProps<{
   theme: ResolvedTheme;
   quiet: boolean;
   windowSuspended: boolean;
+  visible: boolean;
   windowRestoreSeq: number;
   manualSwitchSeq: number;
   consumeHomeMountEntrance: () => boolean;
@@ -144,7 +145,8 @@ const mountArtwork = async (artworkId: ArtworkId, playEntrance: boolean) => {
     const width = measureSlotWidth();
     const shouldQuiet = props.quiet;
     const shouldReduce = reducedMotion.value;
-    const startWithEntrance = playEntrance && !shouldQuiet && !shouldReduce && !props.windowSuspended;
+    const suspended = props.windowSuspended || !props.visible;
+    const startWithEntrance = playEntrance && !shouldQuiet && !shouldReduce && !suspended;
 
     instance.mount(container, {
       theme: props.theme,
@@ -154,7 +156,7 @@ const mountArtwork = async (artworkId: ArtworkId, playEntrance: boolean) => {
       debug: false,
       quiet: shouldQuiet,
       reducedMotion: shouldReduce,
-      autoplay: !props.windowSuspended,
+      autoplay: !suspended,
     });
 
     if (!container.querySelector("svg")) {
@@ -167,7 +169,7 @@ const mountArtwork = async (artworkId: ArtworkId, playEntrance: boolean) => {
     currentMountedId = artworkId;
     activeInstances += 1;
 
-    if (props.windowSuspended) {
+    if (suspended) {
       instance.suspend();
     } else if (!startWithEntrance && !shouldQuiet && !shouldReduce) {
       // 冷却期内回到首页：直接落定完整终态，持续型作品柔和继续静息，单次型作品保持静止 0 RAF
@@ -241,9 +243,17 @@ watch(
 );
 
 watch(
+  () => props.visible,
+  (visible) => {
+    if (!visible) currentInstance?.suspend();
+    else if (!props.windowSuspended) currentInstance?.resume({ replayEntrance: false });
+  },
+);
+
+watch(
   () => props.windowRestoreSeq,
   () => {
-    if (props.windowSuspended) return;
+    if (props.windowSuspended || !props.visible) return;
     if (showStaticFallback.value) return;
     if (!currentInstance) {
       syncActiveArtwork(false);

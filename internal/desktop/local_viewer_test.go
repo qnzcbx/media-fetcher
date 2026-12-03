@@ -148,6 +148,73 @@ func TestLocalReaderUsesOnlyRegisteredImages(t *testing.T) {
 	}
 }
 
+func TestLocalViewerRenewsOpenPagesAndExpiresAbandonedSessions(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("本地查看复用 Windows 路径校验")
+	}
+	now := time.Now()
+	s := &DesktopService{historyDir: t.TempDir(), snapshotNow: func() time.Time { return now }}
+	files := t.TempDir()
+	movie := viewerTestRecord(t, filepath.Join(files, "movie.mp4"), "movie", "video", []byte("0123456789"))
+	reader := viewerTestRecord(t, filepath.Join(files, "reader.html"), "reader", "document", []byte(`<p>正文</p><img src="later.png">`))
+	image := viewerTestRecord(t, filepath.Join(files, "later.png"), "later", "image", []byte("illustration"))
+	reader.BundleResources = map[string]string{"later.png": image.FileIdentity}
+	if err := writeHistory(s.historyDir, []DownloadRecord{movie, reader}); err != nil {
+		t.Fatal(err)
+	}
+	open := func(id string) LocalView {
+		t.Helper()
+		view, err := s.OpenLocalView(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	read := func(token, asset, byteRange string) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest("GET", viewerScheme+"://localhost/"+token+"/"+asset, nil)
+		request.Header.Set("Range", byteRange)
+		response := httptest.NewRecorder()
+		s.serveLocalResource(response, request)
+		return response
+	}
+	reading, paused := open(reader.ID), open(movie.ID)
+	abandoned := []LocalView{open(movie.ID), open(movie.ID)}
+	if _, err := s.OpenLocalView(movie.ID); err == nil {
+		t.Fatal("超过查看会话数量上限")
+	}
+	if _, err := s.ReadLocalDocument(reading.Token); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟只看文字或暂停影片，没有附图或视频资源请求，时间跨过原闲置上限。
+	for range 9 {
+		now = now.Add(5 * time.Minute)
+		if !s.RenewLocalView(reading.Token) || !s.RenewLocalView(paused.Token) {
+			t.Fatal("仍打开的查看页无法续期")
+		}
+	}
+	if response := read(reading.Token, "1", ""); response.Code != 200 || response.Body.String() != "illustration" {
+		t.Fatal("长时间阅读后延迟插图无法读取")
+	}
+	if response := read(paused.Token, "0", "bytes=5-7"); response.Code != 206 || response.Body.String() != "567" {
+		t.Fatal("长时间暂停后无法读取新的播放区段")
+	}
+	replacement := open(movie.ID)
+	for _, view := range abandoned {
+		if s.viewerSessions[view.Token] != nil || s.RenewLocalView(view.Token) || read(view.Token, "0", "").Code != 404 {
+			t.Fatal("已过期的遗留会话没有清理或可以恢复")
+		}
+	}
+	s.CloseLocalView(reading.Token)
+	if s.RenewLocalView(reading.Token) || read(reading.Token, "1", "").Code != 404 {
+		t.Fatal("页面关闭后可以恢复查看权限")
+	}
+	now = now.Add(viewerTTL)
+	if s.RenewLocalView(replacement.Token) || s.viewerSessions[replacement.Token] != nil {
+		t.Fatal("过期边界上的查看会话可以续期")
+	}
+}
+
 func TestWordViewerRelationshipsAndZipLimits(t *testing.T) {
 	var bitmap bytes.Buffer
 	if err := png.Encode(&bitmap, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {

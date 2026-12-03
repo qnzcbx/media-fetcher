@@ -372,6 +372,8 @@ export const DesktopService = {
   /** RegisterAppLifecycleHooks 在 mygo.App.Run() 前注册应用级退出与通知点击钩子。 */
   registerAppLifecycleHooks: bind<[], void>("DesktopService.RegisterAppLifecycleHooks", () => []),
   removeDownloadRecord: bind<[string], void>("DesktopService.RemoveDownloadRecord", (id: string) => [id]),
+  /** RenewLocalView 维持已打开页面的查看权限，不恢复已过期或撤销的会话。 */
+  renewLocalView: bind<[string], boolean>("DesktopService.RenewLocalView", (token: string) => [token]),
   /** RequestQuit 由托盘「退出」或前端「退出应用」触发；有活跃下载时先弹出确认，否则安全退出。 */
   requestQuit: bind<[], void>("DesktopService.RequestQuit", () => []),
   selectDownloadDirectory: bind<[string], string>("DesktopService.SelectDownloadDirectory", (current: string) => [current]),
