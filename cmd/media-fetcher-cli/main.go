@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -27,35 +28,51 @@ import (
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/core/extractor/youtube"
 	coreruntime "media-fetcher/core/runtime"
-	"media-fetcher/pkg/fsutil"
 	"media-fetcher/pkg/vault"
 )
 
 func main() {
-	if len(os.Args) < 2 {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	code := run(ctx, os.Args[1:], getRegistry)
+	stop()
+	os.Exit(code)
+}
+
+func run(ctx context.Context, args []string, newRegistry func(*auth.CredentialService) *extractor.Registry) int {
+	if len(args) == 0 {
 		printUsage()
-		return
+		return 0
 	}
 
-	cmd := os.Args[1]
-	switch cmd {
+	var err error
+	switch args[0] {
 	case "extract":
-		handleExtract(os.Args[2:])
+		err = handleExtract(ctx, args[1:], newRegistry)
 	case "download":
-		handleDownload(os.Args[2:])
+		err = handleDownload(ctx, args[1:], newRegistry)
 	case "accounts":
-		handleAccounts(os.Args[2:])
+		err = handleAccounts()
 	case "bili-qr":
-		handleBiliQR(os.Args[2:])
+		err = handleBiliQR(ctx, args[1:])
 	case "runtime":
-		handleRuntime()
+		err = handleRuntime(ctx)
 	case "version":
 		fmt.Println("media-fetcher core v1.0.0 (Windows Native DPAPI, Go 1.27+)")
-	default:
-		fmt.Fprintf(os.Stderr, "未知命令: %s\n", cmd)
+	case "help", "-h", "--help":
 		printUsage()
-		os.Exit(1)
+	default:
+		printUsage()
+		err = fmt.Errorf("未知命令: %s", args[0])
 	}
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	if errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, "操作已取消。")
+	} else {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	return 1
 }
 
 func printUsage() {
@@ -70,13 +87,16 @@ func printUsage() {
   media-fetcher-cli version                         查看版本信息`)
 }
 
-func handleRuntime() {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func handleRuntime(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	snap := coreruntime.InspectStatus(ctx, coreruntime.Options{})
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	_ = enc.Encode(snap)
+	return enc.Encode(snap)
 }
 
 func getRegistry(credService *auth.CredentialService) *extractor.Registry {
@@ -91,33 +111,32 @@ func getRegistry(credService *auth.CredentialService) *extractor.Registry {
 	return reg
 }
 
-func handleExtract(args []string) {
-	fs := flag.NewFlagSet("extract", flag.ExitOnError)
+func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.CredentialService) *extractor.Registry) error {
+	fs := flag.NewFlagSet("extract", flag.ContinueOnError)
 	accountID := fs.String("account", "", "使用的账号ID（留空使用匿名模式）")
 	requireAuth := fs.Bool("require-auth", false, "强制要求登录凭证，凭证不可用时不降级")
-	_ = fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
-	if fs.NArg() < 1 {
-		fmt.Fprintln(os.Stderr, "错误: 请提供需要解析的链接")
-		return
+	if fs.NArg() != 1 {
+		return errors.New("请提供一个需要解析的链接")
 	}
 	targetURL := fs.Arg(0)
 
 	v := vault.NewDefaultVault()
 	credService, err := auth.NewCredentialService("", v)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "初始化凭证服务失败: %v\n", err)
-		return
+		return fmt.Errorf("初始化凭证服务失败: %w", err)
 	}
 
-	reg := getRegistry(credService)
+	reg := newRegistry(credService)
 	ext, err := reg.Find(targetURL)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "匹配站点解析器失败: %v\n", err)
-		return
+		return fmt.Errorf("匹配站点解析器失败: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 
 	if ext.SiteID() == tiktok.SiteID {
@@ -129,8 +148,7 @@ func handleExtract(args []string) {
 		RequireAuth: *requireAuth,
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "解析失败: %v\n", err)
-		return
+		return fmt.Errorf("解析失败: %w", err)
 	}
 
 	fmt.Println("=========================================")
@@ -194,20 +212,20 @@ func handleExtract(args []string) {
 		}
 	}
 	fmt.Println("=========================================")
+	return ctx.Err()
 }
 
-func handleAccounts(args []string) {
+func handleAccounts() error {
 	v := vault.NewDefaultVault()
 	credService, err := auth.NewCredentialService("", v)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "初始化凭证服务失败: %v\n", err)
-		return
+		return fmt.Errorf("初始化凭证服务失败: %w", err)
 	}
 
 	accounts := credService.ListAccounts("")
 	if len(accounts) == 0 {
 		fmt.Println("当前没有任何已保存的站点账号。")
-		return
+		return nil
 	}
 
 	fmt.Printf("已配置的站点账号列表 (%d 个):\n", len(accounts))
@@ -219,45 +237,34 @@ func handleAccounts(args []string) {
 		fmt.Printf("[%s] 平台: %-10s 账号ID: %-12s 昵称: %-15s 状态: %s\n",
 			activeMarker, a.SiteID, a.AccountID, a.Name, a.Status)
 	}
+	return nil
 }
 
-func handleBiliQR(args []string) {
-	fs := flag.NewFlagSet("bili-qr", flag.ExitOnError)
+func handleBiliQR(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("bili-qr", flag.ContinueOnError)
 	debug := fs.Bool("debug", false, "输出调试信息")
-	_ = fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
 	v := vault.NewDefaultVault()
 	credService, err := auth.NewCredentialService("", v)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "初始化凭证服务失败: %v\n", err)
-		return
+		return fmt.Errorf("初始化凭证服务失败: %w", err)
 	}
 
 	coord := auth.NewBilibiliQRLoginCoordinator(credService)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	sess, err := coord.GenerateQRCode(ctx)
+	requestCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	sess, err := coord.GenerateQRCode(requestCtx)
+	cancel()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "申请二维码失败: %v\n", err)
-		return
+		return fmt.Errorf("申请二维码失败: %w", err)
 	}
 
 	fmt.Println("已成功申请 Bilibili 扫码登录:")
 	fmt.Printf("  扫码链接: %s\n", sess.URL)
 	fmt.Println("  请使用 Bilibili 手机客户端扫描以下二维码：")
 	qrterminal.GenerateHalfBlock(sess.URL, qrterminal.L, os.Stdout)
-
-	ctxPoll, cancelPoll := context.WithCancel(context.Background())
-	defer cancelPoll()
-
-	go func() {
-		c := make(chan os.Signal, 1)
-		signal.Notify(c, os.Interrupt)
-		<-c
-		fmt.Println("\n检测到中断信号，正在取消...")
-		cancelPoll()
-	}()
 
 	fmt.Println("\n开始轮询扫码状态...")
 	ticker := time.NewTicker(3 * time.Second)
@@ -266,11 +273,10 @@ func handleBiliQR(args []string) {
 	lastState := auth.QRStateWaiting
 	for {
 		select {
-		case <-ctxPoll.Done():
-			fmt.Println("\n已退出登录流程。")
-			return
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-ticker.C:
-			res, err := coord.PollStatus(ctxPoll, sess.QRCodeKey)
+			res, err := coord.PollStatus(ctx, sess.QRCodeKey)
 			if err != nil {
 				fmt.Printf("\n轮询状态错误: %v", err)
 				continue
@@ -291,20 +297,18 @@ func handleBiliQR(args []string) {
 				} else {
 					fmt.Println("\n登录成功！凭证已保存。")
 				}
-				return
+				return nil
 			} else if res.State == auth.QRStateExpired {
-				fmt.Println("\n请重新运行命令申请新的二维码。")
-				return
+				return errors.New("二维码已过期，请重新运行命令")
 			} else if res.State == auth.QRStateFailed {
-				fmt.Println("\n扫码流程失败，请重试。")
-				return
+				return errors.New("扫码流程失败，请重试")
 			}
 		}
 	}
 }
 
-func handleDownload(args []string) {
-	fs := flag.NewFlagSet("download", flag.ExitOnError)
+func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.CredentialService) *extractor.Registry) error {
+	fs := flag.NewFlagSet("download", flag.ContinueOnError)
 	outputDir := fs.String("output", ".", "输出目录")
 	accountID := fs.String("account", "", "指定登录账号ID")
 	mediaIndex := fs.Int("media", 0, "多媒体帖子列表序号（从 1 开始）")
@@ -316,38 +320,32 @@ func handleDownload(args []string) {
 	audioOnly := fs.Bool("audio-only", false, "仅下载音频")
 	videoOnly := fs.Bool("video-only", false, "仅下载视频")
 	requireAuth := fs.Bool("require-auth", false, "必须使用登录账号")
-	_ = fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
-	if fs.NArg() < 1 {
-		fmt.Fprintln(os.Stderr, "错误: 请提供需要下载的链接")
-		return
+	if fs.NArg() != 1 {
+		return errors.New("请提供一个需要下载的链接")
+	}
+	if *audioOnly && *videoOnly {
+		return errors.New("不能同时选择仅音频和仅视频")
+	}
+	if *videoIdx < -1 || *audioIdx < -1 {
+		return errors.New("无效的音视频轨道序号")
 	}
 	targetURL := fs.Arg(0)
 
 	v := vault.NewDefaultVault()
 	credService, err := auth.NewCredentialService("", v)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "初始化凭证服务失败: %v\n", err)
-		return
+		return fmt.Errorf("初始化凭证服务失败: %w", err)
 	}
 
-	reg := getRegistry(credService)
+	reg := newRegistry(credService)
 	ext, err := reg.Find(targetURL)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "匹配站点解析器失败: %v\n", err)
-		return
+		return fmt.Errorf("匹配站点解析器失败: %w", err)
 	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	go func() {
-		c := make(chan os.Signal, 1)
-		signal.Notify(c, os.Interrupt)
-		<-c
-		fmt.Println("\n收到中断信号，取消下载...")
-		cancel()
-	}()
 
 	if ext.SiteID() == tiktok.SiteID {
 		targetURL = tiktok.CleanSource(targetURL)
@@ -372,8 +370,13 @@ func handleDownload(args []string) {
 		RequireAuth: *requireAuth,
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "解析失败: %v\n", err)
-		return
+		return fmt.Errorf("解析失败: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(*outputDir, 0755); err != nil {
+		return fmt.Errorf("创建输出目录失败: %w", err)
 	}
 
 	if media.SiteID == "twitter" {
@@ -384,8 +387,7 @@ func handleDownload(args []string) {
 			for i, item := range media.MediaItems {
 				fmt.Printf("%d: %s\n", i+1, item.Title)
 			}
-			fmt.Fprintln(os.Stderr, "请使用 -media 指定列表序号，或使用 /video/N 链接")
-			os.Exit(1)
+			return errors.New("请使用 -media 指定列表序号，或使用 /video/N 链接")
 		}
 		mode := "complete"
 		if *videoOnly {
@@ -396,60 +398,44 @@ func handleDownload(args []string) {
 		}
 		client := twitter.MediaClient(credService.GetAnonymousClient("twitter"))
 		client.Timeout = 0
-		if err := downloadCollectionItem(ctx, media.SiteID, client, media.MediaItems[*mediaIndex-1], *outputDir, mode, *audioFormat, *videoIdx, *videoKey, nil); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		return
+		return downloadCollectionItem(ctx, media.SiteID, client, media.MediaItems[*mediaIndex-1], *outputDir, mode, *audioFormat, *videoIdx, *videoKey, nil)
 	}
 	if media.SiteID == bluesky.SiteID || media.SiteID == instagram.SiteID || media.SiteID == tiktok.SiteID {
 		if *audioOnly || *videoOnly || *audioIdx != -1 || *audioKey != "" || *audioFormat != "original" {
-			fmt.Fprintln(os.Stderr, "该媒体集合仅支持下载完整资源")
-			os.Exit(1)
+			return errors.New("该媒体集合仅支持下载完整资源")
 		}
 		items := media.MediaItems
 		if *mediaIndex < 0 || (*mediaIndex == 0 && len(items) > 1 && (*videoKey != "" || *videoIdx != -1)) {
-			fmt.Fprintln(os.Stderr, "无效的媒体序号，指定规格时请使用 -media 选择单项")
-			os.Exit(1)
+			return errors.New("无效的媒体序号，指定规格时请使用 -media 选择单项")
 		}
 		if *mediaIndex > 0 {
 			if media.SiteID == tiktok.SiteID {
 				at := slices.IndexFunc(items, func(item extractor.MediaItem) bool { return item.Index == *mediaIndex })
 				if at == -1 {
-					fmt.Fprintln(os.Stderr, "所选媒体不可用")
-					os.Exit(1)
+					return errors.New("所选媒体不可用")
 				}
 				items = items[at : at+1]
 			} else {
 				if *mediaIndex > len(items) {
-					fmt.Fprintln(os.Stderr, "无效的媒体序号")
-					os.Exit(1)
+					return errors.New("无效的媒体序号")
 				}
 				items = items[*mediaIndex-1 : *mediaIndex]
 			}
 		}
-		failed := false
-		for _, item := range items {
+		return downloadBatch(ctx, len(items), func(i int) error {
+			item := items[i]
 			if err := downloadCollectionItem(ctx, media.SiteID, nil, item, *outputDir, "complete", "", *videoIdx, *videoKey, download); err != nil {
-				fmt.Fprintf(os.Stderr, "媒体 %d：%v\n", item.Index, err)
-				failed = true
-				if ctx.Err() != nil {
-					break
-				}
+				return fmt.Errorf("媒体 %d：%w", item.Index, err)
 			}
-		}
-		if failed {
-			os.Exit(1)
-		}
-		return
+			return nil
+		})
 	}
 
 	var client *http.Client
 	if media.UsedAccountID != "" {
 		client, err = credService.GetClient(media.SiteID, media.UsedAccountID)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "获取凭证客户端失败: %v\n", err)
-			return
+			return fmt.Errorf("获取凭证客户端失败: %w", err)
 		}
 		fmt.Printf("使用账号 %s 登录态下载\n", media.UsedAccountID)
 	} else {
@@ -468,33 +454,24 @@ func handleDownload(args []string) {
 	// LOFTER 图片下载逻辑
 	if len(media.Images) > 0 && len(media.VideoStreams) == 0 && len(media.AudioStreams) == 0 {
 		fmt.Printf("发现 %d 张图片，准备下载...\n", len(media.Images))
-		for _, img := range media.Images {
+		work, err := os.MkdirTemp("", "mfetch-cli-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(work)
+		return downloadBatch(ctx, len(media.Images), func(i int) error {
+			img := media.Images[i]
 			filename := fmt.Sprintf("%s_%s", media.ID, img.Filename)
 			if img.Filename == "" {
 				filename = fmt.Sprintf("%s_%03d.jpg", media.ID, img.Index)
 			}
-			opts := downloader.DownloadOptions{
-				OutputDir: *outputDir,
-				Filename:  filename,
-			}
-			fmt.Printf("下载图片 %s ... ", filename)
-			var err error
-			_, err = d.Download(ctx, nil, img.URL, opts)
-			if err != nil && len(img.BackupURLs) > 0 {
-				for _, backupURL := range img.BackupURLs {
-					_, err = d.Download(ctx, nil, backupURL, opts)
-					if err == nil {
-						break
-					}
-				}
-			}
+			opts := downloader.DownloadOptions{OutputDir: work, Filename: filename}
+			path, err := downloadWithBackup(ctx, d, img.URL, img.BackupURLs, opts)
 			if err != nil {
-				fmt.Printf("失败: %v\n", err)
-			} else {
-				fmt.Println("成功")
+				return fmt.Errorf("图片 %d 下载失败: %w", img.Index, err)
 			}
-		}
-		return
+			return publishDownload(ctx, path, *outputDir, filepath.Base(path))
+		})
 	}
 
 	// 视频/音频选择逻辑
@@ -510,8 +487,7 @@ func handleDownload(args []string) {
 			}
 		}
 		if found < 0 {
-			fmt.Fprintf(os.Stderr, "未找到指定视频轨道 key=%s\n", *videoKey)
-			os.Exit(1)
+			return fmt.Errorf("未找到指定视频轨道 key=%s", *videoKey)
 		}
 		vIdx = found
 	}
@@ -524,8 +500,7 @@ func handleDownload(args []string) {
 			}
 		}
 		if found < 0 {
-			fmt.Fprintf(os.Stderr, "未找到指定音频轨道 key=%s\n", *audioKey)
-			os.Exit(1)
+			return fmt.Errorf("未找到指定音频轨道 key=%s", *audioKey)
 		}
 		aIdx = found
 	}
@@ -536,12 +511,9 @@ func handleDownload(args []string) {
 			fmt.Printf("  [%d] %s (codec=%s)\n", i, vs.QualityLabel, vs.Codec)
 		}
 		fmt.Print("请选择视频流序号 (直接回车默认 0, 输入 -1 放弃): ")
-		var input string
-		fmt.Scanln(&input)
-		if input == "" {
-			vIdx = 0
-		} else {
-			vIdx, _ = strconv.Atoi(input)
+		vIdx, err = readTrackIndex(ctx)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -551,12 +523,9 @@ func handleDownload(args []string) {
 			fmt.Printf("  [%d] %s (codec=%s)\n", i, as.Quality, as.Codec)
 		}
 		fmt.Print("请选择音轨序号 (直接回车默认 0, 输入 -1 放弃): ")
-		var input string
-		fmt.Scanln(&input)
-		if input == "" {
-			aIdx = 0
-		} else {
-			aIdx, _ = strconv.Atoi(input)
+		aIdx, err = readTrackIndex(ctx)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -567,157 +536,121 @@ func handleDownload(args []string) {
 
 	title := downloader.SanitizeFilename(media.Title)
 	if title == "media_download" {
-		title = media.ID
+		title = downloader.SanitizeFilename(media.ID)
 	}
+	if !*audioOnly && vIdx >= len(media.VideoStreams) || !*videoOnly && aIdx >= len(media.AudioStreams) {
+		return errors.New("所选音视频轨道不存在")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	work, err := os.MkdirTemp("", "mfetch-cli-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
 
 	if !*audioOnly && vIdx >= 0 && vIdx < len(media.VideoStreams) {
 		vs := media.VideoStreams[vIdx]
 		selectedVideo = &vs
 		opts := downloader.DownloadOptions{
-			OutputDir:    *outputDir,
-			Filename:     fmt.Sprintf("%s.video.tmp", title),
+			OutputDir:    work,
+			Filename:     "video.tmp",
 			Headers:      vs.Headers,
 			ChunkSize:    vs.ChunkSize,
 			ExpectedSize: vs.Size,
-			OnProgress: func(downloaded, total int64) {
-			},
 		}
 		fmt.Printf("正在下载视频: %s (codec=%s)\n", vs.QualityLabel, vs.Codec)
 
-		var err error
-		downloadedVideo, err = d.Download(ctx, nil, vs.URL, opts)
+		downloadedVideo, err = downloadWithBackup(ctx, d, vs.URL, vs.BackupURLs, opts)
 		if err != nil {
-			if len(vs.BackupURLs) > 0 {
-				fmt.Printf("视频主链接下载失败: %v, 尝试备用链接...\n", err)
-				for _, backupURL := range vs.BackupURLs {
-					downloadedVideo, err = d.Download(ctx, nil, backupURL, opts)
-					if err == nil {
-						break
-					}
-				}
-			}
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "视频下载失败: %v\n", err)
-				os.Exit(1)
-			}
+			return fmt.Errorf("视频下载失败: %w", err)
 		}
 	}
 
 	if !*videoOnly && aIdx >= 0 && aIdx < len(media.AudioStreams) {
 		as := media.AudioStreams[aIdx]
 		selectedAudio = &as
-		ext := ".source.tmp"
 		opts := downloader.DownloadOptions{
-			OutputDir:    *outputDir,
-			Filename:     fmt.Sprintf("%s.audio%s", title, ext),
+			OutputDir:    work,
+			Filename:     "audio.tmp",
 			Headers:      as.Headers,
 			ChunkSize:    as.ChunkSize,
 			ExpectedSize: as.Size,
 		}
-		if !*audioOnly && downloadedVideo != "" {
-			opts.Filename = fmt.Sprintf("%s.audio.tmp", title)
-		}
-
 		fmt.Printf("正在下载音轨: %s (codec=%s)\n", as.Quality, as.Codec)
-		var err error
-		downloadedAudio, err = d.Download(ctx, nil, as.URL, opts)
+		downloadedAudio, err = downloadWithBackup(ctx, d, as.URL, as.BackupURLs, opts)
 		if err != nil {
-			if len(as.BackupURLs) > 0 {
-				fmt.Printf("音频主链接下载失败: %v, 尝试备用链接...\n", err)
-				for _, backupURL := range as.BackupURLs {
-					downloadedAudio, err = d.Download(ctx, nil, backupURL, opts)
-					if err == nil {
-						break
-					}
-				}
-			}
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "音频下载失败: %v\n", err)
-				os.Exit(1)
-			}
+			return fmt.Errorf("音频下载失败: %w", err)
 		}
 	}
 
 	if downloadedVideo != "" && downloadedAudio != "" {
 		fmt.Println("正在合并音视频...")
-		ffmpegPath, err := downloader.FindFFmpeg()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "合并失败: 未找到 FFmpeg (请配置环境变量或将其放置于系统目录中): %v\n", err)
-			os.Exit(1)
-		}
 		container, err := downloader.ResolveVideoContainerFromFiles(ctx, selectedVideo.Codec, selectedAudio.Codec, downloadedVideo, downloadedAudio)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "容器决策失败: %v\n", err)
-			os.Exit(1)
+			return fmt.Errorf("容器决策失败: %w", err)
 		}
-		finalOut := filepath.Join(*outputDir, fmt.Sprintf("%s.%s", title, container))
-		err = downloader.MuxVideoAudio(ctx, ffmpegPath, downloadedVideo, downloadedAudio, finalOut)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "合并失败: %v\n", err)
-			os.Exit(1)
-		} else {
-			fmt.Printf("合并完成: %s\n", finalOut)
-			os.Remove(downloadedVideo)
-			os.Remove(downloadedAudio)
+		staged := filepath.Join(work, "output."+container)
+		if err := downloader.MuxVideoAudio(ctx, "", downloadedVideo, downloadedAudio, staged); err != nil {
+			return fmt.Errorf("合并失败: %w", err)
 		}
-	} else if downloadedVideo != "" {
-		container, err := downloader.ResolveVideoContainerFromFiles(ctx, selectedVideo.Codec, "", downloadedVideo, "")
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "容器决策失败: %v\n", err)
-			os.Exit(1)
+		return publishDownload(ctx, staged, *outputDir, title+"."+container)
+	}
+
+	input, format := downloadedAudio, *audioFormat
+	switch {
+	case downloadedVideo != "":
+		input = downloadedVideo
+		format, err = downloader.ResolveVideoContainerFromFiles(ctx, selectedVideo.Codec, "", input, "")
+	case downloadedAudio == "":
+		return errors.New("未选择任何可下载轨道")
+	case format == "original":
+		format, err = downloader.OriginalAudioFormat(ctx, input)
+	}
+	if err != nil {
+		return fmt.Errorf("容器决策失败: %w", err)
+	}
+	staged, err := downloader.PrepareSingleTrack(ctx, input, filepath.Join(work, "output."+format), format, func(stage string) { fmt.Println(stage) })
+	if err != nil {
+		return err
+	}
+	return publishDownload(ctx, staged, *outputDir, title+"."+format)
+}
+
+// readTrackIndex 在等待控制台输入时也能响应中断。
+func readTrackIndex(ctx context.Context) (int, error) {
+	line := make(chan string, 1)
+	go func() {
+		var input string
+		fmt.Scanln(&input)
+		line <- input
+	}()
+	select {
+	case <-ctx.Done():
+		return -1, ctx.Err()
+	case input := <-line:
+		if input == "" {
+			return 0, nil
 		}
-		finalOut := filepath.Join(*outputDir, fmt.Sprintf("%s.%s", title, container))
-		work, err := os.MkdirTemp(*outputDir, ".video-output-")
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+		index, err := strconv.Atoi(input)
+		if err != nil || index < -1 {
+			return -1, errors.New("无效的音视频轨道序号")
 		}
-		defer os.RemoveAll(work)
-		prepared, err := downloader.PrepareSingleTrack(ctx, downloadedVideo, filepath.Join(work, "output."+container), container, func(stage string) { fmt.Println(stage) })
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		if err := fsutil.PublishFile(prepared, finalOut, fsutil.StrategyCreateNew); err != nil {
-			fmt.Fprintf(os.Stderr, "文件发布失败: %v\n", err)
-			os.Exit(1)
-		} else {
-			os.Remove(downloadedVideo)
-			fmt.Printf("下载完成: %s\n", finalOut)
-		}
-	} else if downloadedAudio != "" {
-		format := *audioFormat
-		var err error
-		if format == "original" {
-			format, err = downloader.OriginalAudioFormat(ctx, downloadedAudio)
-		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return
-		}
-		work, err := os.MkdirTemp(*outputDir, ".audio-output-")
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return
-		}
-		defer os.RemoveAll(work)
-		staged, err := downloader.PrepareSingleTrack(ctx, downloadedAudio, filepath.Join(work, "output."+format), format, func(stage string) { fmt.Println(stage) })
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return
-		}
-		final := filepath.Join(*outputDir, title+"."+format)
-		if err = fsutil.PublishFile(staged, final, fsutil.StrategyCreateNew); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return
-		}
-		os.Remove(downloadedAudio)
-		fmt.Printf("下载完成: %s\n", final)
-	} else {
-		fmt.Println("未下载任何内容。")
+		return index, nil
 	}
 }
 
-var _ = json.Marshal
-var _ = downloader.New
-var _ = strings.TrimSpace
+func downloadWithBackup(ctx context.Context, d *downloader.Downloader, url string, backups []string, opts downloader.DownloadOptions) (string, error) {
+	path, err := d.Download(ctx, nil, url, opts)
+	for _, backup := range backups {
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+		path, err = d.Download(ctx, nil, backup, opts)
+	}
+	if err != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return path, err
+}

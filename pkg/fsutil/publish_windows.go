@@ -21,7 +21,7 @@ func publishNoOverwrite(tempPath, finalPath string) error {
 	// MoveFileEx without MOVEFILE_REPLACE_EXISTING
 	err = windows.MoveFileEx(from, to, 0)
 	if err != nil {
-		if err == windows.ERROR_ALREADY_EXISTS {
+		if err == windows.ERROR_ALREADY_EXISTS || err == windows.ERROR_FILE_EXISTS {
 			return ErrFileExists
 		}
 		return &os.LinkError{Op: "rename", Old: tempPath, New: finalPath, Err: err}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -32,15 +33,10 @@ func downloadCollectionItem(ctx context.Context, site string, client *http.Clien
 		return fmt.Errorf("所选媒体规格不可用")
 	}
 	f := streams[index]
-	if !f.HasAudio {
-		if mode == "audio" {
-			return fmt.Errorf("此资源没有音轨")
-		}
+	if !f.HasAudio && mode == "audio" {
+		return fmt.Errorf("此资源没有音轨")
 	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	work, err := os.MkdirTemp(dir, ".mfetch-media-*")
+	work, err := os.MkdirTemp("", "mfetch-media-*")
 	if err != nil {
 		return err
 	}
@@ -83,24 +79,55 @@ func downloadCollectionItem(ctx context.Context, site string, client *http.Clien
 			}
 		}
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
 	title := downloader.SanitizeFilename(media.Title)
-	for n := 0; n < 1000; n++ {
-		name := title
-		if n > 0 {
-			name = fmt.Sprintf("%s (%d)", title, n)
-		}
-		out := filepath.Join(dir, name+"."+format)
-		if _, err := os.Lstat(out); err == nil {
-			continue
-		}
-		if err := fsutil.PublishFile(path, out, fsutil.StrategyNoOverwrite); err != nil {
-			return err
-		}
-		fmt.Println("下载完成:", out)
-		return nil
+	return publishDownload(ctx, path, dir, title+"."+format)
+}
+
+func publishDownload(ctx context.Context, src, dir, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return fmt.Errorf("无法为文件分配可用名称")
+	if !filepath.IsLocal(name) || filepath.Base(name) != name {
+		return errors.New("无效的媒体文件名")
+	}
+	final, err := fsutil.PublishUnique(ctx, src, filepath.Join(dir, name))
+	if err != nil {
+		return fmt.Errorf("文件发布失败: %w", err)
+	}
+	fmt.Println("下载完成:", final)
+	return nil
+}
+
+// downloadBatch 按原顺序执行，保留已经发布的文件，并报告单项失败及取消。
+func downloadBatch(ctx context.Context, total int, downloadItem func(int) error) error {
+	if total == 0 {
+		return errors.New("没有可下载的媒体")
+	}
+	succeeded, failed := 0, 0
+	for i := range total {
+		if ctx.Err() != nil {
+			break
+		}
+		err := downloadItem(i)
+		if err == nil {
+			succeeded++
+		} else if ctx.Err() != nil {
+			break
+		} else {
+			failed++
+			fmt.Fprintln(os.Stderr, err)
+		}
+	}
+	fmt.Printf("下载结果：成功 %d 项，失败 %d 项", succeeded, failed)
+	if pending := total - succeeded - failed; pending > 0 {
+		fmt.Printf("，未完成 %d 项", pending)
+	}
+	fmt.Println()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if failed > 0 {
+		return errors.New("存在下载失败的项目")
+	}
+	return nil
 }
