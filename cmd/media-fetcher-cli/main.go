@@ -19,6 +19,7 @@ import (
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bilibili"
+	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/core/extractor/youtube"
@@ -80,6 +81,7 @@ func getRegistry(credService *auth.CredentialService) *extractor.Registry {
 	reg.Register(bilibili.New(credService))
 	reg.Register(youtube.New())
 	reg.Register(twitter.New(credService))
+	reg.Register(bluesky.New())
 	reg.Register(lofter.New(credService))
 	return reg
 }
@@ -135,8 +137,8 @@ func handleExtract(args []string) {
 	for i, item := range media.MediaItems {
 		fmt.Printf("  媒体 [%d] %s（ID %s，%s）\n", i+1, item.Title, item.ID, item.Type)
 		for j, f := range item.ProgressiveStreams {
-			fmt.Printf("    MP4 [%d] %s %dx%d (%s，音轨 %t，%d 字节，key=%s)\n",
-				j, f.QualityLabel, f.Width, f.Height, f.Codec, f.HasAudio, f.Size, f.StreamKey)
+			fmt.Printf("    %s [%d] %s %dx%d（%d 字节，key=%s）\n",
+				strings.ToUpper(f.Container), j, f.QualityLabel, f.Width, f.Height, f.Size, f.StreamKey)
 		}
 	}
 
@@ -291,7 +293,7 @@ func handleDownload(args []string) {
 	fs := flag.NewFlagSet("download", flag.ExitOnError)
 	outputDir := fs.String("output", ".", "输出目录")
 	accountID := fs.String("account", "", "指定登录账号ID")
-	mediaIndex := fs.Int("media", 0, "X 多媒体帖选择列表序号（从 1 开始）")
+	mediaIndex := fs.Int("media", 0, "多媒体帖子列表序号（从 1 开始）")
 	videoIdx := fs.Int("video", -1, "选择视频流序号")
 	videoKey := fs.String("video-key", "", "按平台轨道键精确选择视频流")
 	audioIdx := fs.Int("audio", -1, "选择音频流序号")
@@ -361,8 +363,38 @@ func handleDownload(args []string) {
 		if *audioOnly {
 			mode = "audio"
 		}
-		if err := downloadTwitter(ctx, twitter.MediaClient(credService.GetAnonymousClient("twitter")), media.MediaItems[*mediaIndex-1], *outputDir, mode, *audioFormat, *videoIdx, *videoKey); err != nil {
+		client := twitter.MediaClient(credService.GetAnonymousClient("twitter"))
+		client.Timeout = 0
+		if err := downloadCollectionItem(ctx, media.SiteID, client, media.MediaItems[*mediaIndex-1], *outputDir, mode, *audioFormat, *videoIdx, *videoKey); err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if media.SiteID == bluesky.SiteID {
+		if *audioOnly || *videoOnly || *audioIdx != -1 || *audioKey != "" || *audioFormat != "original" {
+			fmt.Fprintln(os.Stderr, "Bluesky 媒体按源格式保存")
+			os.Exit(1)
+		}
+		items := media.MediaItems
+		if *mediaIndex < 0 || *mediaIndex > len(items) || (*mediaIndex == 0 && len(items) > 1 && (*videoKey != "" || *videoIdx != -1)) {
+			fmt.Fprintln(os.Stderr, "无效的媒体序号，指定规格时请使用 -media 选择单项")
+			os.Exit(1)
+		}
+		if *mediaIndex > 0 {
+			items = items[*mediaIndex-1 : *mediaIndex]
+		}
+		failed := false
+		for _, item := range items {
+			if err := downloadCollectionItem(ctx, media.SiteID, nil, item, *outputDir, "complete", "", *videoIdx, *videoKey); err != nil {
+				fmt.Fprintf(os.Stderr, "媒体 %d：%v\n", item.Index, err)
+				failed = true
+				if ctx.Err() != nil {
+					break
+				}
+			}
+		}
+		if failed {
 			os.Exit(1)
 		}
 		return

@@ -9,10 +9,11 @@ import (
 
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
+	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/pkg/fsutil"
 )
 
-func downloadTwitter(ctx context.Context, client *http.Client, media extractor.MediaItem, dir, mode, audioFormat string, index int, key string) error {
+func downloadCollectionItem(ctx context.Context, site string, client *http.Client, media extractor.MediaItem, dir, mode, audioFormat string, index int, key string) error {
 	streams := media.ProgressiveStreams
 	if key != "" {
 		index = -1
@@ -26,7 +27,7 @@ func downloadTwitter(ctx context.Context, client *http.Client, media extractor.M
 		index = 0
 	}
 	if index < 0 || index >= len(streams) {
-		return fmt.Errorf("所选直连 MP4 不可用")
+		return fmt.Errorf("所选媒体规格不可用")
 	}
 	f := streams[index]
 	if !f.HasAudio {
@@ -34,25 +35,40 @@ func downloadTwitter(ctx context.Context, client *http.Client, media extractor.M
 			return fmt.Errorf("此资源没有音轨")
 		}
 	}
-	client.Timeout = 0
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	work, err := os.MkdirTemp(dir, ".mfetch-x-*")
+	work, err := os.MkdirTemp(dir, ".mfetch-media-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(work)
-	path, err := downloader.New(client).Download(ctx, nil, f.URL, downloader.DownloadOptions{OutputDir: work, Filename: "source.mp4", Headers: f.Headers, ExpectedSize: f.Size, ChunkSize: f.ChunkSize})
+	options := downloader.DownloadOptions{OutputDir: work, Filename: "source.mp4", Headers: f.Headers, ExpectedSize: f.Size, ChunkSize: f.ChunkSize}
+	if site == bluesky.SiteID {
+		options.Filename = "source"
+		options.MaxBytes = bluesky.DownloadLimit(f)
+		client = bluesky.DownloadClient(f)
+	}
+	path, err := downloader.New(client).Download(ctx, nil, f.URL, options)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("X 直连媒体下载失败，请检查网络或重新解析")
+		if site == bluesky.SiteID {
+			return fmt.Errorf("Bluesky 直连媒体下载失败：%w", err)
+		}
+		return fmt.Errorf("直连媒体下载失败，请检查网络或重新解析")
 	}
-	path, format, err := downloader.PrepareProgressiveMP4(ctx, path, work, mode, audioFormat, f.HasAudio, func(stage string) { fmt.Println(stage) })
-	if err != nil {
-		return err
+	format := f.Container
+	if site == bluesky.SiteID {
+		if err := bluesky.ValidateFile(ctx, path, f); err != nil {
+			return err
+		}
+	} else {
+		path, format, err = downloader.PrepareProgressiveMP4(ctx, path, work, mode, audioFormat, f.HasAudio, func(stage string) { fmt.Println(stage) })
+		if err != nil {
+			return err
+		}
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()

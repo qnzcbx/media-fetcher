@@ -69,6 +69,7 @@ type DownloadOptions struct {
 	RangeEnd     int64
 	ChunkSize    int64         // >0 且未显式 EnableRange 时启用顺序 Range 分块下载
 	ExpectedSize int64         // 轨道声明的已知总大小（可选，<=0 时自动探测）
+	MaxBytes     int64         // 整文件下载的大小上限（可选，<=0 时不限制）
 	MaxRetries   int           // 分块模式下单块瞬时错误最大重试次数（<=0 默认 3）
 	RetryDelay   time.Duration // 分块重试基础退避时长（<=0 默认 500ms）
 	OnProgress   ProgressCallback
@@ -247,6 +248,9 @@ func (d *Downloader) downloadSingle(ctx context.Context, client *http.Client, me
 			expectedLen = resp.ContentLength
 		}
 	}
+	if opts.MaxBytes > 0 && expectedLen > opts.MaxBytes {
+		return "", fmt.Errorf("%w: 文件超过允许大小", ErrIncompleteDownload)
+	}
 
 	// 独占临时文件：包含 PID 与纳秒时间戳，使用 O_EXCL 打开，避免并发同名任务相互踩踏覆写
 	partPath := fmt.Sprintf("%s.part.%d.%d", finalPath, os.Getpid(), time.Now().UnixNano())
@@ -275,6 +279,9 @@ func (d *Downloader) downloadSingle(ctx context.Context, client *http.Client, me
 
 		n, rErr := resp.Body.Read(buf)
 		if n > 0 {
+			if opts.MaxBytes > 0 && downloaded+int64(n) > opts.MaxBytes {
+				return "", fmt.Errorf("%w: 文件超过允许大小", ErrIncompleteDownload)
+			}
 			if _, wErr := file.Write(buf[:n]); wErr != nil {
 				return "", fmt.Errorf("downloader: 写入磁盘失败: %w", wErr)
 			}

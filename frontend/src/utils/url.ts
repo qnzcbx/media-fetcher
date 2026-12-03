@@ -3,13 +3,39 @@ const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const BILIBILI_VIDEO_RE = /^\/video\/BV[0-9A-Za-z]+(?:\/)?$/i;
 const BILIBILI_BANGUMI_RE = /^\/bangumi\/play\/(?:ep|ss)\d+(?:\/)?$/i;
 const LOFTER_POST_RE = /^\/post\/[^/?#]+(?:\/)?$/i;
-const URL_TOKEN_RE = /https?:\/\/[^\s<>"'，。！？；【】（）]+/g;
+const URL_TOKEN_RE = /(?:https?|at):\/\/[^\s<>"'，。！？；【】（）]+/g;
+const BLUESKY_POST_RE = /^\/profile\/([^/]+)\/post\/([A-Za-z0-9._~:-]{1,512})\/?$/;
+const BLUESKY_AT_RE = /^at:\/\/([^/]+)\/app\.bsky\.feed\.post\/([^/]+)$/;
+const BLUESKY_HANDLE_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+const blueskyPostURL = (raw: string): string => {
+  raw = raw.trim();
+  const at = BLUESKY_AT_RE.exec(raw);
+  try {
+    const url = new URL(at ? `https://bsky.app/profile/${at[1]}/post/${at[2]}` : raw);
+    if (url.protocol !== "https:" || url.host !== "bsky.app" || url.username || url.password) return "";
+    if (at && (url.search || url.hash)) return "";
+    const post = BLUESKY_POST_RE.exec(decodeURIComponent(url.pathname));
+    if (!post || post[2] === "." || post[2] === "..") return "";
+    const actor = post[1]!;
+    const validDomain = (domain: string) =>
+      domain.length <= 253 && BLUESKY_HANDLE_RE.test(domain) && !domain.endsWith(".arpa");
+    const did = /^did:plc:[a-z2-7]{24}$/.test(actor) || actor.startsWith("did:web:") && validDomain(actor.slice(8));
+    const handle = actor.toLowerCase();
+    if (!did && !validDomain(handle)) return "";
+    return `https://bsky.app/profile/${did ? actor : handle}/post/${post[2]}`;
+  } catch {
+    return "";
+  }
+};
 
 export const extractSupportedURL = (text: string): string => {
   const links = text.match(URL_TOKEN_RE) ?? [];
   for (const link of links) {
     const candidate = link.replace(/[\]）)]+$/, "");
-    if (getSiteIdFromURL(candidate)) return new URL(candidate).href;
+    const siteId = getSiteIdFromURL(candidate);
+    if (siteId === "bluesky") return blueskyPostURL(candidate);
+    if (siteId) return new URL(candidate).href;
   }
   return "";
 };
@@ -18,6 +44,7 @@ export const extractSupportedURL = (text: string): string => {
 export const cleanSupportedURL = (rawUrl: string): string => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return "";
+  if (siteId === "bluesky") return blueskyPostURL(rawUrl);
   try {
     const parsed = new URL(rawUrl);
     const host = parsed.hostname.toLowerCase();
@@ -46,6 +73,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
 export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return false;
+  if (siteId === "bluesky") return true;
   try {
     const parsed = new URL(rawUrl);
     if (siteId === "youtube" || siteId === "twitter") return true;
@@ -77,6 +105,7 @@ export const extractSingleSupportedURL = (text: string): string => {
 };
 
 export const getSiteIdFromURL = (url: string): string => {
+  if (blueskyPostURL(url.trim())) return "bluesky";
   try {
     const parsed = new URL(url);
     const { hostname, protocol, username, password, pathname, searchParams } = parsed;

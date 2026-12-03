@@ -6,7 +6,7 @@ from playwright.sync_api import expect, sync_playwright
 MOCK = """
 const base = 'https://x.com/i/status/100';
 const variant = (id, quality, width, height, size, size_estimate) =>
-  ({id: 0, stream_key: `100:${id}:${quality}`, codec: 'h264', quality_label: quality, width, height, size, size_estimate});
+  ({id: 0, stream_key: `100:${id}:${quality}`, codec: 'h264', container: 'mp4', quality_label: quality, width, height, size, size_estimate});
 const item = (id, index, streams, type = 'video') =>
   ({id, index, postId: '100', type, title: `媒体 ${index}`, coverUrl: '', durationSeconds: 12, sourceUrl: base, progressiveStreams: streams});
 const first = item('200', 1, [variant('200', '1080p60', 1920, 1080, 100 * 1048576), variant('200', '360p', 640, 360, 1024)]);
@@ -32,6 +32,20 @@ export const DesktopService = {
   extract: async (url, account) => {
     if (account) throw Error('X 只能匿名解析');
     const host = new URL(url).hostname;
+    if (host === 'bsky.app') {
+      const postId = 'at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/realkey';
+      const image = (index) => ({
+        id: 'photo-' + index, index, postId, type: 'image', title: '图 ' + index, coverUrl: '',
+        durationSeconds: 0, sourceUrl: url, progressiveStreams: [
+          {id: index, stream_key: 'blob-' + index, quality_label: '原始规格', container: 'png', size: index * 1024, width: 480, height: 360},
+        ],
+      });
+      const mediaItems = url.endsWith('/video') ? [{...first, postId, sourceUrl: url,
+        progressiveStreams: [first.progressiveStreams[0]]}] :
+        url.endsWith('/single') ? [image(1)] : [image(1), image(2), image(3)];
+      return {siteId: 'bluesky', id: postId, title: '公开帖子', coverUrl: '', sourceUrl: url, usedAccountId: '',
+        mediaItems, unavailableMedia: 0, videoStreams: [], audioStreams: [], images: []};
+    }
     if (host === 'www.bilibili.com' || host === 'www.youtube.com') {
       const video = (id, label, size, codec = 'avc1') => ({id, codec, quality_label: label,
         width: 1920, height: 1080, bandwidth: 1000, size: size * 1048576, container: 'mp4'});
@@ -127,7 +141,8 @@ with sync_playwright() as playwright:
 
     page.evaluate("window.rejectDownload = true")
     animated = open_post("101")
-    expect(animated.get_by_text("GIF 动图 · 00:12 · MP4")).to_be_visible()
+    expect(animated.get_by_text("GIF 动图 · MP4")).to_be_visible()
+    expect(animated.locator(".duration-badge").first).to_have_text("00:12")
     expect(animated.get_by_role("alert")).to_contain_text("下载位置不可用，请重试")
     expect(animated.get_by_role("button", name="下载动图")).to_be_enabled()
     expect(animated.get_by_role("combobox")).to_have_count(0)
@@ -212,5 +227,33 @@ with sync_playwright() as playwright:
     page.evaluate("window.acceptDownload()")
     expect(page.locator(f'[data-download-card-id="{request["TaskID"]}-202"]')).to_be_visible()
     assert page.evaluate("window.downloadRequests.length === 1 && !window.pickerAppeared")
+
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    single_image = open_link("https://bsky.app/profile/bsky.app/post/single")
+    expect(single_image.get_by_role("button", name="下载图片")).to_be_enabled()
+    expect(single_image.get_by_text("PNG · 480 × 360")).to_be_visible()
+    single_image.get_by_role("button", name="关闭").click()
+    video = open_link("https://bsky.app/profile/bsky.app/post/video")
+    expect(video.get_by_role("button", name="下载视频")).to_be_enabled()
+    expect(video.locator(".duration-badge")).to_have_text("00:12")
+    expect(video.get_by_role("combobox")).to_have_count(0)
+    expect(video.get_by_role("button", name="仅音频")).to_have_count(0)
+    video.get_by_role("button", name="关闭").click()
+    bluesky = open_link("https://bsky.app/profile/bsky.app/post/many?ref=share")
+    expect(bluesky.locator(".size-badge")).to_have_text(["1 KB", "2 KB", "3 KB"])
+    select_all = bluesky.get_by_role("checkbox", name="全选")
+    expect(select_all).to_be_checked()
+    select_all.click()
+    expect(bluesky.get_by_role("button", name="下载所选资源（0）")).to_be_disabled()
+    select_all.click()
+    bluesky.get_by_role("button", name="图片 2", exact=True).click()
+    bluesky.get_by_role("button", name="下载所选资源（2）").click()
+    page.wait_for_function("window.downloadRequests?.length === 1")
+    request = page.evaluate("window.lastDownload")
+    assert request["TwitterMedia"] == [] and request["SelectedImage"] == []
+    assert [item["MediaID"] for item in request["MediaSelections"]] == ["photo-1", "photo-3"]
+    assert [item["StreamKey"] for item in request["MediaSelections"]] == ["blob-1", "blob-3"]
+    expect(page.locator("[data-download-card-id]")).to_have_count(2)
     browser.close()
-    print("X 快捷下载、回退、任务占用与资源弹窗定向测试通过")
+    print("Bluesky 资源弹窗与批量选择、X 快捷下载回归通过")

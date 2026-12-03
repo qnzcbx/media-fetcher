@@ -79,7 +79,7 @@ type MediaItem struct {
 	CoverURL           string        `json:"coverUrl"`
 	DurationSeconds    float64       `json:"durationSeconds"`
 	SourceURL          string        `json:"sourceUrl"`
-	ProgressiveStreams []VideoStream `json:"progressiveStreams"`
+	ProgressiveStreams []VideoStream `json:"progressiveStreams"` // 独立下载规格，包含图片原文件
 }
 
 // MediaInfo 统一且结构化地承载自各站点解析出的媒体资源元数据与流描述符。

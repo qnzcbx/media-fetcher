@@ -85,7 +85,9 @@ export function createDownloads(api = downloadAPI) {
     ).join("");
     const createdAt = new Date().toISOString();
     const taskCards = seeds.map((seed, index) => {
-      const selected = params.TwitterMedia?.[index];
+      const twitter = params.TwitterMedia?.[index];
+      const item = params.MediaSelections?.[index];
+      const selected = twitter ?? item;
       const itemId = selected?.MediaID ?? (seed.kind === "image" ? seed.resourceId : "media");
       return {
         ...seed,
@@ -101,8 +103,9 @@ export function createDownloads(api = downloadAPI) {
         progress: undefined,
         retry: {
           ...params,
-          TwitterMedia: selected ? [selected] : [],
-          SelectedImage: seed.kind === "image" ? [seed.resourceId] : [],
+          TwitterMedia: twitter ? [twitter] : [],
+          MediaSelections: item ? [item] : [],
+          SelectedImage: !selected && seed.kind === "image" ? [seed.resourceId] : [],
         },
       };
     });
@@ -129,8 +132,9 @@ export function createDownloads(api = downloadAPI) {
     previews: Record<string, string>,
     onAccepted?: (card: GalleryCard) => void,
   ) => {
-    if (params.TwitterMedia?.length) {
-      const seeds = params.TwitterMedia.flatMap((selected) => {
+    const collection = params.TwitterMedia?.length ? params.TwitterMedia : params.MediaSelections;
+    if (collection?.length) {
+      const seeds = collection.flatMap((selected) => {
         const item = media.mediaItems?.find(
           (item) => item.postId === selected.PostID && item.id === selected.MediaID,
         );
@@ -143,14 +147,14 @@ export function createDownloads(api = downloadAPI) {
                 siteId: media.siteId,
                 title: item.title,
                 animated: item.type === "animated",
-                kind: "video",
+                kind: item.type === "image" || stream.container === "gif" ? "image" : "video",
                 resourceId: stream.id,
                 preview: previews[item.coverUrl],
               },
             ]
           : [];
       });
-      if (seeds.length !== params.TwitterMedia.length) return false;
+      if (seeds.length !== collection.length) return false;
       const accepted = await start(params, seeds);
       const firstCard = accepted?.[0];
       if (firstCard) onAccepted?.(firstCard);

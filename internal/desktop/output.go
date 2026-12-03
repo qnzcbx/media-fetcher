@@ -9,17 +9,23 @@ import (
 	"path/filepath"
 	"strings"
 
+	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/pkg/fsutil"
 )
 
 func validateDownload(p DownloadParams) error {
 	hasVideo := p.VideoID >= 0 || p.VideoKey != ""
 	hasAudio := p.AudioID >= 0 || p.AudioKey != ""
-	if len(p.TwitterMedia) > 0 {
+	if selected := p.collection(); len(selected) > 0 {
 		if p.Mode == "complete" && !hasVideo && !hasAudio && len(p.SelectedImage) == 0 && p.AccountID == "" && p.AudioFormat == "" {
-			return validateTwitterSelections(p.TwitterMedia)
+			if len(p.TwitterMedia) > 0 && len(p.MediaSelections) == 0 {
+				return validateMediaSelections(selected, "twitter")
+			}
+			if len(p.TwitterMedia) == 0 {
+				return validateMediaSelections(selected, bluesky.SiteID)
+			}
 		}
-		return errors.New("X 下载请求与所选资源不匹配")
+		return errors.New("下载请求与所选媒体不匹配")
 	}
 	switch p.Mode {
 	case "images":

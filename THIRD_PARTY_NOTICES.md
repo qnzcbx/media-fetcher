@@ -29,3 +29,5 @@ Media Fetcher Windows (amd64) 完整发布包在 `tools/` 目录随附以下独�
 | **Parisienne** (`Parisienne.ttf`) | Copyright (c) 2012 Brian J. Bonislawsky DBA Astigmatic (AOETI), with Reserved Font Name "Parisienne" | **SIL Open Font License 1.1** ([OFL-1.1](https://openfontlicense.org)) | 用于首页静态花体字标与 `@mfetch/creative-logo` 组件包 `handwriting` 作品（包内附完整 `LICENSE-OFL-1.1.txt`） |
 
 X 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/x.svg)，项目代码以 [CC0-1.0](https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md) 发布，图标保持原始 path 和 viewBox，颜色继承应用主题。商标权归相应权利人。
+
+Bluesky 蝴蝶标识取自 [Simple Icons](https://simpleicons.org/?q=bluesky)，使用相同的 CC0-1.0 项目许可，保留原始路径与 viewBox。浅色和深色主题使用 [Bluesky 品牌色板](https://bsky.social/about/support/branding)中的蓝色。商标权归 Bluesky Social PBC。

@@ -24,6 +24,7 @@ import (
 	"github.com/egoist/mygo"
 	_ "golang.org/x/image/webp"
 	"media-fetcher/core/downloader"
+	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/pkg/fsutil"
 )
@@ -121,6 +122,9 @@ var youtubeVideoIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 
 func cleanSource(raw string) string {
 	if cleaned := twitter.CleanSource(raw); cleaned != "" {
+		return cleaned
+	}
+	if cleaned := bluesky.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}
 	u, err := url.Parse(strings.TrimSpace(raw))

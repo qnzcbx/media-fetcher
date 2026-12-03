@@ -21,6 +21,7 @@ import (
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bilibili"
+	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/core/extractor/youtube"
@@ -101,6 +102,7 @@ func NewDesktopService() (*DesktopService, error) {
 	reg.Register(bilibili.New(credService))
 	reg.Register(youtube.New())
 	reg.Register(twitter.New(credService))
+	reg.Register(bluesky.New())
 	reg.Register(lofter.New(credService))
 
 	historyDir, err := historyDirectory()
@@ -206,6 +208,9 @@ func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (strin
 	if siteId == "twitter" && !twitter.IsCoverURL(imgUrl) {
 		return "", errors.New("X 封面地址不受支持")
 	}
+	if siteId == bluesky.SiteID && !bluesky.IsCoverURL(imgUrl) {
+		return "", errors.New("Bluesky 封面地址不受支持")
+	}
 	if val, ok := s.previewCache.Load(imgUrl); ok {
 		return val.(string), nil
 	}
@@ -240,7 +245,12 @@ func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (strin
 		req.Header.Set("Referer", "https://www.bilibili.com")
 	}
 
-	client := s.credService.GetAnonymousClient(siteId)
+	var client *http.Client
+	if siteId == bluesky.SiteID {
+		client = bluesky.PreviewClient()
+	} else {
+		client = s.credService.GetAnonymousClient(siteId)
+	}
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
@@ -272,6 +282,12 @@ func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (strin
 		return "", errors.New("预览图片过大")
 	}
 	contentType := resp.Header.Get("Content-Type")
+	if siteId == bluesky.SiteID {
+		contentType = http.DetectContentType(b)
+		if !strings.HasPrefix(contentType, "image/") {
+			return "", errors.New("无法识别 Bluesky 封面")
+		}
+	}
 	if contentType == "" {
 		contentType = "image/jpeg"
 	}
@@ -346,23 +362,31 @@ func (s *DesktopService) PollBiliQRCode(qrcodeKey string) (PollResult, error) {
 }
 
 type DownloadParams struct {
-	TwitterMedia  []TwitterSelection
-	Mode          string
-	AudioFormat   string
-	PreviewURLs   []string
-	CoverPreview  string
-	previews      map[string]string
-	snapshot      *extractor.MediaInfo
-	TaskID        string
-	URL           string
-	AccountID     string
-	OutputDir     string
-	VideoID       int
-	VideoCodec    string
-	VideoKey      string
-	AudioID       int
-	AudioKey      string
-	SelectedImage []int
+	TwitterMedia    []MediaSelection
+	MediaSelections []MediaSelection
+	Mode            string
+	AudioFormat     string
+	PreviewURLs     []string
+	CoverPreview    string
+	previews        map[string]string
+	snapshot        *extractor.MediaInfo
+	TaskID          string
+	URL             string
+	AccountID       string
+	OutputDir       string
+	VideoID         int
+	VideoCodec      string
+	VideoKey        string
+	AudioID         int
+	AudioKey        string
+	SelectedImage   []int
+}
+
+func (p DownloadParams) collection() []MediaSelection {
+	if len(p.TwitterMedia) > 0 {
+		return p.TwitterMedia
+	}
+	return p.MediaSelections
 }
 
 var ProgressEvent = mygo.NewEvent[ProgressInfo]("progress")
@@ -414,7 +438,8 @@ func (s *DesktopService) StartDownload(params DownloadParams) error {
 		s.downloadMu.Unlock()
 		return err
 	}
-	if (ext.SiteID() == "twitter") != (len(params.TwitterMedia) > 0) {
+	if (ext.SiteID() == "twitter") != (len(params.TwitterMedia) > 0) ||
+		(ext.SiteID() == bluesky.SiteID) != (len(params.MediaSelections) > 0) {
 		s.downloadMu.Unlock()
 		return errors.New("下载请求与平台不匹配")
 	}
@@ -433,8 +458,8 @@ func (s *DesktopService) StartDownload(params DownloadParams) error {
 		defer finish()
 		defer close(doneCh)
 		var err error
-		if len(params.TwitterMedia) > 0 {
-			err = s.doTwitterDownload(ctx, params, ext)
+		if len(params.collection()) > 0 {
+			err = s.doMediaCollectionDownload(ctx, params, ext)
 		} else {
 			err = s.doDownload(ctx, params)
 		}
@@ -885,9 +910,17 @@ func (s *DesktopService) completeDownload(ctx context.Context, params DownloadPa
 		record.FileIdentity = fileIdentity(info)
 	}
 	record.Format = strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
-	if kind != "image" {
+	if kind != "image" || animated {
 		if probe, err := downloader.ProbeMedia(ctx, path); err == nil {
 			record.DurationSeconds = probe.Seconds()
+			if media.SiteID == bluesky.SiteID && kind == "video" {
+				for _, track := range probe.Streams {
+					if track.Type == "video" {
+						record.Codec = track.Codec
+						break
+					}
+				}
+			}
 		}
 	}
 	cover := params.CoverPreview

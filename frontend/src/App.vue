@@ -8,7 +8,7 @@ import HomeCreativeLogo from "./components/home/HomeCreativeLogo.vue";
 import LinkInput from "./components/home/LinkInput.vue";
 import MediaParsingOverlay from "./components/home/MediaParsingOverlay.vue";
 import SupportedSites from "./components/home/SupportedSites.vue";
-import TwitterMediaGrid from "./components/media/TwitterMediaGrid.vue";
+import MediaCollectionGrid from "./components/media/MediaCollectionGrid.vue";
 import ResourcePicker from "./components/media/ResourcePicker.vue";
 import CredentialModal from "./components/credential/CredentialModal.vue";
 import BilibiliQRModal from "./components/credential/BilibiliQRModal.vue";
@@ -24,7 +24,7 @@ import {
   type LifecycleEvent,
   type MediaInfoResponse,
   type SafeAccount,
-  type TwitterSelection,
+  type MediaSelection,
 } from "./mygo";
 import { canUnlock, resolveParseTarget, useCredentials } from "./composables/useCredentials";
 import { useMediaParser } from "./composables/useMediaParser";
@@ -392,7 +392,7 @@ const applyResult = (url: string, media: MediaInfoResponse) => {
 };
 
 const twitterID = /^[1-9][0-9]{0,19}$/;
-const quickGifSelection = (media: MediaInfoResponse): TwitterSelection | undefined => {
+const quickGifSelection = (media: MediaInfoResponse): MediaSelection | undefined => {
   if (media.siteId !== "twitter" || media.unavailableMedia !== 0 || media.mediaItems?.length !== 1) return;
   const item = media.mediaItems[0];
   if (item.type !== "animated" || !twitterID.test(item.postId) || !twitterID.test(item.id)) return;
@@ -430,7 +430,7 @@ const handleParse = async () => {
       applyResult(target.url, res);
       const selection = !isDownloading.value && currentView.value === "home" && quickGifSelection(res);
       if (selection) {
-        await handleTwitterDownload([selection], card => {
+        await handleCollectionDownload([selection], card => {
           captured = { cardId: card.id, preview: previewMap.value[res.mediaItems[0].coverUrl] };
         });
       }
@@ -470,6 +470,7 @@ const handleStartDownload = async (mode: string, format: string) => {
   const params = {
     URL: url,
     TwitterMedia: [],
+    MediaSelections: [],
     Mode: mode,
     AudioFormat: format,
     CoverPreview: previewMap.value[media.coverUrl] ?? "",
@@ -493,11 +494,13 @@ const handleStartDownload = async (mode: string, format: string) => {
     closeResourcePicker();
 };
 
-const handleTwitterDownload = async (selection: TwitterSelection[], onAccepted?: (card: GalleryCard) => void) => {
-  if (isParsing.value || !snapshot || mediaInfo.value !== snapshot.media || snapshot.media.siteId !== "twitter") return;
+const handleCollectionDownload = async (selection: MediaSelection[], onAccepted?: (card: GalleryCard) => void) => {
+  if (isParsing.value || !snapshot || mediaInfo.value !== snapshot.media) return;
   const { url, media } = snapshot;
+  if (media.siteId !== "twitter" && media.siteId !== "bluesky") return;
   const params = {
-    TwitterMedia: selection,
+    TwitterMedia: media.siteId === "twitter" ? selection : [],
+    MediaSelections: media.siteId === "bluesky" ? selection : [],
     URL: url,
     Mode: "complete",
     AudioFormat: "",
@@ -672,15 +675,15 @@ const handleUnlock = () => {
       @update:downloadNotifications="setDownloadNotifications"
     />
 
-    <TwitterMediaGrid
-      v-if="pickerMedia?.siteId === 'twitter'"
+    <MediaCollectionGrid
+      v-if="pickerMedia?.siteId === 'twitter' || pickerMedia?.siteId === 'bluesky'"
       :items="pickerMedia.mediaItems"
       :unavailable="pickerMedia.unavailableMedia"
       :previewMap="previewMap"
       :busy="isDownloading"
       :error="downloadError"
       @close="closeResourcePicker"
-      @download="handleTwitterDownload"
+      @download="handleCollectionDownload"
     />
 
     <!-- Resource Selection Modal -->

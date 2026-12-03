@@ -25,6 +25,7 @@ export default defineConfig({
       selection: 'var(--selection-bg)',
       'selection-text': 'var(--selection-text)',
       danger: 'var(--danger)',
+      'brand-bluesky': 'var(--brand-bluesky)',
     },
   },
 

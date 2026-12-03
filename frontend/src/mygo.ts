@@ -67,7 +67,8 @@ export interface DownloadFileState {
 }
 
 export interface DownloadParams {
-  TwitterMedia: TwitterSelection[];
+  TwitterMedia: MediaSelection[];
+  MediaSelections: MediaSelection[];
   Mode: string;
   AudioFormat: string;
   PreviewURLs: string[];
@@ -175,6 +176,12 @@ export interface MediaItem {
   progressiveStreams: VideoStream[];
 }
 
+export interface MediaSelection {
+  PostID: string;
+  MediaID: string;
+  StreamKey: string;
+}
+
 export type MediaType = string;
 
 export interface PollResult {
@@ -230,12 +237,6 @@ export interface SafeAccount {
   avatarUrl: string;
   status: string;
   isActive: boolean;
-}
-
-export interface TwitterSelection {
-  PostID: string;
-  MediaID: string;
-  StreamKey: string;
 }
 
 export interface VideoStream {

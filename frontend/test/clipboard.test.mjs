@@ -53,6 +53,14 @@ try {
     "https://twitter.com/user/status/1600649710662213632/video/2",
   );
   assert.equal(isAutoDetectableMediaURL("https://x.com/i/web/status/1600649710662213632"), true);
+  const blueskyPost = "https://bsky.app/profile/did:plc:z72i7hdynmk6r22z27h6tvur/post/3l3vgf77uco2g";
+  assert.equal(extractSingleSupportedURL(`Bluesky ${blueskyPost}?ref=share#tracking`), blueskyPost);
+  assert.equal(
+    extractSingleSupportedURL("at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3l3vgf77uco2g"),
+    blueskyPost,
+  );
+  assert.equal(isAutoDetectableMediaURL("https://bsky.app/profile/bsky.app"), false);
+  assert.equal(isAutoDetectableMediaURL("https://bsky.app.evil.org/profile/bsky.app/post/3l3vgf77uco2g"), false);
 
   // 同一链接重复出现（仅追踪参数不同）归并后仍为唯一链接
   assert.equal(
