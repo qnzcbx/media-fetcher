@@ -26,6 +26,7 @@ export default defineConfig({
       'selection-text': 'var(--selection-text)',
       danger: 'var(--danger)',
       'brand-bluesky': 'var(--brand-bluesky)',
+      'brand-instagram': 'var(--brand-instagram)',
     },
   },
 

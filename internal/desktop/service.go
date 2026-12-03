@@ -22,6 +22,7 @@ import (
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bilibili"
 	"media-fetcher/core/extractor/bluesky"
+	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/core/extractor/youtube"
@@ -104,6 +105,7 @@ func NewDesktopService() (*DesktopService, error) {
 	reg.Register(youtube.New())
 	reg.Register(twitter.New(credService))
 	reg.Register(bluesky.New())
+	reg.Register(instagram.New())
 	reg.Register(lofter.New(credService))
 
 	historyDir, err := historyDirectory()
@@ -212,6 +214,9 @@ func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (strin
 	if siteId == bluesky.SiteID && !bluesky.IsCoverURL(imgUrl) {
 		return "", errors.New("Bluesky 封面地址不受支持")
 	}
+	if siteId == instagram.SiteID && !instagram.IsMediaURL(imgUrl) {
+		return "", errors.New("Instagram 封面地址不受支持")
+	}
 	if val, ok := s.previewCache.Load(imgUrl); ok {
 		return val.(string), nil
 	}
@@ -249,6 +254,8 @@ func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (strin
 	var client *http.Client
 	if siteId == bluesky.SiteID {
 		client = bluesky.PreviewClient()
+	} else if siteId == instagram.SiteID {
+		client = instagram.MediaClient(10 * time.Second)
 	} else {
 		client = s.credService.GetAnonymousClient(siteId)
 	}
@@ -283,10 +290,10 @@ func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (strin
 		return "", errors.New("预览图片过大")
 	}
 	contentType := resp.Header.Get("Content-Type")
-	if siteId == bluesky.SiteID {
-		contentType, err = blueskyPreviewType(contentType, b)
+	if siteId == bluesky.SiteID || siteId == instagram.SiteID {
+		contentType, err = checkedPreviewType(contentType, b)
 		if err != nil {
-			return "", errors.New("无法识别 Bluesky 封面")
+			return "", errors.New("无法识别平台封面")
 		}
 	}
 	if contentType == "" {
@@ -440,7 +447,7 @@ func (s *DesktopService) StartDownload(params DownloadParams) error {
 		return err
 	}
 	if (ext.SiteID() == "twitter") != (len(params.TwitterMedia) > 0) ||
-		(ext.SiteID() == bluesky.SiteID) != (len(params.MediaSelections) > 0) {
+		(ext.SiteID() == bluesky.SiteID || ext.SiteID() == instagram.SiteID) != (len(params.MediaSelections) > 0) {
 		s.downloadMu.Unlock()
 		return errors.New("下载请求与平台不匹配")
 	}

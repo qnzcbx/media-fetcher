@@ -71,15 +71,41 @@ type Episode struct {
 
 // MediaItem 表示同一帖子中具有独立资源身份和画质的媒体。
 type MediaItem struct {
-	ID                 string        `json:"id"`
-	PostID             string        `json:"postId"`
-	Index              int           `json:"index"` // 上游媒体顺序；显式链接使用平台指定序号
-	Type               MediaType     `json:"type"`
-	Title              string        `json:"title"`
-	CoverURL           string        `json:"coverUrl"`
-	DurationSeconds    float64       `json:"durationSeconds"`
-	SourceURL          string        `json:"sourceUrl"`
-	ProgressiveStreams []VideoStream `json:"progressiveStreams"` // 独立下载规格，包含图片原文件
+	ID                 string                       `json:"id"`
+	PostID             string                       `json:"postId"`
+	Index              int                          `json:"index"` // 上游媒体顺序；显式链接使用平台指定序号
+	Type               MediaType                    `json:"type"`
+	Title              string                       `json:"title"`
+	CoverURL           string                       `json:"coverUrl"`
+	DurationSeconds    float64                      `json:"durationSeconds"`
+	SourceURL          string                       `json:"sourceUrl"`
+	ProgressiveStreams []VideoStream                `json:"progressiveStreams"` // 独立下载规格，包含图片原文件
+	DownloadPlans      map[string]MediaDownloadPlan `json:"-"`                  // 按规格键查找，仅保存在 Go 内存中。
+}
+
+type MediaDownloadKind string
+
+const (
+	DownloadImage       MediaDownloadKind = "image"
+	DownloadProgressive MediaDownloadKind = "progressive"
+	DownloadSilent      MediaDownloadKind = "silent"
+	DownloadMux         MediaDownloadKind = "mux"
+)
+
+// MediaDownloadPlan 描述同一个规格的实际轨道，独立于解析来源。
+type MediaDownloadPlan struct {
+	Kind  MediaDownloadKind
+	Main  MediaDownloadTrack
+	Audio MediaDownloadTrack
+}
+
+type MediaDownloadTrack struct {
+	URL, Codec    string
+	Size          int64
+	Width, Height int
+	Range         bool
+	PrefixBytes   int
+	PrefixHash    string
 }
 
 // MediaInfo 统一且结构化地承载自各站点解析出的媒体资源元数据与流描述符。

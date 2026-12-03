@@ -494,13 +494,15 @@ const handleStartDownload = async (mode: string, format: string) => {
     closeResourcePicker();
 };
 
+const isCollectionSite = (site: string) => ["twitter", "bluesky", "instagram"].includes(site);
+
 const handleCollectionDownload = async (selection: MediaSelection[], onAccepted?: (card: GalleryCard) => void) => {
   if (isParsing.value || !snapshot || mediaInfo.value !== snapshot.media) return;
   const { url, media } = snapshot;
-  if (media.siteId !== "twitter" && media.siteId !== "bluesky") return;
+  if (!isCollectionSite(media.siteId)) return;
   const params = {
     TwitterMedia: media.siteId === "twitter" ? selection : [],
-    MediaSelections: media.siteId === "bluesky" ? selection : [],
+    MediaSelections: media.siteId !== "twitter" ? selection : [],
     URL: url,
     Mode: "complete",
     AudioFormat: "",
@@ -676,7 +678,7 @@ const handleUnlock = () => {
     />
 
     <MediaCollectionGrid
-      v-if="pickerMedia?.siteId === 'twitter' || pickerMedia?.siteId === 'bluesky'"
+      v-if="pickerMedia && isCollectionSite(pickerMedia.siteId)"
       :items="pickerMedia.mediaItems"
       :unavailable="pickerMedia.unavailableMedia"
       :previewMap="previewMap"

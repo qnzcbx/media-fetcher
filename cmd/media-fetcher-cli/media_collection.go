@@ -10,10 +10,11 @@ import (
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bluesky"
+	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/pkg/fsutil"
 )
 
-func downloadCollectionItem(ctx context.Context, site string, client *http.Client, media extractor.MediaItem, dir, mode, audioFormat string, index int, key string) error {
+func downloadCollectionItem(ctx context.Context, site string, client *http.Client, media extractor.MediaItem, dir, mode, audioFormat string, index int, key string, batch *instagram.DownloadBatch) error {
 	streams := media.ProgressiveStreams
 	if key != "" {
 		index = -1
@@ -43,31 +44,42 @@ func downloadCollectionItem(ctx context.Context, site string, client *http.Clien
 		return err
 	}
 	defer os.RemoveAll(work)
-	options := downloader.DownloadOptions{OutputDir: work, Filename: "source.mp4", Headers: f.Headers, ExpectedSize: f.Size, ChunkSize: f.ChunkSize}
-	if site == bluesky.SiteID {
-		options.Filename = "source"
-		options.MaxBytes = bluesky.DownloadLimit(f)
-		client = bluesky.DownloadClient(f)
-	}
-	path, err := downloader.New(client).Download(ctx, nil, f.URL, options)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if site == bluesky.SiteID {
-			return fmt.Errorf("Bluesky 直连媒体下载失败：%w", err)
-		}
-		return fmt.Errorf("直连媒体下载失败，请检查网络或重新解析")
-	}
 	format := f.Container
-	if site == bluesky.SiteID {
-		if err := bluesky.ValidateFile(ctx, path, f); err != nil {
+	var path string
+	if site == instagram.SiteID {
+		if batch == nil {
+			return extractor.ErrUnsupportedMedia
+		}
+		path, format, err = batch.Download(ctx, media, f, work, nil)
+		if err != nil {
 			return err
 		}
 	} else {
-		path, format, err = downloader.PrepareProgressiveMP4(ctx, path, work, mode, audioFormat, f.HasAudio, func(stage string) { fmt.Println(stage) })
+		options := downloader.DownloadOptions{OutputDir: work, Filename: "source.mp4", Headers: f.Headers, ExpectedSize: f.Size, ChunkSize: f.ChunkSize}
+		if site == bluesky.SiteID {
+			options.Filename = "source"
+			options.MaxBytes = bluesky.DownloadLimit(f)
+			client = bluesky.DownloadClient(f)
+		}
+		path, err = downloader.New(client).Download(ctx, nil, f.URL, options)
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if site == bluesky.SiteID {
+				return fmt.Errorf("Bluesky 直连媒体下载失败：%w", err)
+			}
+			return fmt.Errorf("直连媒体下载失败，请检查网络或重新解析")
+		}
+		if site == bluesky.SiteID {
+			if err := bluesky.ValidateFile(ctx, path, f); err != nil {
+				return err
+			}
+		} else {
+			path, format, err = downloader.PrepareProgressiveMP4(ctx, path, work, mode, audioFormat, f.HasAudio, func(stage string) { fmt.Println(stage) })
+			if err != nil {
+				return err
+			}
 		}
 	}
 	if ctx.Err() != nil {

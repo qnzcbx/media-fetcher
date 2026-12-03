@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"media-fetcher/core/extractor"
+	"media-fetcher/pkg/httpguard"
 )
 
 const did = "did:plc:z72i7hdynmk6r22z27h6tvur"
@@ -132,11 +133,11 @@ func TestExtractOwnGalleryMedia(t *testing.T) {
 
 func TestPublicNetworkAndPostAddress(t *testing.T) {
 	for _, ip := range []string{"127.0.0.1", "10.1.2.3", "100.64.0.1", "169.254.169.254", "198.18.0.1", "::1", "::ffff:192.168.1.1", "fe80::1", "fc00::1", "64:ff9b::a00:1", "2002:7f00:1::"} {
-		if publicIP(netip.MustParseAddr(ip)) {
+		if httpguard.IsPublicIP(netip.MustParseAddr(ip)) {
 			t.Errorf("接受了非公网地址 %s", ip)
 		}
 	}
-	if !publicIP(netip.MustParseAddr("8.8.8.8")) || !publicIP(netip.MustParseAddr("2606:4700::1")) ||
+	if !httpguard.IsPublicIP(netip.MustParseAddr("8.8.8.8")) || !httpguard.IsPublicIP(netip.MustParseAddr("2606:4700::1")) ||
 		trustedPlatformRoute("pds.example.com") || trustedPlatformRoute("puffball.us-east.host.bsky.network.evil.org") {
 		t.Fatal("公网地址或平台受信域名判断错误")
 	}

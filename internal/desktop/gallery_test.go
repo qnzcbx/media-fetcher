@@ -26,13 +26,13 @@ func TestBlueskyPreviewType(t *testing.T) {
 	if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 3, 2))); err != nil {
 		t.Fatal(err)
 	}
-	if typ, err := blueskyPreviewType("image/png", pngData.Bytes()); err != nil || typ != "image/png" {
+	if typ, err := checkedPreviewType("image/png", pngData.Bytes()); err != nil || typ != "image/png" {
 		t.Fatalf("合法图片无法识别：%q %v", typ, err)
 	}
-	if _, err := blueskyPreviewType("image/jpeg", pngData.Bytes()); err == nil {
+	if _, err := checkedPreviewType("image/jpeg", pngData.Bytes()); err == nil {
 		t.Fatal("接受了 MIME 不符的内容")
 	}
-	if _, err := blueskyPreviewType("image/png", pngData.Bytes()[:35]); err == nil {
+	if _, err := checkedPreviewType("image/png", pngData.Bytes()[:35]); err == nil {
 		t.Fatal("接受了截断图片")
 	}
 }

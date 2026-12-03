@@ -36,7 +36,7 @@ func thumbnailConfig(data []byte) (image.Config, error) {
 	return config, nil
 }
 
-func blueskyPreviewType(header string, data []byte) (string, error) {
+func checkedPreviewType(header string, data []byte) (string, error) {
 	declared, _, err := mime.ParseMediaType(header)
 	detected := http.DetectContentType(data)
 	switch detected {

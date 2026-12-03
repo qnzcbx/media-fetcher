@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"media-fetcher/core/extractor/bluesky"
+	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/pkg/fsutil"
 )
 
@@ -22,6 +23,9 @@ func validateDownload(p DownloadParams) error {
 				return validateMediaSelections(selected, "twitter")
 			}
 			if len(p.TwitterMedia) == 0 {
+				if instagram.CleanSource(p.URL) != "" {
+					return validateMediaSelections(selected, instagram.SiteID)
+				}
 				return validateMediaSelections(selected, bluesky.SiteID)
 			}
 		}

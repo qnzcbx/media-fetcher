@@ -44,6 +44,22 @@ export const DesktopService = {
   extract: async (url, account) => {
     if (account) throw Error('X 只能匿名解析');
     const host = new URL(url).hostname;
+    if (host === 'www.instagram.com') {
+      const postId = 'C_dm5PsPFwc';
+      const common = {postId, sourceUrl: url, coverUrl: blueskyCover};
+      const video = (width, height, estimate, key) =>
+        ({id: height, width, height, size_estimate: estimate, stream_key: key, quality_label: width + 'P', container: 'mp4', codec: 'h264'});
+      return {siteId: 'instagram', id: postId, coverUrl: blueskyCover, title: 'Instagram 混合轮播', sourceUrl: url,
+        usedAccountId: '', unavailableMedia: 0, videoStreams: [], audioStreams: [], images: [],
+        mediaItems: [
+          ...['C_dm5IFvDlR', 'C_dm5IOvfHp'].map((id, i) => ({...common, id, index: i+1,
+            title: '图片 ' + (i+1), type: 'image', durationSeconds: 0, progressiveStreams: [
+              {id: i, stream_key: 'image:1440x1800:jpg', quality_label: '完整图片', width:1440, height:1800, container:'jpg', size:2048},
+            ]})),
+          {...common, id:'C_dm0B_v8rR', index:3, title:'视频 3', type:'video', durationSeconds:25,
+            progressiveStreams:[video(720,900,4194304,'dash:high:audio'), video(360,450,1048576,'dash:low:audio')]},
+        ]};
+    }
     if (host === 'bsky.app') {
       const postId = 'at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/realkey';
       const image = (index) => ({
@@ -300,6 +316,25 @@ with sync_playwright() as playwright:
     early_request = page.evaluate("window.lastDownload")
     assert early_request["CoverPreview"] == "" and early_request["PreviewURLs"][0].endswith("/thumbnail.jpg")
 
+    page.reload()
+    page.wait_for_load_state("networkidle")
+    instagram = open_link("https://www.instagram.com/p/C_dm5PsPFwc/?igsh=test")
+    expect(instagram.get_by_role("checkbox", name="全选")).to_be_checked()
+    assert instagram.locator(".card-select").evaluate_all("(buttons) => buttons.map(b => b.getAttribute('aria-label'))") == ["图片 1", "图片 2", "视频 3"]
+    expect(instagram.locator(".size-badge")).to_have_text(["2 KB", "2 KB", "约 4 MB"])
+    expect(instagram.get_by_role("combobox", name="视频 3画质")).to_have_text("720P")
+    expect(instagram.get_by_role("combobox")).to_have_count(1)
+    expect(instagram.get_by_role("button", name="仅音频")).to_have_count(0)
+    instagram.get_by_role("button", name="图片 2", exact=True).click()
+    instagram.get_by_role("button", name="下载所选资源（2）").click()
+    page.wait_for_function("window.downloadRequests?.length === 1")
+    request = page.evaluate("window.lastDownload")
+    assert request["MediaSelections"] == [
+        {"PostID": "C_dm5PsPFwc", "MediaID": "C_dm5IFvDlR", "StreamKey": "image:1440x1800:jpg"},
+        {"PostID": "C_dm5PsPFwc", "MediaID": "C_dm0B_v8rR", "StreamKey": "dash:high:audio"},
+    ]
+    expect(page.locator("[data-download-card-id]")).to_have_count(2)
+
     page.add_init_script("""
         window.fixtureHistory = Array.from({length: 5}, (_, i) => ({
           id: 'video-history-' + i, taskId: 'history', title: '历史视频 ' + i, kind: 'video',
@@ -316,4 +351,4 @@ with sync_playwright() as playwright:
     page.get_by_role("button", name="打开详细管理页").click()
     expect(page.locator(".thumbnail-wrapper img").first).to_be_visible()
     browser.close()
-    print("Bluesky 封面状态、历史缩略图按需显示与 X 快捷下载通过")
+    print("Instagram 混合轮播、Bluesky 封面与 X 快捷下载通过")

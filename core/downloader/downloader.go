@@ -56,6 +56,14 @@ var (
 // ProgressCallback 汇报字节下载进度的回调函数。
 type ProgressCallback func(downloaded, total int64)
 
+// HTTPStatusError 保留实际 HTTP 状态，供调用方区分访问拒绝与链接失效。
+type HTTPStatusError struct{ Code int }
+
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("%s（HTTP %d）", ErrInvalidHTTPStatus, e.Code)
+}
+func (e *HTTPStatusError) Unwrap() error { return ErrInvalidHTTPStatus }
+
 // DownloadOptions 配置下载的目标路径、头部、分块及重试策略。
 type DownloadOptions struct {
 	OutputDir    string
@@ -223,7 +231,7 @@ func (d *Downloader) downloadSingle(ctx context.Context, client *http.Client, me
 
 	if isRange {
 		if resp.StatusCode != http.StatusPartialContent {
-			return "", fmt.Errorf("%w: 请求 Range 时期望 206 Partial Content, 实际返回 %d", ErrInvalidHTTPStatus, resp.StatusCode)
+			return "", &HTTPStatusError{resp.StatusCode}
 		}
 		start, end, _, parseErr := parseContentRange(resp.Header.Get("Content-Range"))
 		if parseErr != nil {
@@ -242,7 +250,7 @@ func (d *Downloader) downloadSingle(ctx context.Context, client *http.Client, me
 		}
 	} else {
 		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("%w: 期望 200 OK, 实际返回 %d", ErrInvalidHTTPStatus, resp.StatusCode)
+			return "", &HTTPStatusError{resp.StatusCode}
 		}
 		if resp.ContentLength > 0 {
 			expectedLen = resp.ContentLength
@@ -459,12 +467,12 @@ func fetchAndWriteChunk(
 	case http.StatusPartialContent:
 		// 正常 206，继续严格校验 Content-Range
 	case http.StatusForbidden:
-		return fmt.Errorf("%w: 请求分块返回 403 Forbidden", ErrInvalidHTTPStatus), false, true
+		return &HTTPStatusError{resp.StatusCode}, false, true
 	case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return fmt.Errorf("%w: 请求分块返回可重试状态码 %d", ErrInvalidHTTPStatus, resp.StatusCode), true, false
+		return &HTTPStatusError{resp.StatusCode}, true, false
 	default:
 		// 含 200 OK（服务端忽略 Range）、401/404/410/416 等明确错误，不盲目重试
-		return fmt.Errorf("%w: 请求分块期望 206 Partial Content, 实际返回 %d", ErrInvalidHTTPStatus, resp.StatusCode), false, false
+		return &HTTPStatusError{resp.StatusCode}, false, false
 	}
 
 	start, crEnd, crTotal, parseErr := parseContentRange(resp.Header.Get("Content-Range"))
@@ -541,7 +549,7 @@ func probeTotalByRange(ctx context.Context, client *http.Client, mediaURL string
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
 
 	if resp.StatusCode != http.StatusPartialContent {
-		return 0, fmt.Errorf("%w: Range 探测期望 206 Partial Content, 实际返回 %d", ErrInvalidHTTPStatus, resp.StatusCode)
+		return 0, &HTTPStatusError{resp.StatusCode}
 	}
 	start, end, total, parseErr := parseContentRange(resp.Header.Get("Content-Range"))
 	if parseErr != nil {

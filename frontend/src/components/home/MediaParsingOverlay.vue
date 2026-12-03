@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 const SITE_NAMES: Record<string, string> = {
   twitter: "X",
   bluesky: "Bluesky",
+  instagram: "Instagram",
   youtube: "YouTube",
   bilibili: "Bilibili",
   lofter: "LOFTER",

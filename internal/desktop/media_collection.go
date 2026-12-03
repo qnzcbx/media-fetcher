@@ -13,6 +13,7 @@ import (
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bluesky"
+	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/core/extractor/twitter"
 )
 
@@ -36,6 +37,9 @@ func validateMediaSelections(selections []MediaSelection, site string) error {
 			valid = twitterIDPattern.MatchString(selected.PostID) && twitterIDPattern.MatchString(selected.MediaID) &&
 				selected.StreamKey != "" && len(selected.StreamKey) <= 2048
 		}
+		if site == instagram.SiteID {
+			valid = instagram.ValidSelection(selected.PostID, selected.MediaID, selected.StreamKey)
+		}
 		if !valid || selected.PostID != postID || seen[selected.MediaID] {
 			return errors.New("无效的媒体选择")
 		}
@@ -51,7 +55,7 @@ func matchMediaSelection(site string, media *extractor.MediaInfo, selected Media
 				continue
 			}
 			for _, stream := range item.ProgressiveStreams {
-				if stream.StreamKey == selected.StreamKey && stream.URL != "" {
+				if stream.StreamKey == selected.StreamKey && (stream.URL != "" || item.DownloadPlans[stream.StreamKey].Main.URL != "") {
 					return item, stream, nil
 				}
 			}
@@ -62,7 +66,15 @@ func matchMediaSelection(site string, media *extractor.MediaInfo, selected Media
 
 // 整组任务共用一个取消信号和一次新解析，按选择顺序逐个下载。
 func (s *DesktopService) doMediaCollectionDownload(ctx context.Context, params DownloadParams, ext extractor.Extractor) error {
-	media, err := ext.Extract(ctx, params.URL, extractor.ExtractOptions{})
+	var batch *instagram.DownloadBatch
+	resolve := func(ctx context.Context, opt extractor.ExtractOptions) (*extractor.MediaInfo, error) {
+		return ext.Extract(ctx, params.URL, opt)
+	}
+	if inst, ok := ext.(*instagram.Extractor); ok {
+		batch = instagram.NewDownloadBatch(inst, params.URL)
+		resolve = batch.Extract
+	}
+	media, err := resolve(ctx, extractor.ExtractOptions{})
 	if err != nil {
 		return &outputFailure{fmt.Errorf("解析失败：%w", err)}
 	}
@@ -79,7 +91,7 @@ func (s *DesktopService) doMediaCollectionDownload(ctx context.Context, params D
 		}
 		item, stream, err := matchMediaSelection(site, media, selected)
 		if err == nil {
-			err = s.downloadCollectionItem(ctx, params, site, item, stream, client)
+			err = s.downloadCollectionItem(ctx, params, site, item, stream, client, batch)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -93,7 +105,7 @@ func (s *DesktopService) doMediaCollectionDownload(ctx context.Context, params D
 	return ctx.Err()
 }
 
-func (s *DesktopService) downloadCollectionItem(ctx context.Context, params DownloadParams, site string, item extractor.MediaItem, stream extractor.VideoStream, client *http.Client) error {
+func (s *DesktopService) downloadCollectionItem(ctx context.Context, params DownloadParams, site string, item extractor.MediaItem, stream extractor.VideoStream, client *http.Client, batch *instagram.DownloadBatch) error {
 	createdAt := time.Now()
 	workDir, err := os.MkdirTemp("", "media-fetcher-work-*")
 	if err != nil {
@@ -105,34 +117,47 @@ func (s *DesktopService) downloadCollectionItem(ctx context.Context, params Down
 		kind, stage = "image", "images"
 	}
 	format := stream.Container
-	options := downloader.DownloadOptions{
-		OutputDir: workDir, Filename: "source", Headers: stream.Headers, ExpectedSize: stream.Size, ChunkSize: stream.ChunkSize,
-		OnProgress: func(n, total int64) {
-			s.emitDownload(params.TaskID, item.ID, ProgressInfo{Stage: stage, Downloaded: n, Total: total, OverallDownloaded: n, OverallTotal: total})
-		},
-	}
-	if site == "twitter" {
-		options.Filename = "source.mp4"
-	} else {
-		options.MaxBytes = bluesky.DownloadLimit(stream)
-		client = bluesky.DownloadClient(stream)
-	}
-	path, err := downloader.New(client).Download(ctx, nil, stream.URL, options)
-	if err != nil {
-		if shouldRetryWithFreshExtract(err) {
-			return errors.New("媒体地址已失效，请重试")
+	var path string
+	if site == instagram.SiteID {
+		if batch == nil {
+			return extractor.ErrUnsupportedMedia
 		}
-		return errors.New("下载失败，请检查网络后重试")
-	}
-	s.emitDownload(params.TaskID, item.ID, ProgressInfo{Stage: "publishing"})
-	if site == "twitter" {
-		path, format, err = downloader.PrepareProgressiveMP4(ctx, path, workDir, "complete", "", stream.HasAudio, nil)
+		path, format, err = batch.Download(ctx, item, stream, workDir, func(stage string, n, total, overall, totalAll int64) {
+			s.emitDownload(params.TaskID, item.ID, ProgressInfo{Stage: stage, Downloaded: n, Total: total, OverallDownloaded: overall, OverallTotal: totalAll})
+		})
 		if err != nil {
 			return err
 		}
-	} else if err := bluesky.ValidateFile(ctx, path, stream); err != nil {
-		return err
+	} else {
+		options := downloader.DownloadOptions{
+			OutputDir: workDir, Filename: "source", Headers: stream.Headers, ExpectedSize: stream.Size, ChunkSize: stream.ChunkSize,
+			OnProgress: func(n, total int64) {
+				s.emitDownload(params.TaskID, item.ID, ProgressInfo{Stage: stage, Downloaded: n, Total: total, OverallDownloaded: n, OverallTotal: total})
+			},
+		}
+		if site == "twitter" {
+			options.Filename = "source.mp4"
+		} else {
+			options.MaxBytes = bluesky.DownloadLimit(stream)
+			client = bluesky.DownloadClient(stream)
+		}
+		path, err = downloader.New(client).Download(ctx, nil, stream.URL, options)
+		if err != nil {
+			if shouldRetryWithFreshExtract(err) {
+				return errors.New("媒体地址已失效，请重试")
+			}
+			return errors.New("下载失败，请检查网络后重试")
+		}
+		if site == "twitter" {
+			path, format, err = downloader.PrepareProgressiveMP4(ctx, path, workDir, "complete", "", stream.HasAudio, nil)
+			if err != nil {
+				return err
+			}
+		} else if err := bluesky.ValidateFile(ctx, path, stream); err != nil {
+			return err
+		}
 	}
+	s.emitDownload(params.TaskID, item.ID, ProgressInfo{Stage: "publishing"})
 	if _, err := s.ValidateDownloadDirectory(params.OutputDir); err != nil {
 		return err
 	}

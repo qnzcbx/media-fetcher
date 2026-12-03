@@ -20,6 +20,7 @@
   --text-assist: #626b72;
   --border: #e0e4e8;
   --brand-bluesky: #0560ff;
+  --brand-instagram: #e4405f;
 
   --selection-bg: #caedf6;
   --selection-text: #17323c;
@@ -61,6 +62,7 @@
   --text-assist: var(--text-sub);
   --border: #363c41;
   --brand-bluesky: #75afff;
+  --brand-instagram: #ff8098;
 
   --selection-bg: #294650;
   --selection-text: #a8e5f4;

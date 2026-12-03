@@ -25,6 +25,7 @@ import (
 	_ "golang.org/x/image/webp"
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor/bluesky"
+	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/pkg/fsutil"
 )
@@ -125,6 +126,9 @@ func cleanSource(raw string) string {
 		return cleaned
 	}
 	if cleaned := bluesky.CleanSource(raw); cleaned != "" {
+		return cleaned
+	}
+	if cleaned := instagram.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}
 	u, err := url.Parse(strings.TrimSpace(raw))

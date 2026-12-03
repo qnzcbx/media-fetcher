@@ -20,6 +20,7 @@ import (
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bilibili"
 	"media-fetcher/core/extractor/bluesky"
+	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/core/extractor/youtube"
@@ -82,6 +83,7 @@ func getRegistry(credService *auth.CredentialService) *extractor.Registry {
 	reg.Register(youtube.New())
 	reg.Register(twitter.New(credService))
 	reg.Register(bluesky.New())
+	reg.Register(instagram.New())
 	reg.Register(lofter.New(credService))
 	return reg
 }
@@ -137,8 +139,14 @@ func handleExtract(args []string) {
 	for i, item := range media.MediaItems {
 		fmt.Printf("  媒体 [%d] %s（ID %s，%s）\n", i+1, item.Title, item.ID, item.Type)
 		for j, f := range item.ProgressiveStreams {
-			fmt.Printf("    %s [%d] %s %dx%d（%d 字节，key=%s）\n",
-				strings.ToUpper(f.Container), j, f.QualityLabel, f.Width, f.Height, f.Size, f.StreamKey)
+			size := "大小未知"
+			if f.Size > 0 {
+				size = fmt.Sprintf("%d 字节", f.Size)
+			} else if f.SizeEstimate > 0 {
+				size = fmt.Sprintf("约 %d 字节", f.SizeEstimate)
+			}
+			fmt.Printf("    %s [%d] %s %dx%d（%s，key=%s）\n",
+				strings.ToUpper(f.Container), j, f.QualityLabel, f.Width, f.Height, size, f.StreamKey)
 		}
 	}
 
@@ -336,7 +344,15 @@ func handleDownload(args []string) {
 	}()
 
 	fmt.Printf("正在解析资源: %s\n", targetURL)
-	media, err := ext.Extract(ctx, targetURL, extractor.ExtractOptions{
+	resolve := func(ctx context.Context, opt extractor.ExtractOptions) (*extractor.MediaInfo, error) {
+		return ext.Extract(ctx, targetURL, opt)
+	}
+	var batch *instagram.DownloadBatch
+	if inst, ok := ext.(*instagram.Extractor); ok {
+		batch = instagram.NewDownloadBatch(inst, targetURL)
+		resolve = batch.Extract
+	}
+	media, err := resolve(ctx, extractor.ExtractOptions{
 		AccountID:   *accountID,
 		RequireAuth: *requireAuth,
 	})
@@ -365,15 +381,15 @@ func handleDownload(args []string) {
 		}
 		client := twitter.MediaClient(credService.GetAnonymousClient("twitter"))
 		client.Timeout = 0
-		if err := downloadCollectionItem(ctx, media.SiteID, client, media.MediaItems[*mediaIndex-1], *outputDir, mode, *audioFormat, *videoIdx, *videoKey); err != nil {
+		if err := downloadCollectionItem(ctx, media.SiteID, client, media.MediaItems[*mediaIndex-1], *outputDir, mode, *audioFormat, *videoIdx, *videoKey, nil); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
 	}
-	if media.SiteID == bluesky.SiteID {
+	if media.SiteID == bluesky.SiteID || media.SiteID == instagram.SiteID {
 		if *audioOnly || *videoOnly || *audioIdx != -1 || *audioKey != "" || *audioFormat != "original" {
-			fmt.Fprintln(os.Stderr, "Bluesky 媒体按源格式保存")
+			fmt.Fprintln(os.Stderr, "该媒体集合仅支持下载完整资源")
 			os.Exit(1)
 		}
 		items := media.MediaItems
@@ -386,7 +402,7 @@ func handleDownload(args []string) {
 		}
 		failed := false
 		for _, item := range items {
-			if err := downloadCollectionItem(ctx, media.SiteID, nil, item, *outputDir, "complete", "", *videoIdx, *videoKey); err != nil {
+			if err := downloadCollectionItem(ctx, media.SiteID, nil, item, *outputDir, "complete", "", *videoIdx, *videoKey, batch); err != nil {
 				fmt.Fprintf(os.Stderr, "媒体 %d：%v\n", item.Index, err)
 				failed = true
 				if ctx.Err() != nil {
