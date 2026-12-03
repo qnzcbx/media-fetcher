@@ -25,7 +25,7 @@ func TestPGCEpisodesAndSession(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/pgc/view/web/season":
-			fmt.Fprint(w, `{"code":0,"result":{"title":"季度","cover":"cover","episodes":[{"id":1,"cid":11,"title":"1","long_title":"开始","duration":1000}],"section":[{"episodes":[{"id":2,"cid":22,"title":"特别篇","long_title":"结束"}]}]}}`)
+			fmt.Fprint(w, `{"code":0,"result":{"title":"季度","cover":"//i0.hdslb.com/bfs/bangumi/season.jpg","episodes":[{"id":1,"cid":11,"title":"1","long_title":"开始","duration":1000,"cover":"http://i1.hdslb.com/bfs/bangumi/episode.jpg"}],"section":[{"episodes":[{"id":2,"cid":22,"title":"特别篇","long_title":"结束","cover":"https://untrusted.example/cover.jpg"}]}]}}`)
 		case "/pgc/player/web/v2/playurl":
 			if r.URL.Query().Get("fnval") != "4048" || r.URL.Query().Get("fourk") != "1" {
 				t.Error("高级 Web 能力参数丢失")
@@ -66,6 +66,9 @@ func TestPGCEpisodesAndSession(t *testing.T) {
 	if len(season.Episodes) != 2 || len(season.VideoStreams) != 0 || playCalls != 0 {
 		t.Fatalf("季度必须先选择: %+v", season)
 	}
+	if season.CoverURL != "https://i0.hdslb.com/bfs/bangumi/season.jpg" {
+		t.Fatalf("季度封面未规范化：%q", season.CoverURL)
+	}
 	for _, account := range []string{"account", ""} {
 		for i, ep := range season.Episodes {
 			m, err := e.Extract(context.Background(), ep.URL, extractor.ExtractOptions{AccountID: account})
@@ -78,6 +81,13 @@ func TestPGCEpisodesAndSession(t *testing.T) {
 			}
 			if m.ID != fmt.Sprintf("ep%d", i+1) || m.VideoStreams[0].URL != fmt.Sprintf("https://cdn.example/%d/%s", i+1, token) || m.SourceURL != ep.URL || m.UsedAccountID != account || m.IsAnonymous != (account == "") || m.EpisodeTitle == "" {
 				t.Fatalf("错误剧集或会话: %+v", m)
+			}
+			wantCover := season.CoverURL
+			if i == 0 {
+				wantCover = "https://i1.hdslb.com/bfs/bangumi/episode.jpg"
+			}
+			if m.CoverURL != wantCover {
+				t.Fatalf("剧集封面 %q，期望 %q", m.CoverURL, wantCover)
 			}
 		}
 	}

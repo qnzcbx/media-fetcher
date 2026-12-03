@@ -35,3 +35,36 @@ Bluesky 蝴蝶标识取自 [Simple Icons](https://simpleicons.org/?q=bluesky)，
 Instagram 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/instagram.svg)（CC0-1.0 项目），保留原始路径与 viewBox，颜色沿用应用主题。商标权归相应权利人。
 
 TikTok 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/tiktok.svg)（CC0-1.0 项目），保留原始路径与 viewBox，颜色沿用应用主题。商标权归相应权利人。
+
+## 四、LOFTER 导出库
+
+- [html-to-markdown v2.5.2](https://github.com/JohannesKaufmann/html-to-markdown/tree/v2.5.2) · Copyright (c) 2018 Johannes Kaufmann
+- [dom v0.3.1](https://github.com/JohannesKaufmann/dom/tree/v0.3.1) · Copyright (c) 2024 Johannes Kaufmann
+- [docxgo v2.16.0](https://github.com/mmonterroca/docxgo/tree/v2.16.0) · Copyright (c) 2024-2026 Misael Monterroca
+
+docxgo 含来自 MIT 许可前序项目的部分组件。
+
+- Copyright (c) 2023 Fumiama Minamoto (源文雨)
+- Copyright (c) 2021 Gonzalo Fernandez-Victorio
+- Copyright (c) 2021 Basement Crowd Ltd
+- Copyright (c) 2020 gingfrederik
+
+**MIT License**
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

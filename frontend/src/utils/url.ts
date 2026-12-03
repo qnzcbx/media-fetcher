@@ -2,7 +2,8 @@ const X_STATUS_RE = /^\/(?:i\/web|[a-zA-Z0-9_]{1,15})\/status\/[1-9][0-9]{0,19}(
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const BILIBILI_VIDEO_RE = /^\/video\/BV[0-9A-Za-z]+(?:\/)?$/i;
 const BILIBILI_BANGUMI_RE = /^\/bangumi\/play\/(?:ep|ss)\d+(?:\/)?$/i;
-const LOFTER_POST_RE = /^\/post\/[^/?#]+(?:\/)?$/i;
+const LOFTER_POST_RE = /^\/post\/[0-9a-f]+_[0-9a-f]+\/?$/i;
+const LOFTER_COLLECTION = "/front/blog/collection/share";
 const URL_TOKEN_RE = /(?:https?|at):\/\/[^\s<>"'，。！？；【】（）]+/g;
 const BLUESKY_POST_RE = /^\/profile\/([^/]+)\/post\/([A-Za-z0-9._~:-]{1,512})\/?$/;
 const INSTAGRAM_POST_RE = /^\/(p|reel|tv)\/([A-Za-z0-9_-]{1,32})\/?$/;
@@ -72,6 +73,12 @@ export const cleanSupportedURL = (rawUrl: string): string => {
         const v = parsed.searchParams.get("v") ?? "";
         if (YOUTUBE_ID_RE.test(v)) kept.set("v", v);
       }
+    } else if (siteId === "lofter") {
+      const id = parsed.searchParams.get("collectionId");
+      if (parsed.pathname.replace(/\/$/, "") === LOFTER_COLLECTION && id) {
+        return `https://www.lofter.com${LOFTER_COLLECTION}?collectionId=${id}`;
+      }
+      return `https://${host}${parsed.pathname.replace(/\/$/, "")}`;
     }
     parsed.search = kept.toString();
     parsed.hash = "";
@@ -95,7 +102,7 @@ export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
       return BILIBILI_VIDEO_RE.test(parsed.pathname) || BILIBILI_BANGUMI_RE.test(parsed.pathname);
     }
     if (siteId === "lofter") {
-      return LOFTER_POST_RE.test(parsed.pathname);
+      return true;
     }
     return false;
   } catch {
@@ -136,7 +143,15 @@ export const getSiteIdFromURL = (url: string): string => {
     }
     if (["x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.twitter.com"].includes(host)) return !parsed.port && X_STATUS_RE.test(pathname) ? "twitter" : "";
     if (host === "www.bilibili.com" || host === "bilibili.com" || host === "m.bilibili.com") return "bilibili";
-    if (host.endsWith(".lofter.com")) return "lofter";
+    if (host === "lofter.com" || host.endsWith(".lofter.com")) {
+      if (parsed.port) return "";
+      if (host !== "lofter.com" && LOFTER_POST_RE.test(pathname)) return "lofter";
+      const collectionIds = searchParams.getAll("collectionId");
+      if (protocol === "https:" && (host === "www.lofter.com" || host === "lofter.com") &&
+        pathname.replace(/\/$/, "") === LOFTER_COLLECTION && collectionIds.length === 1 &&
+        /^[1-9][0-9]{0,18}$/.test(collectionIds[0]!)) return "lofter";
+      return "";
+    }
     if (host === "youtube.com" || host === "www.youtube.com" || host === "m.youtube.com") {
       const cleanPath = pathname.replace(/^\/+|\/+$/g, "");
       if (cleanPath === "watch" && YOUTUBE_ID_RE.test(searchParams.get("v") ?? "")) return "youtube";

@@ -12,7 +12,9 @@ import { decodeMediaError } from "../utils/parseError";
 import type { MediaPreviews } from "./useMediaPreview";
 
 type Request = Omit<DownloadParams, "TaskID">;
+type CardSeed = Pick<GalleryCard, "kind" | "title" | "siteId" | "preview" | "resourceId" | "animated" | "itemId">;
 export type GalleryCard = DownloadRecord & {
+  itemId?: string;
   preview?: string;
   progress?: ProgressInfo;
   fileState?: string;
@@ -79,7 +81,7 @@ export function createDownloads(api = downloadAPI) {
 
   const start = async (
     params: Request,
-    seeds: Pick<GalleryCard, "kind" | "title" | "siteId" | "preview" | "resourceId" | "animated">[],
+    seeds: CardSeed[],
   ) => {
     if (active.value || !seeds.length) return;
     error.value = "";
@@ -89,7 +91,8 @@ export function createDownloads(api = downloadAPI) {
     const createdAt = new Date().toISOString();
     const taskCards = seeds.map((seed, index) => {
       const selected = params.MediaSelections?.[index];
-      const itemId = selected?.MediaID ?? (seed.kind === "image" ? seed.resourceId : "media");
+      const archive = params.LofterArchive;
+      const itemId = seed.itemId ?? (archive ? "document" : selected?.MediaID ?? (seed.kind === "image" ? seed.resourceId : "media"));
       return {
         ...seed,
         id: `${id}-${itemId}`,
@@ -105,7 +108,8 @@ export function createDownloads(api = downloadAPI) {
         retry: {
           ...params,
           MediaSelections: selected ? [selected] : [],
-          SelectedImage: !selected && seed.kind === "image" ? [seed.resourceId] : [],
+          SelectedImage: !archive && !selected && seed.kind === "image" ? [seed.resourceId] : [],
+          LofterArchive: archive && seed.itemId ? { ...archive, WorkIDs: [seed.itemId] } : archive,
         },
       };
     });
@@ -132,6 +136,16 @@ export function createDownloads(api = downloadAPI) {
     previews: MediaPreviews,
     onAccepted?: (card: GalleryCard) => void,
   ) => {
+    const archive = params.LofterArchive;
+    if (archive) {
+      const kind = archive.Format === "images" ? "image" : "document";
+      if (!media.lofterCollection || archive.Merge) {
+        return !!(await start(params, [{ siteId: media.siteId, title: media.title, kind, resourceId: 1 }]));
+      }
+      return !!(await start(params, media.lofterCollection.works
+        .filter(item => archive.WorkIDs.includes(item.id))
+        .map(item => ({ siteId: media.siteId, title: item.title, kind, resourceId: 1, itemId: item.id }))));
+    }
     const collection = params.MediaSelections;
     if (collection?.length) {
       const seeds = collection.flatMap((selected) => {

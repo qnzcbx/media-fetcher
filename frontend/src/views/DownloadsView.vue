@@ -27,6 +27,7 @@ const filters = computed(() => [
   { id: "video", name: "视频" },
   { id: "image", name: "图片" },
   ...(props.cards.some((item) => item.kind === "audio") ? [{ id: "audio", name: "音频" }] : []),
+  { id: "document", name: "文章" },
 ]);
 const filtered = computed(() =>
   props.cards.filter((item) => !filter.value || item.kind === filter.value),
@@ -43,9 +44,12 @@ const {
   selectedCount,
 } = useGallerySelection();
 
-watch(() => props.cards.map(card => card.id), (ids) => {
-  for (const id of selectedIds.value) if (!ids.includes(id)) selectedIds.value.delete(id);
-});
+watch(
+  () => props.cards.map((card) => card.id),
+  (ids) => {
+    for (const id of selectedIds.value) if (!ids.includes(id)) selectedIds.value.delete(id);
+  },
+);
 watch(filter, () => {
   closeActiveActionMenu();
   exitSelectionMode();
@@ -139,8 +143,9 @@ const handleRemove = () => {
         </div>
       </div>
 
-      <GallerySelectionBar :busy="busy"
-      @recycle="emit('recycleSelected', [...selectedIds])"
+      <GallerySelectionBar
+        :busy="busy"
+        @recycle="emit('recycleSelected', [...selectedIds])"
         v-if="isSelectionMode"
         class="selection-bar-footer"
         :count="selectedCount"

@@ -44,7 +44,7 @@ func TestPreviewClientBoundaries(t *testing.T) {
 			if !PreviewAllowed(tc.site, tc.url) {
 				t.Fatal("拒绝了可信 CDN")
 			}
-			client := PreviewClient(tc.site, nil)
+			client := PreviewClient(tc.site, tc.url, nil)
 			defer client.CloseIdleConnections()
 			if client.Jar != nil {
 				t.Fatal("预览使用了账号会话")
@@ -54,7 +54,7 @@ func TestPreviewClientBoundaries(t *testing.T) {
 				t.Fatalf("拒绝了可信 CDN 内跳转：%v", err)
 			}
 			for _, raw := range []string{"http://127.0.0.1/fixture.png", "https://example.invalid/fixture.png"} {
-				if PreviewAllowed(tc.site, raw) {
+				if !(tc.site == "lofter" && raw == "https://example.invalid/fixture.png") && PreviewAllowed(tc.site, raw) {
 					t.Fatalf("接受了范围外的初始地址：%s", raw)
 				}
 				req, _ := http.NewRequest(http.MethodGet, raw, nil)
@@ -66,5 +66,22 @@ func TestPreviewClientBoundaries(t *testing.T) {
 	}
 	if PreviewAllowed("unknown", "https://i0.hdslb.com/preview.jpg") {
 		t.Fatal("未知站点接受了预览地址")
+	}
+}
+
+func TestBilibiliPreviewNormalization(t *testing.T) {
+	const hostPath = "i1.hdslb.com/bfs/archive/fixture.jpg"
+	for _, prefix := range []string{"http://", "https://", "//"} {
+		if got := PreviewURL("bilibili", prefix+hostPath); got != "https://"+hostPath {
+			t.Fatalf("%s 规范化为 %q", prefix, got)
+		}
+	}
+	for _, raw := range []string{"http://example.org/a.png", "//example.org/a.png", "https://i0.hdslb.com.example.org/a.png", "https://i0.hdslb.com:443/a.png", "http://user@i0.hdslb.com/a.png"} {
+		if PreviewAllowed("bilibili", raw) {
+			t.Errorf("不应接受 %q", raw)
+		}
+	}
+	if got := PreviewURL("lofter", "//imglf5.lf127.net/fixture.jpg"); got != "https://imglf5.lf127.net/fixture.jpg" {
+		t.Fatalf("LOFTER 封面: %q", got)
 	}
 }

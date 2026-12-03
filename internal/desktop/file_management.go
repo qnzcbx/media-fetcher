@@ -62,6 +62,10 @@ func (s *DesktopService) fileState(r DownloadRecord) DownloadFileState {
 		state.Message = "文件身份无法确认或可能已被替换"
 		return state
 	}
+	if _, err := recyclePath(r); err != nil {
+		state.Message = err.Error()
+		return state
+	}
 	state.CanRecycle = true
 	return state
 }
@@ -99,7 +103,8 @@ func (s *DesktopService) recycleDownloadFiles(ids []string) ([]RecycleResult, er
 		}
 		delete(selected, r.ID)
 		state := s.fileState(r)
-		key := strings.ToLower(filepath.Clean(r.FinalPath))
+		target, targetErr := recyclePath(r)
+		key := strings.ToLower(filepath.Clean(target))
 		result := RecycleResult{ID: r.ID, Status: "failed", Message: state.Message}
 		if result.Message == "" {
 			result.Message = "文件不可用或不支持安全回收"
@@ -115,12 +120,21 @@ func (s *DesktopService) recycleDownloadFiles(ids []string) ([]RecycleResult, er
 				result.Status = "history-update-failed"
 				result.Message = "文件已移至回收站，记录清理失败"
 			}
-		} else if state.CanRecycle {
+		} else if state.CanRecycle && targetErr == nil {
 			// 同路径的其他记录必须一同被明确选中。
 			shared := false
 			for _, other := range records {
-				if other.ID != r.ID && strings.EqualFold(filepath.Clean(other.FinalPath), filepath.Clean(r.FinalPath)) && !containsID(ids, other.ID) {
+				if other.ID == r.ID || containsID(ids, other.ID) {
+					continue
+				}
+				if strings.EqualFold(filepath.Clean(other.FinalPath), filepath.Clean(r.FinalPath)) {
 					shared = true
+				}
+				if len(r.BundleResources) != 0 {
+					rel, err := filepath.Rel(target, other.FinalPath)
+					if err == nil && filepath.IsLocal(rel) {
+						shared = true
+					}
 				}
 			}
 			if shared {
@@ -130,7 +144,7 @@ func (s *DesktopService) recycleDownloadFiles(ids []string) ([]RecycleResult, er
 				if recycle == nil {
 					recycle = recycleFile
 				}
-				err := recycle(r.FinalPath)
+				err := recycle(target)
 				if err != nil {
 					result.Message = "无法移至回收站，文件仍保留"
 					if errors.Is(err, errRecycleUncertain) {

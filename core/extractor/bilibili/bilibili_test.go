@@ -38,7 +38,7 @@ func TestBilibiliExtractor_AnonymousAndAuthorized(t *testing.T) {
 					"bvid":  "BV1xXYx6BE1a",
 					"cid":   123456,
 					"title": "测试视频",
-					"pic":   "https://i0.hdslb.com/bfs/archive/cover.jpg",
+					"pic":   "http://i0.hdslb.com/bfs/archive/cover.jpg",
 					"owner": map[string]interface{}{"name": "UP主"},
 					"pages": []map[string]interface{}{{"cid": 123456, "page": 1}},
 				},
@@ -131,6 +131,9 @@ func TestBilibiliExtractor_AnonymousAndAuthorized(t *testing.T) {
 	}
 	if !anonInfo.IsAnonymous {
 		t.Error("expected IsAnonymous=true")
+	}
+	if anonInfo.CoverURL != "https://i0.hdslb.com/bfs/archive/cover.jpg" {
+		t.Fatalf("BV 封面未规范化：%q", anonInfo.CoverURL)
 	}
 	if len(anonInfo.VideoStreams) != 1 || anonInfo.VideoStreams[0].ID != 32 {
 		t.Fatalf("expected only 480P for anonymous, got: %+v", anonInfo.VideoStreams)

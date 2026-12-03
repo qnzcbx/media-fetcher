@@ -51,6 +51,54 @@ func TestExpiredDeletePlan(t *testing.T) {
 		t.Fatal("过期计划被接受")
 	}
 }
+
+func TestArchiveDeletionProtectsUnrelatedFiles(t *testing.T) {
+	s := &DesktopService{historyDir: t.TempDir()}
+	dir := filepath.Join(t.TempDir(), "archive")
+	assets := filepath.Join(dir, "assets")
+	if err := os.MkdirAll(assets, 0700); err != nil {
+		t.Fatal(err)
+	}
+	main := filepath.Join(dir, "archive.md")
+	asset := filepath.Join(assets, "001.png")
+	for _, path := range []string{main, asset} {
+		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := DownloadRecord{ID: "archive", Status: "done", FinalPath: main, FileIdentity: fileIdentity(mustStat(t, main)),
+		BundleResources: map[string]string{"assets/001.png": fileIdentity(mustStat(t, asset))}}
+	if err := writeHistory(s.historyDir, []DownloadRecord{record}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.PrepareDownloadDeletion([]string{record.ID})
+	if err != nil || len(plan.Targets) != 1 || plan.Targets[0].Path != dir {
+		t.Fatalf("归档回收计划：%+v %v", plan, err)
+	}
+	other := filepath.Join(dir, "other.txt")
+	if err := os.WriteFile(other, []byte("user data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.recycleFile = func(string) error { t.Fatal("不能回收夹带其他文件的归档"); return nil }
+	if _, err := s.ExecuteDownloadDeletion(plan.Token); err == nil {
+		t.Fatal("确认后增加的文件未阻止整体回收")
+	}
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	plan, err = s.PrepareDownloadDeletion([]string{record.ID})
+	if err != nil || len(plan.Targets) != 1 {
+		t.Fatalf("新回收计划：%+v %v", plan, err)
+	}
+	s.recycleFile = func(path string) error { return os.Rename(path, path+".mock") }
+	results, err := s.ExecuteDownloadDeletion(plan.Token)
+	if err != nil || len(results) != 1 || results[0].Status != "recycled" {
+		t.Fatalf("归档未整体回收：%+v %v", results, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir+".mock", "assets", "001.png")); err != nil {
+		t.Fatal(err)
+	}
+}
 func TestOverallTrackProgress(t *testing.T) {
 	p := trackProgress{total: [2]int64{180, 20}}
 	if n, total := p.update(0, 180, 180); n != 180 || total != 200 {

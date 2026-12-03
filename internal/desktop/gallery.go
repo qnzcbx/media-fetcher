@@ -28,24 +28,25 @@ import (
 )
 
 type DownloadRecord struct {
-	Animated        bool      `json:"animated,omitempty"`
-	FileIdentity    string    `json:"fileIdentity,omitempty"`
-	DurationSeconds float64   `json:"durationSeconds,omitempty"`
-	Format          string    `json:"format,omitempty"`
-	ID              string    `json:"id"`
-	TaskID          string    `json:"taskId"`
-	SiteID          string    `json:"siteId"`
-	Kind            string    `json:"kind"`
-	Title           string    `json:"title"`
-	SourceURL       string    `json:"sourceUrl"`
-	FinalPath       string    `json:"finalPath"`
-	Thumbnail       string    `json:"thumbnail"`
-	CreatedAt       time.Time `json:"createdAt"`
-	CompletedAt     time.Time `json:"completedAt"`
-	Status          string    `json:"status"`
-	ResourceID      int       `json:"resourceId"`
-	Codec           string    `json:"codec"`
-	FileSize        int64     `json:"fileSize,omitempty"`
+	BundleResources map[string]string `json:"bundleResources,omitempty"`
+	Animated        bool              `json:"animated,omitempty"`
+	FileIdentity    string            `json:"fileIdentity,omitempty"`
+	DurationSeconds float64           `json:"durationSeconds,omitempty"`
+	Format          string            `json:"format,omitempty"`
+	ID              string            `json:"id"`
+	TaskID          string            `json:"taskId"`
+	SiteID          string            `json:"siteId"`
+	Kind            string            `json:"kind"`
+	Title           string            `json:"title"`
+	SourceURL       string            `json:"sourceUrl"`
+	FinalPath       string            `json:"finalPath"`
+	Thumbnail       string            `json:"thumbnail"`
+	CreatedAt       time.Time         `json:"createdAt"`
+	CompletedAt     time.Time         `json:"completedAt"`
+	Status          string            `json:"status"`
+	ResourceID      int               `json:"resourceId"`
+	Codec           string            `json:"codec"`
+	FileSize        int64             `json:"fileSize,omitempty"`
 }
 
 var taskIDPattern = regexp.MustCompile("^[a-f0-9]{32}$")

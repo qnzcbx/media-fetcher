@@ -26,6 +26,7 @@ const filters = computed(() => [
   { id: "video", name: "视频" },
   { id: "image", name: "图片" },
   ...(props.cards.some((item) => item.kind === "audio") ? [{ id: "audio", name: "音频" }] : []),
+  { id: "document", name: "文章" },
 ]);
 const filtered = computed(() =>
   props.cards.filter((item) => !filter.value || item.kind === filter.value),
@@ -89,11 +90,13 @@ const handleRemove = () => {
         <button class="btn-text" @click="selectAll(filtered)">
           {{ allSelected ? "取消全选" : "全选" }}
         </button>
-        <button class="icon-btn" aria-label="关闭" @click="emit('close')"><X :size="20" /></button>
+        <button class="icon-btn" aria-label="关闭" @click="emit('close')">
+          <X :size="20" />
+        </button>
       </div>
     </header>
 
-    <div class="drawer-content">
+    <div class="drawer-content themed-scrollbar">
       <p v-if="error" role="alert" class="error-text">{{ error }}</p>
 
       <nav aria-label="资源类型">

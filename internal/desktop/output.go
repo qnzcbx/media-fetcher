@@ -3,15 +3,23 @@ package desktop
 import (
 	"context"
 	"errors"
-	mediacore "media-fetcher/core/media"
 	"path/filepath"
 
+	"media-fetcher/core/extractor/lofter"
+	mediacore "media-fetcher/core/media"
 	"media-fetcher/pkg/fsutil"
 )
 
 func validateDownload(p DownloadParams, site string) error {
 	hasVideo := p.VideoID >= 0 || p.VideoKey != ""
 	hasAudio := p.AudioID >= 0 || p.AudioKey != ""
+	if p.LofterArchive != nil {
+		if site != lofter.SiteID || p.Mode != "archive" || hasVideo || hasAudio ||
+			p.AudioFormat != "" || len(p.MediaSelections) != 0 || len(p.SelectedImage) != 0 {
+			return errors.New("作品归档参数与资源不匹配")
+		}
+		return mediacore.ValidateLofterArchive(*p.LofterArchive)
+	}
 	if mediacore.IsCollectionSite(site) {
 		if p.Mode == "complete" && !hasVideo && !hasAudio && len(p.SelectedImage) == 0 && p.AccountID == "" && p.AudioFormat == "" {
 			return mediacore.ValidateSelections(p.MediaSelections, site)

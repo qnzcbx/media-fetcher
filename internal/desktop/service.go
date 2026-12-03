@@ -22,6 +22,7 @@ import (
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bluesky"
+	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/tiktok"
 	mediacore "media-fetcher/core/media"
 	"media-fetcher/pkg/vault"
@@ -45,6 +46,7 @@ type DesktopService struct {
 	previewKeys        []previewKey
 	snapshotMu         sync.Mutex
 	snapshot           *extractSnapshot
+	lofterPreviews     map[string]bool
 	snapshotGeneration uint64
 	snapshotTimer      *time.Timer
 	tiktokPending      context.CancelFunc
@@ -122,22 +124,25 @@ func (s *DesktopService) SetWindow(w *mygo.Window) {
 
 // MediaInfoResponse 发送给前端的媒体信息响应结构体
 type MediaInfoResponse struct {
-	MediaItems       []extractor.MediaItem   `json:"mediaItems"`
-	UnavailableMedia int                     `json:"unavailableMedia"`
-	Episodes         []extractor.Episode     `json:"episodes"`
-	SourceURL        string                  `json:"sourceUrl"`
-	SeasonTitle      string                  `json:"seasonTitle"`
-	EpisodeTitle     string                  `json:"episodeTitle"`
-	SiteID           string                  `json:"siteId"`
-	ID               string                  `json:"id"`
-	Title            string                  `json:"title"`
-	Author           string                  `json:"author"`
-	CoverURL         string                  `json:"coverUrl"`
-	IsAnonymous      bool                    `json:"isAnonymous"`
-	UsedAccountID    string                  `json:"usedAccountId"`
-	VideoStreams     []extractor.VideoStream `json:"videoStreams"`
-	AudioStreams     []extractor.AudioStream `json:"audioStreams"`
-	Images           []extractor.ImageItem   `json:"images"`
+	LofterWork       *extractor.LofterWork       `json:"lofterWork,omitempty"`
+	LofterCollection *extractor.LofterCollection `json:"lofterCollection,omitempty"`
+	Type             extractor.MediaType         `json:"type"`
+	MediaItems       []extractor.MediaItem       `json:"mediaItems"`
+	UnavailableMedia int                         `json:"unavailableMedia"`
+	Episodes         []extractor.Episode         `json:"episodes"`
+	SourceURL        string                      `json:"sourceUrl"`
+	SeasonTitle      string                      `json:"seasonTitle"`
+	EpisodeTitle     string                      `json:"episodeTitle"`
+	SiteID           string                      `json:"siteId"`
+	ID               string                      `json:"id"`
+	Title            string                      `json:"title"`
+	Author           string                      `json:"author"`
+	CoverURL         string                      `json:"coverUrl"`
+	IsAnonymous      bool                        `json:"isAnonymous"`
+	UsedAccountID    string                      `json:"usedAccountId"`
+	VideoStreams     []extractor.VideoStream     `json:"videoStreams"`
+	AudioStreams     []extractor.AudioStream     `json:"audioStreams"`
+	Images           []extractor.ImageItem       `json:"images"`
 }
 
 func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResponse, error) {
@@ -173,6 +178,9 @@ func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResp
 	} else {
 		media, err = ext.Extract(ctx, urlStr, options)
 		if err == nil {
+			if media.LofterWork != nil {
+				lofter.ProbeImageSizes(ctx, media.Images, s.credService.GetAnonymousClient(lofter.SiteID))
+			}
 			s.saveExtractSnapshotForGeneration(generation, urlStr, accountID, media)
 		}
 	}
@@ -181,6 +189,7 @@ func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResp
 	}
 
 	return MediaInfoResponse{
+		Type: media.Type, LofterWork: media.LofterWork, LofterCollection: media.LofterCollection,
 		MediaItems: media.MediaItems, UnavailableMedia: media.UnavailableMedia,
 		Episodes: media.Episodes, SourceURL: media.SourceURL, SeasonTitle: media.SeasonTitle, EpisodeTitle: media.EpisodeTitle,
 		SiteID:        media.SiteID,
@@ -239,24 +248,30 @@ func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (strin
 		return previewDataURL(declared, data)
 	}
 
-	if !mediacore.PreviewAllowed(siteId, imgUrl) {
+	normalized := mediacore.PreviewURL(siteId, imgUrl)
+	if normalized == "" {
 		return "", extractor.ErrAPIDenied
 	}
-	key := previewKey{siteId, imgUrl}
-	if val, ok := s.previewCache.Load(key); ok {
-		return val.(string), nil
-	}
-
-	target, err := url.Parse(imgUrl)
+	target, err := url.Parse(normalized)
 	if err != nil {
 		return "", err
 	}
+	external := siteId == lofter.SiteID && !lofter.CDNHost(target.Hostname())
+	if external && !s.hasLofterPreview(normalized) {
+		return "", extractor.ErrAPIDenied
+	}
+	key := previewKey{siteId, normalized}
+	if val, ok := s.previewCache.Load(key); ok {
+		return val.(string), nil
+	}
 	switch siteId {
 	case "lofter":
-		q := target.Query()
-		q.Set("imageView", "")
-		q.Set("thumbnail", "400x0")
-		target.RawQuery = q.Encode()
+		if lofter.CDNHost(target.Hostname()) {
+			q := target.Query()
+			q.Set("imageView", "")
+			q.Set("thumbnail", "400x0")
+			target.RawQuery = q.Encode()
+		}
 	case "bilibili":
 		if !strings.Contains(target.Path, "@") {
 			target.Path += "@400w.jpg"
@@ -270,10 +285,10 @@ func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (strin
 		return "", err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0")
-	if siteId == "lofter" || siteId == "bilibili" {
+	if siteId == "bilibili" || siteId == "lofter" && lofter.CDNHost(target.Hostname()) {
 		req.Header.Set("Referer", "https://www."+siteId+".com")
 	}
-	client := mediacore.PreviewClient(siteId, s.credService)
+	client := mediacore.PreviewClient(siteId, normalized, s.credService)
 	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
@@ -283,6 +298,9 @@ func (s *DesktopService) FetchPreviewBase64(imgUrl string, siteId string) (strin
 	preview, err := readPreview(resp)
 	if err != nil {
 		return "", err
+	}
+	if external && !s.hasLofterPreview(normalized) {
+		return "", extractor.ErrResourceExpired
 	}
 	s.storePreview(key, preview)
 	return preview, nil
@@ -380,6 +398,8 @@ func (s *DesktopService) PollBiliQRCode(qrcodeKey string) (PollResult, error) {
 }
 
 type DownloadParams struct {
+	LofterArchive   *mediacore.LofterArchiveOptions `json:"LofterArchive,omitempty"`
+	relatedFiles    []string
 	MediaSelections []mediacore.MediaSelection
 	Mode            string
 	AudioFormat     string
@@ -452,7 +472,7 @@ func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
 	}
 	previews := make(map[string]string)
 	for _, key := range params.PreviewURLs[:min(len(params.PreviewURLs), 32)] {
-		if value, ok := s.previewCache.Load(previewKey{ext.SiteID(), key}); ok {
+		if value, ok := s.previewCache.Load(previewKey{ext.SiteID(), mediacore.PreviewURL(ext.SiteID(), key)}); ok {
 			previews[key] = value.(string)
 		}
 	}
@@ -472,14 +492,18 @@ func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
 		defer finish()
 		defer close(doneCh)
 		result := mediacore.BatchResult{Pending: 1}
-		if params.Mode == "images" {
+		if params.LofterArchive != nil {
+			result.Pending = max(1, len(params.LofterArchive.WorkIDs))
+		} else if params.Mode == "images" {
 			result.Pending = len(params.SelectedImage)
 		} else if len(params.MediaSelections) > 0 {
 			result.Pending = len(params.MediaSelections)
 		}
 		params.result = &result
 		var err error
-		if len(params.MediaSelections) > 0 {
+		if params.LofterArchive != nil {
+			err = s.doLofterArchive(ctx, params, ext)
+		} else if len(params.MediaSelections) > 0 {
 			err = s.doMediaCollectionDownload(ctx, params, ext)
 		} else {
 			err = s.doDownload(ctx, params)
@@ -642,7 +666,11 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 					})
 				},
 			}
-			path, err := d.DownloadImage(ctx, media.ID, img, opts)
+			fetchImage := d.DownloadImage
+			if media.LofterWork != nil {
+				fetchImage = mediacore.LofterImageDownloader(s.credService.GetAnonymousClient(lofter.SiteID))
+			}
+			path, err := fetchImage(ctx, media.ID, img, opts)
 			if err == nil {
 				s.emitDownload(params.TaskID, itemID, ProgressInfo{Stage: "publishing"})
 				path, err = publishUnique(ctx, path, filepath.Join(outputDir, filepath.Base(path)))
@@ -784,8 +812,19 @@ func (s *DesktopService) completeDownload(ctx context.Context, params DownloadPa
 	if info, err := os.Stat(path); err == nil {
 		record.FileIdentity = fileIdentity(info)
 	}
+	if len(params.relatedFiles) != 0 {
+		record.BundleResources = make(map[string]string, len(params.relatedFiles))
+		for _, rel := range params.relatedFiles {
+			file := filepath.Join(filepath.Dir(path), filepath.FromSlash(rel))
+			if info, err := os.Lstat(file); err == nil {
+				record.BundleResources[rel] = fileIdentity(info)
+			} else {
+				record.BundleResources[rel] = ""
+			}
+		}
+	}
 	record.Format = strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
-	if kind != "image" || animated {
+	if kind == "audio" || kind == "video" || animated {
 		if probe, err := downloader.ProbeMedia(ctx, path); err == nil {
 			record.DurationSeconds = probe.Seconds()
 			if media.SiteID == bluesky.SiteID && kind == "video" {
@@ -803,9 +842,12 @@ func (s *DesktopService) completeDownload(ctx context.Context, params DownloadPa
 		cover = params.previews[media.CoverURL]
 	}
 	if cover == "" && kind == "video" && media.CoverURL != "" {
-		if cached, ok := s.previewCache.Load(previewKey{media.SiteID, media.CoverURL}); ok {
+		if cached, ok := s.previewCache.Load(previewKey{media.SiteID, mediacore.PreviewURL(media.SiteID, media.CoverURL)}); ok {
 			cover = cached.(string)
 		}
+	}
+	if kind == "document" {
+		cover = ""
 	}
 	if kind == "image" {
 		for _, img := range media.Images {

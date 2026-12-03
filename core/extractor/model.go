@@ -10,6 +10,7 @@ const (
 	MediaTypeAudio    MediaType = "audio"
 	MediaTypeImage    MediaType = "image"
 	MediaTypeAnimated MediaType = "animated"
+	MediaTypeDocument MediaType = "document"
 )
 
 // VideoStream 描述单个可下载的视频流轨道信息。
@@ -60,6 +61,34 @@ type ImageItem struct {
 	URL        string   `json:"url"`
 	BackupURLs []string `json:"-"`
 	Filename   string   `json:"filename,omitempty"`
+	Size       int64    `json:"size,omitempty"`
+}
+
+// LofterWork 是正文预览与原文导出的共同来源。
+type LofterWork struct {
+	PublishedAt   int64    `json:"publishedAt,omitempty"`
+	WordCount     int      `json:"wordCount"`
+	Paragraphs    []string `json:"paragraphs"`
+	Truncated     bool     `json:"truncated,omitempty"`
+	CollectionURL string   `json:"collectionUrl,omitempty"`
+	HTML          string   `json:"-"`
+}
+
+type LofterCollection struct {
+	Description string                 `json:"description,omitempty"`
+	Total       int                    `json:"total"`
+	Works       []LofterCollectionItem `json:"works"`
+}
+
+type LofterCollectionItem struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	SourceURL   string `json:"sourceUrl,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	HasImages   bool   `json:"hasImages,omitempty"`
+	WordCount   int    `json:"wordCount,omitempty"`
+	ImageCount  int    `json:"imageCount,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
 }
 
 // Episode 是可以选择的单集，下载时按 URL 重新解析。
@@ -110,24 +139,26 @@ type MediaDownloadTrack struct {
 
 // MediaInfo 统一且结构化地承载自各站点解析出的媒体资源元数据与流描述符。
 type MediaInfo struct {
-	Episodes         []Episode     `json:"episodes,omitempty"`
-	SeasonTitle      string        `json:"season_title,omitempty"`
-	EpisodeTitle     string        `json:"episode_title,omitempty"`
-	SiteID           string        `json:"site_id"`
-	ID               string        `json:"id"`
-	Title            string        `json:"title"`
-	Author           string        `json:"author,omitempty"`
-	CoverURL         string        `json:"cover_url,omitempty"`
-	Duration         time.Duration `json:"duration,omitempty"`
-	Type             MediaType     `json:"type"`
-	IsAnonymous      bool          `json:"is_anonymous"`
-	UsedAccountID    string        `json:"used_account_id,omitempty"`
-	MediaItems       []MediaItem   `json:"media_items,omitempty"`
-	UnavailableMedia int           `json:"unavailable_media,omitempty"`
-	VideoStreams     []VideoStream `json:"video_streams,omitempty"`
-	AudioStreams     []AudioStream `json:"audio_streams,omitempty"`
-	Images           []ImageItem   `json:"images,omitempty"`
-	SourceURL        string        `json:"source_url"`
+	Episodes         []Episode         `json:"episodes,omitempty"`
+	SeasonTitle      string            `json:"season_title,omitempty"`
+	EpisodeTitle     string            `json:"episode_title,omitempty"`
+	SiteID           string            `json:"site_id"`
+	ID               string            `json:"id"`
+	Title            string            `json:"title"`
+	Author           string            `json:"author,omitempty"`
+	CoverURL         string            `json:"cover_url,omitempty"`
+	Duration         time.Duration     `json:"duration,omitempty"`
+	Type             MediaType         `json:"type"`
+	IsAnonymous      bool              `json:"is_anonymous"`
+	UsedAccountID    string            `json:"used_account_id,omitempty"`
+	MediaItems       []MediaItem       `json:"media_items,omitempty"`
+	UnavailableMedia int               `json:"unavailable_media,omitempty"`
+	VideoStreams     []VideoStream     `json:"video_streams,omitempty"`
+	AudioStreams     []AudioStream     `json:"audio_streams,omitempty"`
+	Images           []ImageItem       `json:"images,omitempty"`
+	LofterWork       *LofterWork       `json:"lofter_work,omitempty"`
+	LofterCollection *LofterCollection `json:"lofter_collection,omitempty"`
+	SourceURL        string            `json:"source_url"`
 }
 
 // ExtractOptions 配置解析调用的参数与认证要求。

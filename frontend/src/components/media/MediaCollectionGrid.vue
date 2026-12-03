@@ -112,7 +112,7 @@ const start = () =>
 </script>
 
 <template>
-  <ResourcePickerFrame media scroll-body @close="emit('close')" @keydown.esc.stop="emit('close')">
+  <ResourcePickerFrame scroll-body @close="emit('close')" @keydown.esc.stop="emit('close')">
     <p v-if="error" class="error-msg" role="alert">{{ error }}</p>
     <p v-if="unavailable" class="media-caption" role="status">
       有 {{ unavailable }} 项资源暂不可用

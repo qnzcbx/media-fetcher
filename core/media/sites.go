@@ -61,6 +61,9 @@ func OpenBatch(ext extractor.Extractor, raw string) (func(context.Context, extra
 var youtubeVideoIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 
 func CleanSource(raw string) string {
+	if cleaned := lofter.CleanSource(raw); cleaned != "" {
+		return cleaned
+	}
 	if cleaned := twitter.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}

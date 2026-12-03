@@ -2,7 +2,6 @@
 import { X } from "@lucide/vue";
 
 defineProps<{
-  media?: boolean;
   episodic?: boolean;
   scrollBody?: boolean;
 }>();
@@ -14,7 +13,7 @@ const emit = defineEmits<{ close: [] }>();
   <div class="modal-overlay">
     <section
       class="resource-modal"
-      :class="{ 'is-media': media, 'is-pgc': episodic }"
+      :class="{ 'is-pgc': episodic }"
       role="dialog"
       aria-modal="true"
       aria-labelledby="resource-picker-title"
@@ -25,7 +24,10 @@ const emit = defineEmits<{ close: [] }>();
           <X :size="20" />
         </button>
       </header>
-      <div class="rmodal-body" :class="{ scrollable: scrollBody, 'themed-scrollbar': scrollBody || episodic }">
+      <div
+        class="rmodal-body"
+        :class="{ scrollable: scrollBody, 'themed-scrollbar': scrollBody || episodic }"
+      >
         <slot />
       </div>
       <footer class="rmodal-footer"><slot name="footer" /></footer>
@@ -39,7 +41,8 @@ const emit = defineEmits<{ close: [] }>();
   flex-direction: column;
   width: 680px;
   max-width: 90vw;
-  max-height: 85vh;
+  height: min(640px, calc(100vh - 64px));
+  max-height: calc(100vh - 32px);
   min-height: 0;
   overflow: hidden;
   border-radius: 16px;
@@ -47,9 +50,6 @@ const emit = defineEmits<{ close: [] }>();
   box-shadow: 0 8px 24px var(--shadow-color);
 }
 
-.resource-modal.is-media {
-  height: min(640px, calc(100vh - 64px));
-}
 .resource-modal.is-pgc {
   height: min(780px, calc(100vh - 40px));
   max-height: calc(100vh - 40px);
@@ -87,6 +87,16 @@ const emit = defineEmits<{ close: [] }>();
   flex-shrink: 0;
   padding: 16px 24px;
   border-top: 1px solid var(--border);
+}
+
+@media (max-height: 480px), (max-width: 520px) {
+  .resource-modal:not(.is-pgc) {
+    height: min(640px, calc(100vh - 24px));
+    max-height: calc(100vh - 24px);
+  }
+  .resource-modal:not(.is-pgc) :is(.rmodal-header, .rmodal-body, .rmodal-footer) {
+    padding: 12px 16px;
+  }
 }
 
 :slotted(.error-msg) {

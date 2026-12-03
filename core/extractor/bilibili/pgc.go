@@ -81,7 +81,7 @@ func (e *BilibiliExtractor) extractPGC(ctx context.Context, client *http.Client,
 	for _, section := range season.Result.Section {
 		episodes = append(episodes, section.Episodes...)
 	}
-	media := &extractor.MediaInfo{SiteID: "bilibili", ID: kind + id, Title: season.Result.Title, SeasonTitle: season.Result.Title, CoverURL: season.Result.Cover, Type: extractor.MediaTypeVideo, IsAnonymous: anon, UsedAccountID: account, SourceURL: referer}
+	media := &extractor.MediaInfo{SiteID: "bilibili", ID: kind + id, Title: season.Result.Title, SeasonTitle: season.Result.Title, CoverURL: NormalizeCover(season.Result.Cover), Type: extractor.MediaTypeVideo, IsAnonymous: anon, UsedAccountID: account, SourceURL: referer}
 	var selected *pgcEpisode
 	seen := map[int64]bool{}
 	for i := range episodes {
@@ -109,8 +109,8 @@ func (e *BilibiliExtractor) extractPGC(ctx context.Context, client *http.Client,
 	media.Title = strings.TrimSpace(media.SeasonTitle + " " + media.EpisodeTitle)
 	media.SourceURL = episodeURL(selected.ID)
 	media.Duration = time.Duration(selected.Duration) * time.Millisecond
-	if selected.Cover != "" {
-		media.CoverURL = selected.Cover
+	if cover := NormalizeCover(selected.Cover); cover != "" {
+		media.CoverURL = cover
 	}
 	q := url.Values{"ep_id": {id}, "cid": {strconv.FormatInt(selected.CID, 10)}, "fnval": {strconv.Itoa(webMediaCapabilities)}, "fourk": {"1"}, "fnver": {"0"}}
 	body, err = httpGet(ctx, client, strings.TrimRight(e.apiBase, "/")+"/pgc/player/web/v2/playurl?"+q.Encode(), media.SourceURL)

@@ -11,6 +11,7 @@ import (
 
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
+	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/tiktok"
 )
 
@@ -70,6 +71,7 @@ func (s *DesktopService) clearSnapshotLocked() {
 		s.snapshotTimer = nil
 	}
 	s.snapshot = nil
+	s.lofterPreviews = nil
 }
 
 func (s *DesktopService) setTikTokPending(generation uint64, cancel context.CancelFunc) bool {
@@ -126,6 +128,9 @@ func (s *DesktopService) tiktokPreview() *tiktok.DownloadBatch {
 func (s *DesktopService) invalidateExtractSnapshotForAccount(siteID, accountID string) {
 	s.snapshotMu.Lock()
 	defer s.snapshotMu.Unlock()
+	if siteID == lofter.SiteID {
+		s.lofterPreviews = nil
+	}
 	if s.snapshot == nil {
 		return
 	}
@@ -147,6 +152,15 @@ func (s *DesktopService) saveExtractSnapshotForGeneration(generation uint64, raw
 		return
 	}
 	s.clearSnapshotLocked()
+	if media != nil && media.SiteID == lofter.SiteID {
+		s.lofterPreviews = make(map[string]bool)
+		for _, image := range media.Images {
+			if addr := lofter.ImageURL(image.URL); addr != "" {
+				s.lofterPreviews[addr] = true
+			}
+		}
+		return
+	}
 	if media == nil || !isSnapshotEligibleSite(media.SiteID) || (len(media.VideoStreams) == 0 && len(media.AudioStreams) == 0) {
 		return
 	}
@@ -170,6 +184,12 @@ func (s *DesktopService) invalidateUsedSnapshot(used *extractSnapshot) {
 	if used != nil && s.snapshot == used {
 		s.clearSnapshotLocked()
 	}
+}
+
+func (s *DesktopService) hasLofterPreview(raw string) bool {
+	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
+	return s.lofterPreviews[raw]
 }
 
 func (s *DesktopService) lookupExtractSnapshot(siteID, rawURL, accountID string) *extractSnapshot {

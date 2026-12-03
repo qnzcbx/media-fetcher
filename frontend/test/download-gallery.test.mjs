@@ -79,6 +79,24 @@ try {
   assert.deepEqual(twitterRequest.MediaSelections, [twitterMedia[1]]);
   assert.deepEqual(twitter.cards.value.map(card => card.status), ["queued", "done"]);
 
+  let archiveRequest;
+  const archive = createDownloads({ ...api, start: async request => { archiveRequest = request; } });
+  const anthology = { siteId: "lofter", title: "测试合集", lofterCollection: { works: [
+    { id: "19", title: "上篇" }, { id: "8", title: "下篇" },
+  ] } };
+  const archiveParams = { ...params, Mode: "archive", SelectedImage: [], LofterArchive: { Format: "md", Merge: false, WorkIDs: ["19", "8"] } };
+  assert.equal(await archive.doDownload(archiveParams, anthology, {}), true);
+  const archiveTask = archiveRequest.TaskID;
+  assert.deepEqual(archive.cards.value.map(card => card.id), [`${archiveTask}-19`, `${archiveTask}-8`]);
+  assert.deepEqual(archive.cards.value.map(card => card.kind), ["document", "document"]);
+  archive.handleProgress(event("done", "19", archiveTask, { record: { ...archive.cards.value[0], status: "done" } }));
+  archive.handleProgress(event("item-error", "8", archiveTask));
+  archive.handleProgress(event("partial", "", archiveTask, { message: "历史记录保存失败" }));
+  assert.equal(archive.error.value, "历史记录保存失败");
+  await archive.act(archive.cards.value[1], "retry");
+  assert.deepEqual(archiveRequest.LofterArchive.WorkIDs, ["8"]);
+  assert.deepEqual(archive.cards.value.map(card => card.status), ["queued", "done"]);
+
   // 批量移除：部分失败时保留失败记录，并跳过活动任务。
   const removeState = createDownloads({
     validateDirectory: async (path) => path || "C:\\Downloads",
@@ -202,7 +220,7 @@ try {
     fileSize: Math.round(234.2 * 1024 * 1024), durationSeconds: 377,
   });
   assert.match(ytHtml, /brand-icon--color/);
-  assert.match(ytHtml, /width="14"/);
+  assert.match(ytHtml, /meta-brand-icon[^>]*width="17"/);
   assert.match(ytHtml, /YouTube · 234\.2 MB · 06:17/);
 
   const lofterHtml = await renderRow({
@@ -235,7 +253,7 @@ try {
   });
   assert.match(cardYtHtml, /class="source-badge"/);
   assert.match(cardYtHtml, /title="YouTube"/);
-  assert.match(cardYtHtml, /width="15"/);
+  assert.match(cardYtHtml, /brand-icon[^>]*width="18"/);
   assert.match(cardYtHtml, /brand-icon--mono/);
 
   const cardSelectingHtml = await renderCard(

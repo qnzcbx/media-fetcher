@@ -70,6 +70,7 @@ export interface DownloadFileState {
 }
 
 export interface DownloadParams {
+  LofterArchive?: LofterArchiveOptions;
   MediaSelections: MediaSelection[];
   Mode: string;
   AudioFormat: string;
@@ -88,6 +89,7 @@ export interface DownloadParams {
 }
 
 export interface DownloadRecord {
+  bundleResources?: Record<string, string>;
   animated?: boolean;
   fileIdentity?: string;
   durationSeconds?: number;
@@ -118,6 +120,7 @@ export interface ImageItem {
   index: number;
   url: string;
   filename?: string;
+  size?: number;
 }
 
 /** LifecycleEvent 用于 Go 托盘、窗口关闭与系统通知点击向前端发出的轻量指令。 */
@@ -145,8 +148,42 @@ export interface LifecycleState {
   hasActiveDownload: boolean;
 }
 
+export interface LofterArchiveOptions {
+  Format: string;
+  Merge: boolean;
+  WorkIDs: string[];
+}
+
+export interface LofterCollection {
+  description?: string;
+  total: number;
+  works: LofterCollectionItem[];
+}
+
+export interface LofterCollectionItem {
+  id: string;
+  title: string;
+  sourceUrl?: string;
+  kind?: string;
+  hasImages?: boolean;
+  wordCount?: number;
+  imageCount?: number;
+  unavailable?: boolean;
+}
+
+export interface LofterWork {
+  publishedAt?: number;
+  wordCount: number;
+  paragraphs: string[];
+  truncated?: boolean;
+  collectionUrl?: string;
+}
+
 /** MediaInfoResponse 发送给前端的媒体信息响应结构体 */
 export interface MediaInfoResponse {
+  lofterWork?: LofterWork;
+  lofterCollection?: LofterCollection;
+  type: MediaType;
   mediaItems: MediaItem[];
   unavailableMedia: number;
   episodes: Episode[];

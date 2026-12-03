@@ -16,6 +16,7 @@ const props = withDefaults(
     kind?: "video" | "audio";
     locked?: boolean;
     accentLabel?: boolean;
+    coverOnly?: boolean;
   }>(),
   {
     selected: false,
@@ -41,7 +42,7 @@ watch(
 <template>
   <div
     class="media-card"
-    :class="{ active: selected, locked, 'accent-label': accentLabel }"
+    :class="{ active: selected, locked, 'accent-label': accentLabel, 'cover-only': coverOnly }"
   >
     <button
       class="card-select"
@@ -67,7 +68,7 @@ watch(
         <CheckCircle :size="20" />
       </div>
     </div>
-    <div class="media-label" :class="{ 'interactive-label': $slots.label }">
+    <div v-if="!coverOnly" class="media-label" :class="{ 'interactive-label': $slots.label }">
       <slot name="label">{{ label }}</slot>
     </div>
   </div>
@@ -113,6 +114,13 @@ watch(
   background: var(--input-bg);
 }
 
+.cover-only .media-cover {
+  aspect-ratio: 1;
+}
+.cover-only .media-cover img {
+  display: block;
+}
+
 .media-cover img {
   @apply w-full h-full object-cover;
 }
@@ -155,9 +163,18 @@ watch(
   font-variant-numeric: tabular-nums;
 }
 
-.size-badge { top: 8px; left: 8px; }
-.duration-badge { bottom: 8px; right: 8px; }
-.type-badge { bottom: 8px; left: 8px; }
+.size-badge {
+  top: 8px;
+  left: 8px;
+}
+.duration-badge {
+  bottom: 8px;
+  right: 8px;
+}
+.type-badge {
+  bottom: 8px;
+  left: 8px;
+}
 
 .media-label {
   display: flex;
@@ -176,10 +193,11 @@ watch(
   pointer-events: none;
 }
 
-.interactive-label :slotted(*) { pointer-events: auto; }
+.interactive-label :slotted(*) {
+  pointer-events: auto;
+}
 
 .media-card.accent-label .media-label {
   color: var(--primary);
 }
-
 </style>

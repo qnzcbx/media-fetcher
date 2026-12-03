@@ -8,8 +8,10 @@ import (
 
 	"media-fetcher/core/auth"
 	"media-fetcher/core/extractor"
+	"media-fetcher/core/extractor/bilibili"
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/instagram"
+	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/pkg/httpguard"
 )
@@ -21,9 +23,7 @@ func previewHost(site, host string) bool {
 	}
 	switch site {
 	case "bilibili":
-		return subdomain("hdslb.com") || subdomain("biliimg.com")
-	case "lofter":
-		return subdomain("lf127.net") || strings.HasPrefix(host, "imglf") && (subdomain("127.net") || subdomain("126.net"))
+		return bilibili.CoverHost(host)
 	case "youtube":
 		return subdomain("ytimg.com") || host == "img.youtube.com"
 	case "twitter":
@@ -33,30 +33,47 @@ func previewHost(site, host string) bool {
 }
 
 func PreviewAllowed(site, raw string) bool {
+	return PreviewURL(site, raw) != ""
+}
+
+func PreviewURL(site, raw string) string {
+	switch site {
+	case "bilibili":
+		return bilibili.NormalizeCover(raw)
+	case lofter.SiteID:
+		return lofter.ImageURL(raw)
+	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" ||
 		u.Host != u.Hostname() || u.Path == "" || u.Fragment != "" {
-		return false
+		return ""
 	}
+	ok := false
 	switch site {
 	case bluesky.SiteID:
-		return bluesky.IsCoverURL(raw)
+		ok = bluesky.IsCoverURL(raw)
 	case instagram.SiteID:
-		return instagram.IsMediaURL(raw)
+		ok = instagram.IsMediaURL(raw)
 	case "twitter":
-		return twitter.IsCoverURL(raw)
+		ok = twitter.IsCoverURL(raw)
 	default:
-		return previewHost(site, u.Hostname())
+		ok = previewHost(site, u.Hostname())
 	}
+	if ok {
+		return raw
+	}
+	return ""
 }
 
-func PreviewClient(site string, creds *auth.CredentialService) *http.Client {
+func PreviewClient(site, raw string, creds *auth.CredentialService) *http.Client {
 	var client *http.Client
 	switch site {
 	case bluesky.SiteID:
 		client = bluesky.PreviewClient()
 	case instagram.SiteID:
 		client = instagram.MediaClient(10 * time.Second)
+	case lofter.SiteID:
+		client = lofter.ImageClient(raw, creds.GetAnonymousClient(site))
 	default:
 		base := creds.GetAnonymousClient(site).Transport.(*http.Transport)
 		direct := httpguard.NewTransport(func(host string) bool { return previewHost(site, host) })
@@ -64,7 +81,7 @@ func PreviewClient(site string, creds *auth.CredentialService) *http.Client {
 	}
 	platformRedirect := client.CheckRedirect
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 5 || !PreviewAllowed(site, req.URL.String()) {
+		if len(via) >= 5 || PreviewURL(site, req.URL.String()) != req.URL.String() {
 			return extractor.ErrAPIDenied
 		}
 		if platformRedirect != nil {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { Image, Play, Music, Ellipsis } from "@lucide/vue";
+import { Image, FileText, Play, Music, Ellipsis } from "@lucide/vue";
 import type { GalleryCard } from "../../composables/useDownloads";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
@@ -22,7 +22,11 @@ const moreBtnRef = ref<HTMLElement | null>(null);
 const menuRef = ref<HTMLElement | null>(null);
 const coverTriggerRef = computed(() => (props.card.status === "done" ? null : coverRef.value));
 
-const { isOpen: menu, close: closeMenu, toggle: toggleMenu } = useActionMenu({
+const {
+  isOpen: menu,
+  close: closeMenu,
+  toggle: toggleMenu,
+} = useActionMenu({
   menuRef,
   triggerRef: moreBtnRef,
   extraTriggerRef: coverTriggerRef,
@@ -37,7 +41,13 @@ const pick = (action: string) => {
 </script>
 
 <template>
-  <article ref="rootRef" class="tile" :data-download-card-id="card.id" @contextmenu.prevent="toggleMenu" @keydown.esc="closeMenu">
+  <article
+    ref="rootRef"
+    class="tile"
+    :data-download-card-id="card.id"
+    @contextmenu.prevent="toggleMenu"
+    @keydown.esc="closeMenu"
+  >
     <button
       ref="coverRef"
       class="cover"
@@ -51,15 +61,18 @@ const pick = (action: string) => {
         alt=""
         @error="imageFailed = true"
       />
-      <Image class="placeholder" aria-hidden="true" />
+      <FileText v-if="card.kind === 'document'" class="placeholder" aria-hidden="true" />
+      <Image v-else class="placeholder" aria-hidden="true" />
       <span
         v-if="sourceBrand && !selecting"
         class="source-badge"
         :title="sourceBrand.name"
         :aria-label="sourceBrand.name"
       >
-        <BrandIcon :name="sourceBrand.id" :size="15" variant="mono" />
-        <span class="source-badge__label" aria-hidden="true">{{ sourceBrand.name }}{{ card.animated ? " · GIF 动图" : "" }}</span>
+        <BrandIcon :name="sourceBrand.id" :size="18" variant="mono" />
+        <span class="source-badge__label" aria-hidden="true">
+          {{ sourceBrand.name }}
+        </span>
       </span>
       <Music
         v-if="card.kind === 'audio' && card.status === 'done'"
@@ -71,15 +84,31 @@ const pick = (action: string) => {
         class="play"
         aria-hidden="true"
       />
-      <span v-if="card.fileState === 'missing' || card.fileState === 'unavailable'" class="file-warning">{{ card.fileState === "missing" ? "文件不存在" : "文件不可用" }}</span>
+      <span
+        v-if="card.fileState === 'missing' || card.fileState === 'unavailable'"
+        class="file-warning"
+        >{{ card.fileState === "missing" ? "文件不存在" : "文件不可用" }}</span
+      >
       <Transition name="fade"><DownloadProgressOverlay :card="card" /></Transition>
     </button>
-    <button v-if="!hideMore" ref="moreBtnRef" class="more" aria-label="下载操作" :aria-expanded="menu" @click.stop="toggleMenu">
+    <button
+      v-if="!hideMore"
+      ref="moreBtnRef"
+      class="more"
+      aria-label="下载操作"
+      :aria-expanded="menu"
+      @click.stop="toggleMenu"
+    >
       <Ellipsis :size="16" />
     </button>
     <div v-if="menu" ref="menuRef" class="actions">
       <template v-if="card.status === 'done'">
-        <button :disabled="card.fileState === 'missing' || card.fileState === 'unavailable'" @click="pick('file')">打开文件</button>
+        <button
+          :disabled="card.fileState === 'missing' || card.fileState === 'unavailable'"
+          @click="pick('file')"
+        >
+          打开文件
+        </button>
         <button @click="pick('folder')">打开目录</button>
         <button @click="pick('copy')">复制原链接</button>
       </template>
@@ -104,8 +133,19 @@ const pick = (action: string) => {
 </template>
 
 <style scoped>
-.recycle { color:var(--danger) !important; }
-.file-warning { position:absolute; bottom:5px; z-index:3; color:white; background:#202427bb; padding:3px 6px; border-radius:5px; font-size:12px; }
+.recycle {
+  color: var(--danger) !important;
+}
+.file-warning {
+  position: absolute;
+  bottom: 5px;
+  z-index: 3;
+  color: white;
+  background: #202427bb;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+}
 .tile {
   position: relative;
   min-width: 0;
@@ -148,8 +188,8 @@ img {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 7px;
   background: rgba(19, 21, 26, 0.58);
   color: #ffffff;

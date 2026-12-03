@@ -3,13 +3,10 @@ package lofter
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/url"
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,46 +16,30 @@ import (
 	"media-fetcher/core/extractor"
 )
 
-var (
-	postPathRE = regexp.MustCompile(`^/post/([0-9a-fA-F]+)_([0-9a-fA-F]+)/?$`)
-	imgTagRE   = regexp.MustCompile(`(?is)<img\b[^>]*?\b(?:src|data-src)\s*=\s*["']([^"']+)["']`)
-)
+const SiteID = "lofter"
 
-// LofterExtractor 负责解析网易 LOFTER 博客文章中的图片资源。
+var postPathRE = regexp.MustCompile(`^/post/([0-9a-fA-F]+)_([0-9a-fA-F]+)/?$`)
+
 type LofterExtractor struct {
-	credService *auth.CredentialService
-	apiURL      string
+	credService   *auth.CredentialService
+	apiURL        string
+	collectionAPI string
 }
 
-// New 创建新的 LofterExtractor 实例。
 func New(credService *auth.CredentialService) *LofterExtractor {
 	return &LofterExtractor{
-		credService: credService,
-		apiURL:      "https://api.lofter.com/oldapi/post/detail.api?product=lofter-android-7.9.10",
+		credService:   credService,
+		apiURL:        "https://api.lofter.com/oldapi/post/detail.api?product=lofter-android-7.9.10",
+		collectionAPI: "https://api.lofter.com/v1.1/postCollection.api?product=lofter-android-7.6.12",
 	}
 }
 
-// SetAPIURL 允许在单元测试中覆盖目标端点以重定向到本地 Mock 服务。
-func (e *LofterExtractor) SetAPIURL(u string) {
-	e.apiURL = u
-}
+func (e *LofterExtractor) SetAPIURL(u string) { e.apiURL = u }
+func (e *LofterExtractor) SiteID() string     { return SiteID }
 
-// SiteID 返回平台标识 "lofter"。
-func (e *LofterExtractor) SiteID() string {
-	return "lofter"
-}
-
-// Match 检查传入 URL 是否指向 LOFTER 博文。
-func (e *LofterExtractor) Match(rawURL string) bool {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	if !strings.HasSuffix(host, ".lofter.com") {
-		return false
-	}
-	return postPathRE.MatchString(u.Path)
+func (e *LofterExtractor) Match(raw string) bool {
+	_, err := parseLofterIDs(raw)
+	return err == nil || collectionID(raw) != ""
 }
 
 type postTarget struct {
@@ -66,259 +47,203 @@ type postTarget struct {
 	PostID string
 }
 
-func parseLofterIDs(rawURL string) (postTarget, error) {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return postTarget{}, fmt.Errorf("%w: %v", extractor.ErrInvalidURL, err)
-	}
-	host := strings.ToLower(u.Hostname())
-	if !strings.HasSuffix(host, ".lofter.com") {
-		return postTarget{}, fmt.Errorf("%w: not a lofter.com domain", extractor.ErrInvalidURL)
+func parseLofterIDs(raw string) (postTarget, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !lofterPage(u) || u.Hostname() == "lofter.com" {
+		return postTarget{}, extractor.ErrInvalidURL
 	}
 	m := postPathRE.FindStringSubmatch(u.Path)
 	if m == nil {
-		return postTarget{}, fmt.Errorf("%w: missing /post/blog_post pattern", extractor.ErrInvalidURL)
+		return postTarget{}, extractor.ErrInvalidURL
 	}
-	blogUint, err := strconv.ParseUint(m[1], 16, 64)
-	if err != nil {
-		return postTarget{}, fmt.Errorf("%w: invalid blog id: %v", extractor.ErrInvalidURL, err)
+	blog, blogErr := strconv.ParseUint(m[1], 16, 64)
+	post, postErr := strconv.ParseUint(m[2], 16, 64)
+	if blogErr != nil || postErr != nil || blog == 0 || post == 0 {
+		return postTarget{}, extractor.ErrInvalidURL
 	}
-	postUint, err := strconv.ParseUint(m[2], 16, 64)
-	if err != nil {
-		return postTarget{}, fmt.Errorf("%w: invalid post id: %v", extractor.ErrInvalidURL, err)
-	}
-	return postTarget{
-		BlogID: strconv.FormatUint(blogUint, 10),
-		PostID: strconv.FormatUint(postUint, 10),
-	}, nil
+	return postTarget{strconv.FormatUint(blog, 10), strconv.FormatUint(post, 10)}, nil
 }
 
-type apiResponse struct {
-	Meta struct {
-		Status int    `json:"status"`
-		Msg    string `json:"msg"`
-	} `json:"meta"`
-	Response struct {
-		Posts []json.RawMessage `json:"posts"`
-	} `json:"response"`
+func lofterPage(u *url.URL) bool {
+	if u == nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Hostname() != u.Host {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "lofter.com" || strings.HasSuffix(host, ".lofter.com")
+}
+
+func CleanSource(raw string) string {
+	if id := collectionID(raw); id != "" {
+		return collectionURL(id)
+	}
+	if _, err := parseLofterIDs(raw); err != nil {
+		return ""
+	}
+	u, _ := url.Parse(strings.TrimSpace(raw))
+	return "https://" + strings.ToLower(u.Hostname()) + strings.TrimSuffix(u.Path, "/")
+}
+
+type blogInfo struct {
+	ID   int64  `json:"blogId"`
+	Name string `json:"blogName"`
+	Nick string `json:"blogNickName"`
+	Home string `json:"homePageUrl"`
 }
 
 type postDetails struct {
-	Title      string          `json:"title"`
-	Digest     string          `json:"digest"`
-	Type       int             `json:"type"`
-	PhotoLinks json.RawMessage `json:"photoLinks"`
-	Images     json.RawMessage `json:"images"`
-	Content    string          `json:"content"`
-	BlogInfo   struct {
-		BlogNickName string `json:"blogNickName"`
-	} `json:"blogInfo"`
+	ID           int64           `json:"id"`
+	BlogID       int64           `json:"blogId"`
+	Title        string          `json:"title"`
+	Digest       string          `json:"digest"`
+	Type         int             `json:"type"`
+	PhotoLinks   json.RawMessage `json:"photoLinks"`
+	Images       json.RawMessage `json:"images"`
+	Content      string          `json:"content"`
+	Caption      string          `json:"caption"`
+	WordCount    int             `json:"wordCount"`
+	PublishedAt  int64           `json:"publishTime"`
+	CollectionID int64           `json:"collectionId"`
+	Collection   *collectionMeta `json:"postCollection"`
+	Image        string          `json:"firstImageUrl"`
+	Source       string          `json:"blogPageUrl"`
+	Permalink    string          `json:"permalink"`
+	Blog         blogInfo        `json:"blogInfo"`
+	NeedPay      bool            `json:"needPay"`
+	Private      int             `json:"fansVipPrivate"`
+	Published    *bool           `json:"isPublished"`
+	Valid        int             `json:"valid"`
 }
 
-// Extract 获取 LOFTER 帖子详情并返回解析出的高清图片列表。
-func (e *LofterExtractor) Extract(ctx context.Context, rawURL string, opt extractor.ExtractOptions) (*extractor.MediaInfo, error) {
-	target, err := parseLofterIDs(rawURL)
+func (p postDetails) unavailable() bool {
+	return p.NeedPay || p.Private != 0 || p.Valid != 0 || p.Published != nil && !*p.Published
+}
+
+func (p postDetails) title(id string) string {
+	for _, value := range []string{p.Title, p.Digest} {
+		if text := plainLabel(value); text != "" {
+			const maxTitle = 100
+			runes := []rune(text)
+			if len(runes) > maxTitle {
+				return string(runes[:maxTitle]) + "…"
+			}
+			return text
+		}
+	}
+	return "LOFTER 作品 " + id
+}
+
+func (e *LofterExtractor) Extract(ctx context.Context, raw string, opt extractor.ExtractOptions) (*extractor.MediaInfo, error) {
+	client, err := e.client(opt)
 	if err != nil {
 		return nil, err
 	}
+	if id := collectionID(raw); id != "" {
+		return e.extractCollection(ctx, client, id, opt)
+	}
+	target, err := parseLofterIDs(raw)
+	if err != nil {
+		return nil, err
+	}
+	var response struct {
+		Posts []json.RawMessage `json:"posts"`
+	}
+	if err := fetchAPI(ctx, client, e.apiURL, url.Values{
+		"targetblogid": {target.BlogID}, "postid": {target.PostID},
+	}, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Posts) == 0 {
+		return nil, fmt.Errorf("%w: LOFTER 未返回作品", extractor.ErrAPIDenied)
+	}
+	var post postDetails
+	if err := decodePost(response.Posts[0], &post); err != nil {
+		return nil, fmt.Errorf("%w: LOFTER 作品结构无效", extractor.ErrAPIDenied)
+	}
+	if post.unavailable() || (post.ID != 0 && strconv.FormatInt(post.ID, 10) != target.PostID) ||
+		(post.BlogID != 0 && strconv.FormatInt(post.BlogID, 10) != target.BlogID) {
+		return nil, fmt.Errorf("%w: 当前 LOFTER 作品不可访问", extractor.ErrAPIDenied)
+	}
+	return post.media(target.PostID, CleanSource(raw), opt)
+}
 
-	var client *http.Client
-	isAnon := true
+func decodePost(data json.RawMessage, post *postDetails) error {
+	var wrapper struct {
+		Post json.RawMessage `json:"post"`
+	}
+	if err := json.Unmarshal(data, &wrapper); err != nil {
+		return err
+	}
+	if len(wrapper.Post) > 0 {
+		data = wrapper.Post
+	}
+	return json.Unmarshal(data, post)
+}
+
+func (e *LofterExtractor) client(opt extractor.ExtractOptions) (*http.Client, error) {
+	if opt.RequireAuth && opt.AccountID == "" {
+		return nil, extractor.ErrCredentialExpired
+	}
 	if opt.AccountID != "" {
 		if e.credService == nil {
-			return nil, fmt.Errorf("%w: credential service not configured", extractor.ErrCredentialExpired)
+			return nil, extractor.ErrCredentialExpired
 		}
-		c, err := e.credService.GetClient("lofter", opt.AccountID)
+		client, err := e.credService.GetClient(SiteID, opt.AccountID)
 		if err != nil {
-			return nil, fmt.Errorf("%w: cannot use requested account: %v", extractor.ErrCredentialExpired, err)
+			return nil, fmt.Errorf("%w: %v", extractor.ErrCredentialExpired, err)
 		}
-		client = c
-		isAnon = false
-	} else {
-		if e.credService != nil {
-			client = e.credService.GetAnonymousClient("lofter")
-		} else {
-			client = &http.Client{Timeout: 25 * time.Second}
-		}
+		return client, nil
 	}
+	if e.credService != nil {
+		return e.credService.GetAnonymousClient(SiteID), nil
+	}
+	return &http.Client{Timeout: 25 * time.Second}, nil
+}
 
-	form := url.Values{
-		"targetblogid": {target.BlogID},
-		"postid":       {target.PostID},
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.apiURL, strings.NewReader(form.Encode()))
+func fetchAPI(ctx context.Context, client *http.Client, endpoint string, form url.Values, target any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", extractor.ErrNetworkFailed, err)
+		return fmt.Errorf("%w: 无法建立 LOFTER 请求", extractor.ErrNetworkFailed)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", extractor.ErrNetworkFailed, err)
+		return fmt.Errorf("%w: %w", extractor.ErrNetworkFailed, err)
 	}
 	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", extractor.ErrNetworkFailed, err)
-	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: HTTP status %d", extractor.ErrAPIDenied, resp.StatusCode)
+		return apiStatus(resp.StatusCode)
 	}
-
-	var res apiResponse
-	if err := json.Unmarshal(body, &res); err != nil {
-		return nil, fmt.Errorf("%w: invalid JSON response: %v", extractor.ErrAPIDenied, err)
-	}
-	if res.Meta.Status != 200 {
-		return nil, fmt.Errorf("%w: LOFTER API error %d: %s", extractor.ErrAPIDenied, res.Meta.Status, res.Meta.Msg)
-	}
-	if len(res.Response.Posts) == 0 {
-		return nil, fmt.Errorf("%w: LOFTER returned empty posts array", extractor.ErrAPIDenied)
-	}
-
-	rawPost := res.Response.Posts[0]
-	var wrapper map[string]json.RawMessage
-	if err := json.Unmarshal(rawPost, &wrapper); err == nil {
-		if nested, ok := wrapper["post"]; ok && len(nested) > 0 {
-			rawPost = nested
-		}
-	}
-
-	var details postDetails
-	if err := json.Unmarshal(rawPost, &details); err != nil {
-		return nil, fmt.Errorf("%w: unmarshal post details: %v", extractor.ErrAPIDenied, err)
-	}
-
-	imageURLs, err := extractImageURLs(details)
+	const limit = 8 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("%w: %w", extractor.ErrNetworkFailed, err)
 	}
-	if len(imageURLs) == 0 {
-		return nil, fmt.Errorf("%w: no extractable image resources found", extractor.ErrUnsupportedMedia)
+	var envelope struct {
+		Meta struct {
+			Status int `json:"status"`
+		} `json:"meta"`
+		Response json.RawMessage `json:"response"`
 	}
-
-	title := details.Title
-	if title == "" {
-		title = details.Digest
+	if len(body) > limit || json.Unmarshal(body, &envelope) != nil {
+		return fmt.Errorf("%w: LOFTER 响应无效", extractor.ErrAPIDenied)
 	}
-	if title == "" {
-		title = fmt.Sprintf("LOFTER 帖子 %s", target.PostID)
+	if envelope.Meta.Status != http.StatusOK {
+		return apiStatus(envelope.Meta.Status)
 	}
-
-	media := &extractor.MediaInfo{
-		SiteID:        "lofter",
-		ID:            target.PostID,
-		Title:         title,
-		Author:        details.BlogInfo.BlogNickName,
-		Type:          extractor.MediaTypeImage,
-		IsAnonymous:   isAnon,
-		UsedAccountID: opt.AccountID,
-		SourceURL:     rawURL,
+	if len(envelope.Response) == 0 || string(envelope.Response) == "null" || json.Unmarshal(envelope.Response, target) != nil {
+		return fmt.Errorf("%w: LOFTER 数据无效", extractor.ErrAPIDenied)
 	}
-
-	for i, uStr := range imageURLs {
-		u, err := url.Parse(uStr)
-		primaryURL := uStr
-		var backupUrls []string
-
-		ext := ".jpg"
-		if err == nil {
-			if parsedExt := path.Ext(u.Path); parsedExt != "" {
-				ext = parsedExt
-			}
-			if u.RawQuery != "" && u.Query().Has("imageView") {
-				cleanU := *u
-				q := cleanU.Query()
-				q.Del("imageView")
-				q.Del("thumbnail")
-				q.Del("quality")
-				q.Del("stripmeta")
-				q.Del("type")
-				cleanU.RawQuery = q.Encode()
-				primaryURL = cleanU.String()
-				backupUrls = append(backupUrls, uStr)
-			}
-		}
-
-		media.Images = append(media.Images, extractor.ImageItem{
-			Index:      i + 1,
-			URL:        primaryURL,
-			BackupURLs: backupUrls,
-			Filename:   fmt.Sprintf("%03d%s", i+1, ext),
-		})
-	}
-
-	if len(media.Images) > 0 {
-		media.CoverURL = media.Images[0].URL
-	}
-
-	return media, nil
+	return nil
 }
 
-func extractImageURLs(p postDetails) ([]string, error) {
-	switch p.Type {
-	case 2: // 图片帖子
-		return parsePhotoLinks(p.PhotoLinks)
-	case 5: // 问答/图片帖子
-		return parsePhotoLinks(p.Images)
-	case 1: // 包含图片的图文长文章帖子
-		var candidates []string
-		for _, m := range imgTagRE.FindAllStringSubmatch(p.Content, -1) {
-			candidates = append(candidates, html.UnescapeString(m[1]))
-		}
-		return cleanURLs(candidates), nil
-	default:
-		return nil, fmt.Errorf("%w: unsupported LOFTER post type %d", extractor.ErrUnsupportedMedia, p.Type)
+func apiStatus(status int) error {
+	cause := extractor.ErrAPIDenied
+	if status >= 500 && status <= 599 || status == http.StatusTooManyRequests {
+		cause = extractor.ErrNetworkFailed
+	} else if status == http.StatusGone {
+		cause = extractor.ErrResourceExpired
 	}
-}
-
-func parsePhotoLinks(raw json.RawMessage) ([]string, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil, errors.New("empty photoLinks")
-	}
-	if raw[0] == '"' {
-		var str string
-		if err := json.Unmarshal(raw, &str); err != nil {
-			return nil, err
-		}
-		raw = []byte(str)
-	}
-
-	var items []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil, err
-	}
-
-	var urls []string
-	for _, item := range items {
-		// LOFTER API uses "orign"
-		var original string
-		if val, ok := item["orign"]; ok {
-			_ = json.Unmarshal(val, &original)
-		}
-		if original != "" {
-			urls = append(urls, original)
-		}
-	}
-	return cleanURLs(urls), nil
-}
-
-func cleanURLs(candidates []string) []string {
-	seen := make(map[string]bool)
-	var result []string
-	for _, raw := range candidates {
-		trimmed := strings.TrimSpace(raw)
-		u, err := url.Parse(trimmed)
-		if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
-			continue
-		}
-		if !seen[trimmed] {
-			seen[trimmed] = true
-			result = append(result, trimmed)
-		}
-	}
-	return result
+	return fmt.Errorf("%w: LOFTER 状态 %d", cause, status)
 }

@@ -10,6 +10,7 @@ import MediaParsingOverlay from "./components/home/MediaParsingOverlay.vue";
 import SupportedSites from "./components/home/SupportedSites.vue";
 import MediaCollectionGrid from "./components/media/MediaCollectionGrid.vue";
 import ResourcePicker from "./components/media/ResourcePicker.vue";
+import LofterPicker from "./components/media/LofterPicker.vue";
 import CredentialModal from "./components/credential/CredentialModal.vue";
 import BilibiliQRModal from "./components/credential/BilibiliQRModal.vue";
 import DownloadGallery from "./components/download/DownloadGallery.vue";
@@ -55,7 +56,16 @@ const {
   closeQRModal,
 } = useCredentials();
 
-const { isParsing, parseError, episodeError, selectedEpisodeURL, parseEpisode, mediaInfo, parse, clearMediaInfo } = useMediaParser();
+const {
+  isParsing,
+  parseError,
+  episodeError,
+  selectedEpisodeURL,
+  parseEpisode,
+  mediaInfo,
+  parse,
+  clearMediaInfo,
+} = useMediaParser();
 const { previewMap, loadPreviews } = useMediaPreview();
 const {
   selectedVideoID,
@@ -112,9 +122,10 @@ const highlightedRecordId = ref("");
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 const parsingSiteId = ref("");
 const isPreparing = ref(false);
-const pickerMedia = computed(() => isPreparing.value ? null : mediaInfo.value);
+const pickerMedia = computed(() => (isPreparing.value ? null : mediaInfo.value));
 const isHomeParsing = computed(
-  () => currentView.value === "home" && !pickerMedia.value && (isPreparing.value || isParsing.value),
+  () =>
+    currentView.value === "home" && !pickerMedia.value && (isPreparing.value || isParsing.value),
 );
 
 const creativeLogoMode = computed(() => preferences.value.creativeLogoMode);
@@ -125,20 +136,33 @@ const logoHost = useCreativeLogoHost({
   currentView,
   isParsing: isHomeParsing,
 });
-const captureMedia = useMediaCapture(homeContent, computed(() =>
-  currentView.value === "home" && !logoHost.windowSuspended.value && !drawerOpen.value &&
-  !settingsOpen.value && !showAuthManage.value && lifecycleModalMode.value === null,
-));
+const captureMedia = useMediaCapture(
+  homeContent,
+  computed(
+    () =>
+      currentView.value === "home" &&
+      !logoHost.windowSuspended.value &&
+      !drawerOpen.value &&
+      !settingsOpen.value &&
+      !showAuthManage.value &&
+      lifecycleModalMode.value === null,
+  ),
+);
 
 // 切换页面、打开抽屉或弹窗时统一收起已展开的更多操作菜单。
-watch([currentView, drawerOpen, settingsOpen, showAuthManage, mediaInfo, lifecycleModalMode], () => {
-  closeActiveActionMenu();
-});
+watch(
+  [currentView, drawerOpen, settingsOpen, showAuthManage, mediaInfo, lifecycleModalMode],
+  () => {
+    closeActiveActionMenu();
+  },
+);
 
 const logoutTarget = ref<SafeAccount>();
 const logoutBusy = ref(false);
 const logoutError = ref("");
-const accountBusy = computed(() => isParsing.value || isPreparing.value || isDownloading.value || logoutBusy.value);
+const accountBusy = computed(
+  () => isParsing.value || isPreparing.value || isDownloading.value || logoutBusy.value,
+);
 const requestLogout = (account: SafeAccount) => {
   if (accountBusy.value) return;
   logoutError.value = "";
@@ -150,7 +174,11 @@ const confirmLogout = async () => {
   logoutBusy.value = true;
   logoutError.value = "";
   // 即使磁盘清理失败，旧 Jar 也可能已撤销，先使资源快照失效。
-  if (mediaInfo.value?.siteId === account.siteId && mediaInfo.value.usedAccountId === account.accountId) closeResourcePicker();
+  if (
+    mediaInfo.value?.siteId === account.siteId &&
+    mediaInfo.value.usedAccountId === account.accountId
+  )
+    closeResourcePicker();
   closeQRModal();
   try {
     await logout(account);
@@ -393,14 +421,19 @@ const applyResult = (url: string, media: MediaInfoResponse) => {
 
 const twitterID = /^[1-9][0-9]{0,19}$/;
 const quickGifSelection = (media: MediaInfoResponse): MediaSelection | undefined => {
-  if (media.siteId !== "twitter" || media.unavailableMedia !== 0 || media.mediaItems?.length !== 1) return;
+  if (media.siteId !== "twitter" || media.unavailableMedia !== 0 || media.mediaItems?.length !== 1)
+    return;
   const item = media.mediaItems[0];
   if (item.type !== "animated" || !twitterID.test(item.postId) || !twitterID.test(item.id)) return;
   // 解析器已按实际分辨率、帧率和码率排序。
-  const stream = item.progressiveStreams?.find(candidate =>
-    candidate.container === "mp4" && !!candidate.stream_key?.trim() && candidate.stream_key.length <= 2048,
+  const stream = item.progressiveStreams?.find(
+    (candidate) =>
+      candidate.container === "mp4" &&
+      !!candidate.stream_key?.trim() &&
+      candidate.stream_key.length <= 2048,
   );
-  if (stream?.stream_key) return { PostID: item.postId, MediaID: item.id, StreamKey: stream.stream_key };
+  if (stream?.stream_key)
+    return { PostID: item.postId, MediaID: item.id, StreamKey: stream.stream_key };
 };
 
 const handleParse = async () => {
@@ -428,9 +461,10 @@ const handleParse = async () => {
     if (res) {
       episodeOptions.value = res.episodes?.length && !res.videoStreams?.length ? res.episodes : [];
       applyResult(target.url, res);
-      const selection = !isDownloading.value && currentView.value === "home" && quickGifSelection(res);
+      const selection =
+        !isDownloading.value && currentView.value === "home" && quickGifSelection(res);
       if (selection) {
-        await handleCollectionDownload([selection], card => {
+        await handleCollectionDownload([selection], (card) => {
           captured = { cardId: card.id, preview: previewMap.value[res.mediaItems[0].coverUrl] };
         });
       }
@@ -462,14 +496,24 @@ const handleEpisode = async (episodeURL: string) => {
   if (res) applyResult(episodeURL, res);
 };
 
-const handleStartDownload = async (mode: string, format: string) => {
-  if (isParsing.value || !snapshot || mediaInfo.value !== snapshot.media ||
-    (selectedEpisodeURL.value && snapshot.url !== selectedEpisodeURL.value)) return;
+const handleStartDownload = async (
+  mode: string,
+  format: string,
+  archive?: import("./mygo").LofterArchiveOptions,
+) => {
+  if (
+    isParsing.value ||
+    !snapshot ||
+    mediaInfo.value !== snapshot.media ||
+    (selectedEpisodeURL.value && snapshot.url !== selectedEpisodeURL.value)
+  )
+    return;
   const { url, media } = snapshot;
 
   const params = {
     URL: url,
     MediaSelections: [],
+    LofterArchive: archive,
     Mode: mode,
     AudioFormat: format,
     CoverPreview: previewMap.value[media.coverUrl] ?? "",
@@ -481,30 +525,44 @@ const handleStartDownload = async (mode: string, format: string) => {
         : [media.coverUrl],
     AccountID: media.usedAccountId,
     OutputDir: preferences.value.downloadDirectory,
-    VideoID: mode === "images" || mode === "audio" ? -1 : selectedVideoID.value,
-    VideoCodec: mode === "images" || mode === "audio" ? "" : selectedVideoCodec.value,
-    VideoKey: mode === "images" || mode === "audio" ? "" : selectedVideoKey.value,
+    VideoID: archive || mode === "images" || mode === "audio" ? -1 : selectedVideoID.value,
+    VideoCodec: archive || mode === "images" || mode === "audio" ? "" : selectedVideoCodec.value,
+    VideoKey: archive || mode === "images" || mode === "audio" ? "" : selectedVideoKey.value,
     AudioKey: mode === "audio" || mode === "complete" ? selectedAudioKey.value : "",
-    AudioID: mode === "images" || mode === "video" ? -1 : selectedAudioID.value,
-    SelectedImage: media.images?.length ? selectedImages.value : [],
+    AudioID: archive || mode === "images" || mode === "video" ? -1 : selectedAudioID.value,
+    SelectedImage: mode === "images" ? selectedImages.value : [],
   };
 
   if ((await doDownload(params, media, previewMap.value)) && mediaInfo.value === media)
     closeResourcePicker();
 };
 
-const isCollectionSite = (site: string) => ["twitter", "bluesky", "instagram", "tiktok"].includes(site);
+const handleLofterCollection = async (url: string) => {
+  const original = snapshot;
+  if (!original || isParsing.value || original.media.lofterWork?.collectionUrl !== url) return;
+  const result = await parse(url, original.media.usedAccountId, () => snapshot === original);
+  if (result) applyResult(url, result);
+};
 
-const handleCollectionDownload = async (selection: MediaSelection[], onAccepted?: (card: GalleryCard) => void) => {
+const isCollectionSite = (site: string) =>
+  ["twitter", "bluesky", "instagram", "tiktok"].includes(site);
+
+const handleCollectionDownload = async (
+  selection: MediaSelection[],
+  onAccepted?: (card: GalleryCard) => void,
+) => {
   if (isParsing.value || !snapshot || mediaInfo.value !== snapshot.media) return;
   const { url, media } = snapshot;
   if (!isCollectionSite(media.siteId)) return;
   const params = {
     MediaSelections: selection,
+    LofterArchive: undefined,
     URL: url,
     Mode: "complete",
     AudioFormat: "",
-    PreviewURLs: media.mediaItems.filter(item => selection.some(selected => selected.MediaID === item.id)).map(item => item.coverUrl),
+    PreviewURLs: media.mediaItems
+      .filter((item) => selection.some((selected) => selected.MediaID === item.id))
+      .map((item) => item.coverUrl),
     CoverPreview: "",
     AccountID: "",
     OutputDir: preferences.value.downloadDirectory,
@@ -540,7 +598,7 @@ const handleUnlock = () => {
     if (res) {
       applyResult(original.url, res);
       if (res.audioStreams?.some((audio) => audio.id === oldAudioId)) {
-        const audio = res.audioStreams.find(audio => audio.id === oldAudioId)!;
+        const audio = res.audioStreams.find((audio) => audio.id === oldAudioId)!;
         selectedAudioID.value = audio.id;
         selectedAudioKey.value = `${audio.id}|${audio.codec}|${audio.kind ?? ""}`;
       }
@@ -551,11 +609,31 @@ const handleUnlock = () => {
 
 <template>
   <RecycleConfirmation
-    :action="logoutTarget ? { title: '退出账号', name: logoutTarget.name || 'Bilibili', description: '退出后将清除本地登录凭证。', confirmLabel: '退出' } : undefined"
-    :busy="accountBusy" :error="logoutError"
-    @cancel="logoutTarget = undefined; logoutError = ''" @confirm="confirmLogout"
+    :action="
+      logoutTarget
+        ? {
+            title: '退出账号',
+            name: logoutTarget.name || 'Bilibili',
+            description: '退出后将清除本地登录凭证。',
+            confirmLabel: '退出',
+          }
+        : undefined
+    "
+    :busy="accountBusy"
+    :error="logoutError"
+    @cancel="
+      logoutTarget = undefined;
+      logoutError = '';
+    "
+    @confirm="confirmLogout"
   />
-  <RecycleConfirmation :confirmation="recycleConfirmation" :busy="isRemoving" :error="managementError" @cancel="recycleConfirmation = undefined" @confirm="confirmRecycle" />
+  <RecycleConfirmation
+    :confirmation="recycleConfirmation"
+    :busy="isRemoving"
+    :error="managementError"
+    @cancel="recycleConfirmation = undefined"
+    @confirm="confirmRecycle"
+  />
   <LifecycleModal
     :mode="lifecycleModalMode"
     :activeDownload="lifecycleModalActiveDownload"
@@ -588,9 +666,17 @@ const handleUnlock = () => {
           data-capture-source
           v-model="url"
           :isParsing="isPreparing || isParsing"
-          @submit="clearAutoFillNotice(); handleParse()"
+          @submit="
+            clearAutoFillNotice();
+            handleParse();
+          "
           @pasteError="(msg) => (parseError = msg)"
-          @pasteSuccess="(text) => { parseError = ''; markManualInput(text); }"
+          @pasteSuccess="
+            (text) => {
+              parseError = '';
+              markManualInput(text);
+            }
+          "
           @clear="markUserCleared"
           @inputFocus="logoHost.onInputFocus"
           @inputBlur="logoHost.onInputBlur"
@@ -618,8 +704,14 @@ const handleUnlock = () => {
           :error="drawerOpen ? '' : downloadError || (recycleConfirmation ? '' : managementError)"
           @action="act"
           @cancel="doCancel"
-          @openDrawer="drawerOpen = true; refreshFileStates()"
-          @openView="currentView = 'downloads'; refreshFileStates()"
+          @openDrawer="
+            drawerOpen = true;
+            refreshFileStates();
+          "
+          @openView="
+            currentView = 'downloads';
+            refreshFileStates();
+          "
         />
       </main>
       <MediaParsingOverlay :active="isHomeParsing" :siteId="parsingSiteId" />
@@ -636,7 +728,7 @@ const handleUnlock = () => {
         @cancel="doCancel"
         @back="currentView = 'home'"
         @removeSelected="removeMultiple"
-      @recycleSelected="recycleMultiple"
+        @recycleSelected="recycleMultiple"
       />
     </Transition>
 
@@ -686,6 +778,22 @@ const handleUnlock = () => {
       @download="handleCollectionDownload"
     />
 
+    <LofterPicker
+      v-else-if="pickerMedia?.lofterWork || pickerMedia?.lofterCollection"
+      :media="pickerMedia"
+      :previewMap="previewMap"
+      :selectedImages="selectedImages"
+      :busy="isDownloading"
+      :parsing="isParsing"
+      :error="parseError || downloadError"
+      @close="closeResourcePicker"
+      @openCollection="handleLofterCollection"
+      @toggleImage="toggleImage"
+      @toggleAllImages="toggleAllImages(pickerMedia.images ?? [])"
+      @downloadImages="handleStartDownload('images', '')"
+      @archive="handleStartDownload('archive', '', $event)"
+    />
+
     <!-- Resource Selection Modal -->
     <ResourcePicker
       :episodes="episodeOptions"
@@ -704,7 +812,6 @@ const handleUnlock = () => {
       :selectedVideoKey="selectedVideoKey"
       :selectedAudioID="selectedAudioID"
       :selectedAudioKey="selectedAudioKey"
-      :selectedImages="selectedImages"
       :uniqueVideoStreams="uniqueVideoStreams"
       :showUnlockCard="showUnlockCard"
       :defaultAudioFormat="preferences.defaultAudioFormat"
@@ -718,9 +825,12 @@ const handleUnlock = () => {
           selectedVideoKey = streamKey;
         }
       "
-      @update:selectedAudio="(id, key) => { selectedAudioID = id; selectedAudioKey = key; }"
-      @toggleImage="toggleImage"
-      @toggleAllImages="toggleAllImages"
+      @update:selectedAudio="
+        (id, key) => {
+          selectedAudioID = id;
+          selectedAudioKey = key;
+        }
+      "
       @unlock="handleUnlock"
     />
 

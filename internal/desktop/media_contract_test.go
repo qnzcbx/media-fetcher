@@ -56,10 +56,26 @@ func TestPreviewRejectsNonImageAndIsolatesCache(t *testing.T) {
 	if got, err := s.FetchPreviewBase64(raw, "bilibili"); err != nil || got != "bilibili fixture" {
 		t.Fatalf("站点缓存隔离失败：%q, %v", got, err)
 	}
+	for _, variant := range []string{strings.TrimPrefix(raw, "https:"), strings.Replace(raw, "https:", "http:", 1)} {
+		if got, err := s.FetchPreviewBase64(variant, "bilibili"); err != nil || got != "bilibili fixture" {
+			t.Fatalf("封面协议别名未复用缓存：%q %v", got, err)
+		}
+	}
 	for _, site := range []string{"lofter", "unknown", "tiktok"} {
 		if _, err := s.FetchPreviewBase64(raw, site); err == nil {
 			t.Fatalf("%s 绕过了地址或会话检查", site)
 		}
+	}
+	generation := s.resetExtractSnapshot()
+	s.saveExtractSnapshotForGeneration(generation, "https://user.lofter.com/post/a_b", "", &extractor.MediaInfo{
+		SiteID: "lofter", Images: []extractor.ImageItem{{URL: raw}},
+	})
+	if got, err := s.FetchPreviewBase64(raw, "lofter"); err != nil || got != "lofter fixture" {
+		t.Fatalf("解析作品中的外部图片预览失败：%q %v", got, err)
+	}
+	s.ClearExtractSnapshot()
+	if _, err := s.FetchPreviewBase64(raw, "lofter"); err == nil {
+		t.Fatal("重置后外部预览绕过授权")
 	}
 }
 
@@ -92,6 +108,10 @@ func TestMediaTaskOutcomes(t *testing.T) {
 		{"credential_expired", extractor.ErrCredentialExpired},
 		{"resource_expired", extractor.ErrResourceExpired},
 		{"resource_expired", &downloader.HTTPStatusError{Code: 410}},
+		{"network", &downloader.HTTPStatusError{Code: 500}},
+		{"network", &downloader.HTTPStatusError{Code: 502}},
+		{"network", &downloader.HTTPStatusError{Code: 503}},
+		{"access_denied", &downloader.HTTPStatusError{Code: 403}},
 		{"unsupported_media", extractor.ErrUnsupportedMedia},
 		{"output_failed", &outputFailure{errors.New("目录不可写")}},
 	} {
@@ -100,6 +120,10 @@ func TestMediaTaskOutcomes(t *testing.T) {
 		if got.code != pair.code || !errors.Is(got, pair.err) {
 			t.Fatalf("错误 = %v，期望类别 %s", got, pair.code)
 		}
+	}
+	partial := taskProgress(t.Context(), media.BatchResult{Succeeded: 1, Failed: 1, HistoryWarnings: 1}, extractor.ErrNetworkFailed)
+	if partial.Stage != "partial" || !strings.Contains(partial.Message, "历史记录保存失败") {
+		t.Fatalf("部分成功遗漏历史警告：%+v", partial)
 	}
 }
 

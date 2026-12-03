@@ -40,6 +40,8 @@ func classifyMediaError(err error) mediaError {
 		problem.code, problem.message = "resource_expired", "媒体下载链接已失效，请重新解析。"
 	case errors.Is(err, extractor.ErrUnsupportedMedia):
 		problem.code, problem.message = "unsupported_media", mediaErrorURL.ReplaceAllString(err.Error(), "<URL>")
+	case errors.As(err, &status) && (status.Code >= 500 && status.Code <= 599 || status.Code == http.StatusTooManyRequests):
+		problem.code, problem.message = "network", mediaErrorURL.ReplaceAllString(err.Error(), "<URL>")
 	case errors.Is(err, extractor.ErrAPIDenied), errors.Is(err, downloader.ErrInvalidHTTPStatus):
 		problem.code, problem.message = "access_denied", mediaErrorURL.ReplaceAllString(err.Error(), "<URL>")
 	case errors.Is(err, extractor.ErrNetworkFailed), errors.Is(err, context.DeadlineExceeded), errors.Is(err, downloader.ErrIncompleteDownload), errors.As(err, &network):
@@ -69,6 +71,9 @@ func taskProgress(ctx context.Context, result media.BatchResult, err error) Prog
 	if result.Succeeded > 0 {
 		event.Stage = "partial"
 		event.Message = fmt.Sprintf("已下载 %d 项，%d 项失败。", result.Succeeded, result.Failed)
+		if result.HistoryWarnings > 0 {
+			event.Message += fmt.Sprintf("其中 %d 项历史记录保存失败。", result.HistoryWarnings)
+		}
 		return event
 	}
 	result.Failed += result.Pending

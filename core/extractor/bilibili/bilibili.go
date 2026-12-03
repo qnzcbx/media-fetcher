@@ -238,7 +238,7 @@ func (e *BilibiliExtractor) Extract(ctx context.Context, rawURL string, opt extr
 		ID:            target.BVID,
 		Title:         vReply.Data.Title,
 		Author:        vReply.Data.Owner.Name,
-		CoverURL:      vReply.Data.Pic,
+		CoverURL:      NormalizeCover(vReply.Data.Pic),
 		Type:          extractor.MediaTypeVideo,
 		IsAnonymous:   isAnon,
 		UsedAccountID: opt.AccountID,

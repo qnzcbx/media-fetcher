@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"os"
 	"time"
 )
@@ -54,7 +55,11 @@ func (s *DesktopService) PrepareDownloadDeletion(ids []string) (DeletePlan, erro
 		if err != nil || !s.fileState(r).CanRecycle {
 			continue
 		}
-		plan.Targets = append(plan.Targets, DeleteTarget{ID: r.ID, Name: info.Name(), Path: r.FinalPath})
+		path, err := recyclePath(r)
+		if err != nil {
+			continue
+		}
+		plan.Targets = append(plan.Targets, DeleteTarget{ID: r.ID, Name: info.Name(), Path: path})
 		snapshot.identities[r.ID] = fileIdentity(info)
 		snapshot.records[r.ID] = r
 	}
@@ -83,7 +88,8 @@ func (s *DesktopService) ExecuteDownloadDeletion(token string) ([]RecycleResult,
 		}
 		original := plan.records[r.ID]
 		info, err := os.Lstat(r.FinalPath)
-		if err != nil || r.FinalPath != original.FinalPath || r.FileIdentity != original.FileIdentity || fileIdentity(info) != expected {
+		if err != nil || r.FinalPath != original.FinalPath || r.FileIdentity != original.FileIdentity || fileIdentity(info) != expected ||
+			!maps.Equal(r.BundleResources, original.BundleResources) {
 			return nil, errors.New("文件在确认期间发生变化，请重新检查")
 		}
 		if !s.fileState(r).CanRecycle {

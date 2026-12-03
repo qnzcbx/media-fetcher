@@ -5,7 +5,7 @@ import { progressText } from "../../utils/downloadStatus";
 import { isSelectableCard } from "../../composables/useGallerySelection";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
-import { Image, Play, Music, Ellipsis, Check } from "@lucide/vue";
+import { Image, FileText, Play, Music, Ellipsis, Check } from "@lucide/vue";
 import { downloadAPI } from "../../api/download";
 import type { GalleryCard } from "../../composables/useDownloads";
 import BrandIcon from "../icons/BrandIcon.vue";
@@ -71,7 +71,7 @@ const recoveredDuration = ref<number>();
 let attemptedId = "";
 const recoverDuration = async () => {
   const { id, status, kind, durationSeconds } = props.card;
-  if (status !== "done" || kind === "image" || durationSeconds || attemptedId === id) return;
+  if (status !== "done" || (kind !== "video" && kind !== "audio") || durationSeconds || attemptedId === id) return;
   attemptedId = id;
   recoveredDuration.value = undefined;
   try {
@@ -125,6 +125,7 @@ const joinBrandMeta = (text: string) =>
           alt=""
           @error="imageFailed = true"
         />
+        <FileText v-else-if="card.kind === 'document'" class="placeholder" aria-hidden="true" />
         <Image v-else class="placeholder" aria-hidden="true" />
         <Music
           v-if="card.kind === 'audio' && card.status === 'done'"
@@ -146,7 +147,7 @@ const joinBrandMeta = (text: string) =>
         <BrandIcon
           v-if="sourceBrand"
           :name="sourceBrand.id"
-          :size="14"
+          :size="17"
           variant="color"
           class="meta-brand-icon"
         />

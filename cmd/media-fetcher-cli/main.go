@@ -20,6 +20,7 @@ import (
 	"media-fetcher/core/auth"
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
+	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/tiktok"
 	mediacore "media-fetcher/core/media"
 	coreruntime "media-fetcher/core/runtime"
@@ -122,7 +123,7 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 
-	if ext.SiteID() == tiktok.SiteID {
+	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID {
 		targetURL = mediacore.CleanSource(targetURL)
 	}
 	fmt.Printf("正在使用 [%s] 解析器解析: %s\n", ext.SiteID(), targetURL)
@@ -142,6 +143,19 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 		fmt.Printf("作者: %s\n", media.Author)
 	}
 	fmt.Printf("模式: 匿名=%v (使用账号: %s)\n", media.IsAnonymous, media.UsedAccountID)
+	if collection := media.LofterCollection; collection != nil {
+		fmt.Printf("合集：%d 篇，当前接口返回 %d 篇\n", collection.Total, len(collection.Works))
+		for i, work := range collection.Works {
+			availability := ""
+			if work.Unavailable {
+				availability = "（不可用）"
+			}
+			fmt.Printf("  [%d] %s%s\n", i+1, work.Title, availability)
+		}
+	}
+	if work := media.LofterWork; work != nil {
+		fmt.Printf("正文：%d 字，图片：%d 张\n", work.WordCount, len(media.Images))
+	}
 
 	for i, item := range media.MediaItems {
 		fmt.Printf("  媒体 [%d] %s（ID %s，%s）\n", i+1, item.Title, item.ID, item.Type)
@@ -302,6 +316,9 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	audioFormat := fs.String("audio-format", "original", "音频输出 original/m4a/mp3")
 	audioOnly := fs.Bool("audio-only", false, "仅下载音频")
 	videoOnly := fs.Bool("video-only", false, "仅下载视频")
+	documentFormat := fs.String("format", "", "LOFTER 导出格式 txt/md/html/docx，或 images")
+	saveMode := fs.String("save", "separate", "LOFTER 合集保存方式 separate/merge")
+	works := fs.String("works", "", "LOFTER 合集作品序号，从 1 开始并用逗号分隔")
 	requireAuth := fs.Bool("require-auth", false, "必须使用登录账号")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -330,7 +347,10 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		return fmt.Errorf("匹配站点解析器失败: %w", err)
 	}
 
-	if ext.SiteID() == tiktok.SiteID {
+	if ext.SiteID() != lofter.SiteID && (*documentFormat != "" || *saveMode != "separate" || *works != "") {
+		return errors.New("归档参数仅适用于 LOFTER")
+	}
+	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID {
 		targetURL = mediacore.CleanSource(targetURL)
 	}
 	fmt.Printf("正在解析资源: %s\n", targetURL)
@@ -348,6 +368,21 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	}
 	if err := os.MkdirAll(*outputDir, 0755); err != nil {
 		return fmt.Errorf("创建输出目录失败: %w", err)
+	}
+
+	if media.LofterWork != nil || media.LofterCollection != nil {
+		if *audioOnly || *videoOnly || *audioIdx != -1 || *videoIdx != -1 || *audioKey != "" || *videoKey != "" || *mediaIndex != 0 {
+			return errors.New("LOFTER 不接受音视频轨道参数")
+		}
+		if *documentFormat == "" && (media.LofterCollection != nil || media.Type == extractor.MediaTypeDocument) {
+			*documentFormat = "md"
+		}
+		if *documentFormat == "images" && media.LofterCollection == nil {
+			*documentFormat = ""
+		}
+		if *documentFormat != "" || *saveMode != "separate" || *works != "" {
+			return downloadLofterArchive(ctx, ext, media, *outputDir, *documentFormat, *saveMode, *works, credService)
+		}
 	}
 
 	if media.SiteID == "twitter" {
@@ -429,9 +464,13 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 			return err
 		}
 		defer os.RemoveAll(work)
+		fetchImage := d.DownloadImage
+		if media.LofterWork != nil {
+			fetchImage = mediacore.LofterImageDownloader(credService.GetAnonymousClient(lofter.SiteID))
+		}
 		return downloadBatch(ctx, len(media.Images), func(i int) error {
 			img := media.Images[i]
-			path, err := d.DownloadImage(ctx, media.ID, img, downloader.DownloadOptions{OutputDir: work})
+			path, err := fetchImage(ctx, media.ID, img, downloader.DownloadOptions{OutputDir: work})
 			if err != nil {
 				return fmt.Errorf("图片 %d 下载失败: %w", img.Index, err)
 			}
