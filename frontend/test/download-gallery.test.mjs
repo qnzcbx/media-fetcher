@@ -40,7 +40,7 @@ try {
   assert.equal(progressPercent(event("images", "1", latest, { total: 20, downloaded: 10 })), 50);
   state.handleProgress(event("done", "1", latest, { record: { ...state.cards.value[0], status: "done", finalPath: "one.png" } }));
   state.handleProgress(event("item-error", "2"));
-  state.handleProgress(event("finished"));
+  state.handleProgress(event("partial", "", latest, { result: { succeeded: 1, failed: 1, pending: 0, historyWarnings: 0 } }));
   assert.deepEqual(state.cards.value.map((card) => card.status), ["done", "failed"]);
 
   assert.equal(await state.doDownload({ ...params, SelectedImage: [3] }, media, {}), true);
@@ -69,14 +69,14 @@ try {
       id: MediaID, postId: PostID, title: MediaID, progressiveStreams: [{ id: 0, stream_key: StreamKey }],
     })),
   };
-  assert.equal(await twitter.doDownload({ ...params, TwitterMedia: twitterMedia }, tweet, {}), true);
+  assert.equal(await twitter.doDownload({ ...params, MediaSelections: twitterMedia }, tweet, {}), true);
   const twitterTask = twitterRequest.TaskID;
   assert.deepEqual(twitter.cards.value.map(card => card.id), [`${twitterTask}-200`, `${twitterTask}-201`]);
   twitter.handleProgress(event("done", "200", twitterTask, { record: { ...twitter.cards.value[0], status: "done" } }));
   twitter.handleProgress(event("item-error", "201", twitterTask));
-  twitter.handleProgress(event("finished", "", twitterTask));
+  twitter.handleProgress(event("partial", "", twitterTask, { result: { succeeded: 1, failed: 1, pending: 0, historyWarnings: 0 } }));
   await twitter.act(twitter.cards.value[1], "retry");
-  assert.deepEqual(twitterRequest.TwitterMedia, [twitterMedia[1]]);
+  assert.deepEqual(twitterRequest.MediaSelections, [twitterMedia[1]]);
   assert.deepEqual(twitter.cards.value.map(card => card.status), ["queued", "done"]);
 
   // 批量移除：部分失败时保留失败记录，并跳过活动任务。
@@ -254,6 +254,30 @@ try {
     thumbnail: "", createdAt: "", completedAt: "", status: "done", resourceId: 1, codec: "",
   });
   assert.doesNotMatch(cardUnknownHtml, /class="source-badge"/);
+
+  const group = createDownloads(api);
+  const request = { ...params, SelectedImage: [1, 2] };
+  await group.doDownload(request, media, {});
+  group.handleProgress(event("item-error", "1"));
+  group.handleProgress(event("item-error", "2"));
+  group.handleProgress(event("error", "", latest, {
+    errorCode: "access_denied", message: "站点拒绝访问该资源。",
+    result: { succeeded: 0, failed: 2, pending: 0, historyWarnings: 0 },
+  }));
+  assert.deepEqual(group.cards.value.map((item) => item.status), ["failed", "failed"]);
+  assert.equal(group.isDownloading.value, false);
+  assert.equal(group.error.value, "站点拒绝访问该资源。");
+  await group.doDownload({ ...request, SelectedImage: [1] }, media, {});
+  group.handleProgress(event("done", "1", latest, {
+    record: { ...group.cards.value[0], status: "done", finalPath: "one.png" },
+    message: "文件已下载，历史记录保存失败",
+  }));
+  group.handleProgress(event("finished", "", latest, {
+    result: { succeeded: 1, failed: 0, pending: 0, historyWarnings: 1 },
+  }));
+  assert.equal(group.cards.value[0].status, "done");
+  assert.equal(group.error.value, "文件已下载，历史记录保存失败");
+  assert.equal(group.isDownloading.value, false);
 
   console.log("下载图库任务状态回归通过");
 } finally {

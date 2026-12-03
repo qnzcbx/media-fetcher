@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	mediacore "media-fetcher/core/media"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,15 +57,15 @@ func TestTikTokPreviewSnapshotLifecycle(t *testing.T) {
 
 func TestTikTokMediaSelection(t *testing.T) {
 	p := DownloadParams{URL: "https://vt.tiktok.com/Share12/", Mode: "complete", VideoID: -1, AudioID: -1,
-		MediaSelections: []MediaSelection{{PostID: "9876500000000000123", MediaID: "image-" + strings.Repeat("a", 64), StreamKey: "image:646x811:jpg"}}}
-	if err := validateDownload(p); err != nil {
+		MediaSelections: []mediacore.MediaSelection{{PostID: "9876500000000000123", MediaID: "image-" + strings.Repeat("a", 64), StreamKey: "image:646x811:jpg"}}}
+	if err := validateDownload(p, "tiktok"); err != nil {
 		t.Fatalf("有效短链图集选择被拒绝：%v", err)
 	}
 	if name := strings.Repeat("a", 32) + "-" + p.MediaSelections[0].MediaID + ".jpg"; filepath.Base(name) != name || !filepath.IsLocal(name) {
 		t.Fatalf("媒体 ID 无法用在本地缩略图名：%q", name)
 	}
 	p.MediaSelections[0].StreamKey = "https://p16.tiktokcdn-us.com/arbitrary"
-	if err := validateDownload(p); err == nil {
+	if err := validateDownload(p, "tiktok"); err == nil {
 		t.Fatal("下载选择接受了任意 URL")
 	}
 }

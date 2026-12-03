@@ -20,20 +20,15 @@ import (
 	"media-fetcher/core/auth"
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
-	"media-fetcher/core/extractor/bilibili"
-	"media-fetcher/core/extractor/bluesky"
-	"media-fetcher/core/extractor/instagram"
-	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/tiktok"
-	"media-fetcher/core/extractor/twitter"
-	"media-fetcher/core/extractor/youtube"
+	mediacore "media-fetcher/core/media"
 	coreruntime "media-fetcher/core/runtime"
 	"media-fetcher/pkg/vault"
 )
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	code := run(ctx, os.Args[1:], getRegistry)
+	code := run(ctx, os.Args[1:], mediacore.NewRegistry)
 	stop()
 	os.Exit(code)
 }
@@ -99,18 +94,6 @@ func handleRuntime(ctx context.Context) error {
 	return enc.Encode(snap)
 }
 
-func getRegistry(credService *auth.CredentialService) *extractor.Registry {
-	reg := extractor.NewRegistry()
-	reg.Register(bilibili.New(credService))
-	reg.Register(youtube.New())
-	reg.Register(twitter.New(credService))
-	reg.Register(bluesky.New())
-	reg.Register(instagram.New())
-	reg.Register(tiktok.New())
-	reg.Register(lofter.New(credService))
-	return reg
-}
-
 func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.CredentialService) *extractor.Registry) error {
 	fs := flag.NewFlagSet("extract", flag.ContinueOnError)
 	accountID := fs.String("account", "", "使用的账号ID（留空使用匿名模式）")
@@ -140,7 +123,7 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	defer cancel()
 
 	if ext.SiteID() == tiktok.SiteID {
-		targetURL = tiktok.CleanSource(targetURL)
+		targetURL = mediacore.CleanSource(targetURL)
 	}
 	fmt.Printf("正在使用 [%s] 解析器解析: %s\n", ext.SiteID(), targetURL)
 	media, err := ext.Extract(ctx, targetURL, extractor.ExtractOptions{
@@ -348,23 +331,11 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	}
 
 	if ext.SiteID() == tiktok.SiteID {
-		targetURL = tiktok.CleanSource(targetURL)
+		targetURL = mediacore.CleanSource(targetURL)
 	}
 	fmt.Printf("正在解析资源: %s\n", targetURL)
-	resolve := func(ctx context.Context, opt extractor.ExtractOptions) (*extractor.MediaInfo, error) {
-		return ext.Extract(ctx, targetURL, opt)
-	}
-	var download downloader.MediaPlanDownload
-	if inst, ok := ext.(*instagram.Extractor); ok {
-		batch := instagram.NewDownloadBatch(inst, targetURL)
-		resolve = batch.Extract
-		download = batch.Download
-	} else if ext.SiteID() == tiktok.SiteID {
-		batch := tiktok.NewDownloadBatch(targetURL)
-		defer batch.Close()
-		resolve = batch.Extract
-		download = batch.Download
-	}
+	resolve, download, closeBatch := mediacore.OpenBatch(ext, targetURL)
+	defer closeBatch()
 	media, err := resolve(ctx, extractor.ExtractOptions{
 		AccountID:   *accountID,
 		RequireAuth: *requireAuth,
@@ -396,11 +367,10 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		if *audioOnly {
 			mode = "audio"
 		}
-		client := twitter.MediaClient(credService.GetAnonymousClient("twitter"))
-		client.Timeout = 0
+		client := mediacore.TwitterDownloadClient(credService.GetAnonymousClient("twitter"))
 		return downloadCollectionItem(ctx, media.SiteID, client, media.MediaItems[*mediaIndex-1], *outputDir, mode, *audioFormat, *videoIdx, *videoKey, nil)
 	}
-	if media.SiteID == bluesky.SiteID || media.SiteID == instagram.SiteID || media.SiteID == tiktok.SiteID {
+	if mediacore.IsCollectionSite(media.SiteID) {
 		if *audioOnly || *videoOnly || *audioIdx != -1 || *audioKey != "" || *audioFormat != "original" {
 			return errors.New("该媒体集合仅支持下载完整资源")
 		}
@@ -461,12 +431,7 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		defer os.RemoveAll(work)
 		return downloadBatch(ctx, len(media.Images), func(i int) error {
 			img := media.Images[i]
-			filename := fmt.Sprintf("%s_%s", media.ID, img.Filename)
-			if img.Filename == "" {
-				filename = fmt.Sprintf("%s_%03d.jpg", media.ID, img.Index)
-			}
-			opts := downloader.DownloadOptions{OutputDir: work, Filename: filename}
-			path, err := downloadWithBackup(ctx, d, img.URL, img.BackupURLs, opts)
+			path, err := d.DownloadImage(ctx, media.ID, img, downloader.DownloadOptions{OutputDir: work})
 			if err != nil {
 				return fmt.Errorf("图片 %d 下载失败: %w", img.Index, err)
 			}
@@ -529,8 +494,6 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		}
 	}
 
-	var downloadedVideo string
-	var downloadedAudio string
 	var selectedVideo *extractor.VideoStream
 	var selectedAudio *extractor.AudioStream
 
@@ -550,69 +513,23 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	}
 	defer os.RemoveAll(work)
 
-	if !*audioOnly && vIdx >= 0 && vIdx < len(media.VideoStreams) {
-		vs := media.VideoStreams[vIdx]
-		selectedVideo = &vs
-		opts := downloader.DownloadOptions{
-			OutputDir:    work,
-			Filename:     "video.tmp",
-			Headers:      vs.Headers,
-			ChunkSize:    vs.ChunkSize,
-			ExpectedSize: vs.Size,
-		}
-		fmt.Printf("正在下载视频: %s (codec=%s)\n", vs.QualityLabel, vs.Codec)
-
-		downloadedVideo, err = downloadWithBackup(ctx, d, vs.URL, vs.BackupURLs, opts)
-		if err != nil {
-			return fmt.Errorf("视频下载失败: %w", err)
-		}
+	if !*audioOnly && vIdx >= 0 {
+		selectedVideo = &media.VideoStreams[vIdx]
+		fmt.Printf("选择视频: %s (codec=%s)\n", selectedVideo.QualityLabel, selectedVideo.Codec)
 	}
-
-	if !*videoOnly && aIdx >= 0 && aIdx < len(media.AudioStreams) {
-		as := media.AudioStreams[aIdx]
-		selectedAudio = &as
-		opts := downloader.DownloadOptions{
-			OutputDir:    work,
-			Filename:     "audio.tmp",
-			Headers:      as.Headers,
-			ChunkSize:    as.ChunkSize,
-			ExpectedSize: as.Size,
-		}
-		fmt.Printf("正在下载音轨: %s (codec=%s)\n", as.Quality, as.Codec)
-		downloadedAudio, err = downloadWithBackup(ctx, d, as.URL, as.BackupURLs, opts)
-		if err != nil {
-			return fmt.Errorf("音频下载失败: %w", err)
-		}
+	if !*videoOnly && aIdx >= 0 {
+		selectedAudio = &media.AudioStreams[aIdx]
+		fmt.Printf("选择音轨: %s (codec=%s)\n", selectedAudio.Quality, selectedAudio.Codec)
 	}
-
-	if downloadedVideo != "" && downloadedAudio != "" {
-		fmt.Println("正在合并音视频...")
-		container, err := downloader.ResolveVideoContainerFromFiles(ctx, selectedVideo.Codec, selectedAudio.Codec, downloadedVideo, downloadedAudio)
-		if err != nil {
-			return fmt.Errorf("容器决策失败: %w", err)
-		}
-		staged := filepath.Join(work, "output."+container)
-		if err := downloader.MuxVideoAudio(ctx, "", downloadedVideo, downloadedAudio, staged); err != nil {
+	files, err := d.DownloadTracks(ctx, work, selectedVideo, selectedAudio, nil)
+	if err != nil {
+		return err
+	}
+	staged, format, err := files.Prepare(ctx, work, *audioFormat, func(stage string) { fmt.Println(stage) })
+	if err != nil {
+		if files.Video != "" && files.Audio != "" {
 			return fmt.Errorf("合并失败: %w", err)
 		}
-		return publishDownload(ctx, staged, *outputDir, title+"."+container)
-	}
-
-	input, format := downloadedAudio, *audioFormat
-	switch {
-	case downloadedVideo != "":
-		input = downloadedVideo
-		format, err = downloader.ResolveVideoContainerFromFiles(ctx, selectedVideo.Codec, "", input, "")
-	case downloadedAudio == "":
-		return errors.New("未选择任何可下载轨道")
-	case format == "original":
-		format, err = downloader.OriginalAudioFormat(ctx, input)
-	}
-	if err != nil {
-		return fmt.Errorf("容器决策失败: %w", err)
-	}
-	staged, err := downloader.PrepareSingleTrack(ctx, input, filepath.Join(work, "output."+format), format, func(stage string) { fmt.Println(stage) })
-	if err != nil {
 		return err
 	}
 	return publishDownload(ctx, staged, *outputDir, title+"."+format)
@@ -639,18 +556,4 @@ func readTrackIndex(ctx context.Context) (int, error) {
 		}
 		return index, nil
 	}
-}
-
-func downloadWithBackup(ctx context.Context, d *downloader.Downloader, url string, backups []string, opts downloader.DownloadOptions) (string, error) {
-	path, err := d.Download(ctx, nil, url, opts)
-	for _, backup := range backups {
-		if err == nil || ctx.Err() != nil {
-			break
-		}
-		path, err = d.Download(ctx, nil, backup, opts)
-	}
-	if err != nil && ctx.Err() != nil {
-		return "", ctx.Err()
-	}
-	return path, err
 }

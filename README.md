@@ -95,7 +95,7 @@ Go CLI 与桌面端共用 `core/runtime` 工具发现核心，统一按以下顺
 
 ## CLI 使用说明
 
-CLI 与桌面端共用同一套 `core/` 解析、凭证、代理与下载封装实现。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
+CLI 与桌面端共用七站装配、媒体下载、封装和不可覆盖发布。同名文件自动顺延。批次部分成功时，CLI 保留已发布文件、列出成功与失败数并返回非零退出码。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
 
 ```bash
 # 查看版本、运行组件状态与已保存的脱敏账号列表
@@ -172,7 +172,7 @@ pnpm run release:windows
 
 ```bash
 # Go 核心与桌面服务全量测试（不依赖本机登录态或实网下载）
-go test -count=1 ./core/... ./internal/... ./pkg/... ./test/...
+go test -count=1 ./core/... ./internal/... ./pkg/... ./test/... ./cmd/media-fetcher-cli
 
 # 前端五套契约回归测试
 pnpm run test:youtube

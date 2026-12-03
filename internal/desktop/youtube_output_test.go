@@ -150,7 +150,7 @@ func TestDesktopYouTubeStreamKeyAndLosslessContainers(t *testing.T) {
 				AudioID:     tc.aID,
 				AudioKey:    tc.aKey,
 			}
-			if err := validateDownload(p); err != nil {
+			if err := validateDownload(p, "youtube"); err != nil {
 				t.Fatalf("validateDownload failed: %v", err)
 			}
 			if err := s.doDownload(context.Background(), p); err != nil {

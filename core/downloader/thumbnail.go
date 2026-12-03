@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"time"
 
 	coreruntime "media-fetcher/core/runtime"
@@ -31,8 +32,15 @@ func ExtractVideoFrame(ctx context.Context, path string, edge int) ([]byte, erro
 
 	// 先在前三秒寻找非黑画面，没有合适画面时保留有效的第一帧。
 	data, err := extract(scale + ",blackframe=amount=0:threshold=24,metadata=mode=select:key=lavfi.blackframe.pblack:value=98:function=less")
-	if err == nil && len(data) == 0 {
+	// 随包构建没有 blackframe，可用亮度统计继续避开黑色片头。
+	if ctx.Err() == nil && missingThumbnailFilter(err, "blackframe") {
+		data, err = extract(scale + ",signalstats,metadata=mode=select:key=lavfi.signalstats.YAVG:value=24:function=greater")
+	}
+	if ctx.Err() == nil && (err == nil && len(data) == 0 || missingThumbnailFilter(err, "signalstats") || missingThumbnailFilter(err, "metadata")) {
 		data, err = extract(scale)
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	if err != nil {
 		return nil, err
@@ -41,4 +49,12 @@ func ExtractVideoFrame(ctx context.Context, path string, edge int) ([]byte, erro
 		return nil, errors.New("视频没有可用画面")
 	}
 	return data, nil
+}
+
+func missingThumbnailFilter(err error, name string) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return false
+	}
+	return strings.Contains(string(exit.Stderr), "No such filter: '"+name+"'")
 }

@@ -62,7 +62,7 @@ try {
     $env:MEDIA_FETCHER_FFPROBE_PATH = $stagedFfprobe
     try {
       Exec-Checked 'Step 2/6: Go core & desktop tests (staged LGPL FFmpeg, isolated AppData)' {
-        & go test -count=1 ./core/... ./internal/... ./pkg/... ./test/...
+        & go test -count=1 ./core/... ./internal/... ./pkg/... ./test/... ./cmd/media-fetcher-cli
       }
       Exec-Checked 'Step 2/6: Frontend contract tests' {
         & pnpm run test:youtube

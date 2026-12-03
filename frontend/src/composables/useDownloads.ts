@@ -8,6 +8,7 @@ import type {
   DeletePlan,
 } from "../mygo";
 import { isActiveStatus, isProcessingStage } from "../utils/downloadStatus";
+import { decodeMediaError } from "../utils/parseError";
 import type { MediaPreviews } from "./useMediaPreview";
 
 type Request = Omit<DownloadParams, "TaskID">;
@@ -45,6 +46,7 @@ export function createDownloads(api = downloadAPI) {
     if (!task || task.terminal || event.taskId !== task.id) return;
 
     if (!event.itemId) {
+      if (!["finished", "partial", "error", "cancelled"].includes(event.stage)) return;
       task.terminal = true;
       for (const card of task.cards) {
         if (card.status === "done" || card.status === "failed") continue;
@@ -86,9 +88,7 @@ export function createDownloads(api = downloadAPI) {
     ).join("");
     const createdAt = new Date().toISOString();
     const taskCards = seeds.map((seed, index) => {
-      const twitter = params.TwitterMedia?.[index];
-      const item = params.MediaSelections?.[index];
-      const selected = twitter ?? item;
+      const selected = params.MediaSelections?.[index];
       const itemId = selected?.MediaID ?? (seed.kind === "image" ? seed.resourceId : "media");
       return {
         ...seed,
@@ -104,8 +104,7 @@ export function createDownloads(api = downloadAPI) {
         progress: undefined,
         retry: {
           ...params,
-          TwitterMedia: twitter ? [twitter] : [],
-          MediaSelections: item ? [item] : [],
+          MediaSelections: selected ? [selected] : [],
           SelectedImage: !selected && seed.kind === "image" ? [seed.resourceId] : [],
         },
       };
@@ -122,7 +121,7 @@ export function createDownloads(api = downloadAPI) {
       return task.cards;
     } catch (cause) {
       active.value = undefined;
-      error.value = cause instanceof Error ? cause.message : "无法启动下载，请重试";
+      error.value = cause instanceof Error ? decodeMediaError(cause).message : "无法启动下载，请重试";
       return;
     }
   };
@@ -133,7 +132,7 @@ export function createDownloads(api = downloadAPI) {
     previews: MediaPreviews,
     onAccepted?: (card: GalleryCard) => void,
   ) => {
-    const collection = params.TwitterMedia?.length ? params.TwitterMedia : params.MediaSelections;
+    const collection = params.MediaSelections;
     if (collection?.length) {
       const seeds = collection.flatMap((selected) => {
         const item = media.mediaItems?.find(

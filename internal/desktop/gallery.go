@@ -12,22 +12,18 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	_ "golang.org/x/image/webp"
+
 	"media-fetcher/core/downloader"
-	"media-fetcher/core/extractor/bluesky"
-	"media-fetcher/core/extractor/instagram"
-	"media-fetcher/core/extractor/tiktok"
-	"media-fetcher/core/extractor/twitter"
+	mediacore "media-fetcher/core/media"
 	"media-fetcher/pkg/fsutil"
 )
 
@@ -118,49 +114,6 @@ func writeHistory(dir string, records []DownloadRecord) error {
 		return err
 	}
 	return publishHistoryFile(dir, "history.json", data)
-}
-
-var youtubeVideoIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
-
-func cleanSource(raw string) string {
-	if cleaned := twitter.CleanSource(raw); cleaned != "" {
-		return cleaned
-	}
-	if cleaned := bluesky.CleanSource(raw); cleaned != "" {
-		return cleaned
-	}
-	if cleaned := instagram.CleanSource(raw); cleaned != "" {
-		return cleaned
-	}
-	if cleaned := tiktok.CleanSource(raw); cleaned != "" {
-		return cleaned
-	}
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return ""
-	}
-	host := strings.ToLower(u.Hostname())
-	q := u.Query()
-	kept := url.Values{}
-
-	switch host {
-	case "bilibili.com", "www.bilibili.com", "m.bilibili.com":
-		if n, err := strconv.Atoi(q.Get("p")); err == nil && n > 0 {
-			kept.Set("p", strconv.Itoa(n))
-		}
-	case "youtube.com", "www.youtube.com", "m.youtube.com":
-		if strings.TrimRight(u.Path, "/") == "/watch" {
-			if vid := q.Get("v"); youtubeVideoIDPattern.MatchString(vid) {
-				kept.Set("v", vid)
-			}
-		}
-	}
-
-	u.RawQuery = kept.Encode()
-	u.ForceQuery = false
-	u.Fragment = ""
-	u.User = nil
-	return u.String()
 }
 
 func makeThumbnail(data []byte) ([]byte, error) {
@@ -296,7 +249,7 @@ func (s *DesktopService) OpenDownloadRecord(id, action string) error {
 		}
 		switch action {
 		case "source":
-			if source := cleanSource(r.SourceURL); source != "" {
+			if source := mediacore.CleanSource(r.SourceURL); source != "" {
 				return mygo.Shell.OpenExternal(source)
 			}
 		case "file", "folder":

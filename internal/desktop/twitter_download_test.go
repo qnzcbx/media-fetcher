@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"context"
+	mediacore "media-fetcher/core/media"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,8 +77,8 @@ func TestTwitterBatchOrderCancellationAndHistory(t *testing.T) {
 			media := &extractor.MediaInfo{ID: "100", SiteID: "twitter"}
 			params := DownloadParams{URL: post, OutputDir: t.TempDir(), VideoID: -1, AudioID: -1, Mode: "complete", TaskID: taskID}
 			for _, id := range []string{"200", "201", "202"} {
-				sel := MediaSelection{PostID: "100", MediaID: id, StreamKey: "100:" + id + ":http-500"}
-				params.TwitterMedia = append(params.TwitterMedia, sel)
+				sel := mediacore.MediaSelection{PostID: "100", MediaID: id, StreamKey: "100:" + id + ":http-500"}
+				params.MediaSelections = append(params.MediaSelections, sel)
 				media.MediaItems = append(media.MediaItems, extractor.MediaItem{
 					ID: id, PostID: "100", SourceURL: post, Title: id,
 					ProgressiveStreams: []extractor.VideoStream{
@@ -85,9 +86,9 @@ func TestTwitterBatchOrderCancellationAndHistory(t *testing.T) {
 					},
 				})
 			}
-			crossed := params.TwitterMedia[0]
-			crossed.StreamKey = params.TwitterMedia[1].StreamKey
-			if _, _, err := matchMediaSelection("twitter", media, crossed); err == nil {
+			crossed := params.MediaSelections[0]
+			crossed.StreamKey = params.MediaSelections[1].StreamKey
+			if _, _, err := mediacore.MatchSelection("twitter", media, crossed); err == nil {
 				t.Fatal("接受了其他媒体的画质键")
 			}
 			fixture := &twitterBatchFixture{media: media}
@@ -146,30 +147,30 @@ func TestTwitterBatchOrderCancellationAndHistory(t *testing.T) {
 func TestBlueskyCollectionSelectionIdentity(t *testing.T) {
 	const postID = "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/test"
 	const blob = "bafkreih7qpo7ef7hhtm7ehi7paimlieddrn5argpq4eayz6teez2qbsr7m"
-	first := MediaSelection{PostID: postID, MediaID: "1-" + blob, StreamKey: "1-" + blob + ":blob"}
-	second := MediaSelection{PostID: postID, MediaID: "2-" + blob, StreamKey: "2-" + blob + ":cdn"}
+	first := mediacore.MediaSelection{PostID: postID, MediaID: "1-" + blob, StreamKey: "1-" + blob + ":blob"}
+	second := mediacore.MediaSelection{PostID: postID, MediaID: "2-" + blob, StreamKey: "2-" + blob + ":cdn"}
 	media := &extractor.MediaInfo{SiteID: "bluesky", ID: postID}
-	for _, sel := range []MediaSelection{first, second} {
+	for _, sel := range []mediacore.MediaSelection{first, second} {
 		media.MediaItems = append(media.MediaItems, extractor.MediaItem{ID: sel.MediaID, PostID: postID,
 			ProgressiveStreams: []extractor.VideoStream{{StreamKey: sel.StreamKey, URL: "https://media.example.com/blob"}}})
 	}
-	if err := validateMediaSelections([]MediaSelection{first, second}, "bluesky"); err != nil {
+	if err := mediacore.ValidateSelections([]mediacore.MediaSelection{first, second}, "bluesky"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := matchMediaSelection("bluesky", media, first); err != nil {
+	if _, _, err := mediacore.MatchSelection("bluesky", media, first); err != nil {
 		t.Fatal(err)
 	}
 	wrong := first
 	wrong.StreamKey = second.StreamKey
-	if _, _, err := matchMediaSelection("bluesky", media, wrong); err == nil {
+	if _, _, err := mediacore.MatchSelection("bluesky", media, wrong); err == nil {
 		t.Fatal("接受了其他图片的规格键")
 	}
 	wrong = first
 	wrong.PostID += "another"
-	if _, _, err := matchMediaSelection("bluesky", media, wrong); err == nil {
+	if _, _, err := mediacore.MatchSelection("bluesky", media, wrong); err == nil {
 		t.Fatal("接受了其他帖子的媒体")
 	}
-	if validateMediaSelections([]MediaSelection{first, first}, "bluesky") == nil {
+	if mediacore.ValidateSelections([]mediacore.MediaSelection{first, first}, "bluesky") == nil {
 		t.Fatal("接受了重复的媒体选择")
 	}
 }

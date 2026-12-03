@@ -122,6 +122,9 @@ try {
   assert.match(parseErrorMessage(new Error("该视频受年龄限制")), /年龄限制/);
   assert.match(parseErrorMessage(new Error("暂不支持直播流")), /直播/);
   assert.match(parseErrorMessage(new Error("人机校验")), /人机校验/);
+  assert.match(parseErrorMessage(new Error("[credential_expired] 登录已失效，请重新登录。")), /登录/);
+  assert.equal(parseErrorMessage(new Error("[resource_expired] 媒体下载链接已失效，请重新解析。")), "媒体下载链接已失效，请重新解析。");
+  assert.doesNotMatch(parseErrorMessage(new Error("媒体地址已过期")), /登录/);
   console.log("YouTube 前端契约测试（URL / 分组 / 容器 / 错误提示）通过");
 } finally {
   await vite.close();

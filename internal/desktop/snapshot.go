@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	mediacore "media-fetcher/core/media"
 	"net/url"
 	"strconv"
 	"strings"
@@ -162,7 +163,16 @@ func (s *DesktopService) saveExtractSnapshotForGeneration(generation uint64, raw
 	}
 }
 
-func (s *DesktopService) lookupExtractSnapshot(siteID, rawURL, accountID string) *extractor.MediaInfo {
+// invalidateUsedSnapshot 仅失效调用者持有的快照，保护期间开始的新解析。
+func (s *DesktopService) invalidateUsedSnapshot(used *extractSnapshot) {
+	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
+	if used != nil && s.snapshot == used {
+		s.clearSnapshotLocked()
+	}
+}
+
+func (s *DesktopService) lookupExtractSnapshot(siteID, rawURL, accountID string) *extractSnapshot {
 	if !isSnapshotEligibleSite(siteID) {
 		return nil
 	}
@@ -178,16 +188,15 @@ func (s *DesktopService) lookupExtractSnapshot(siteID, rawURL, accountID string)
 		s.snapshotMu.Unlock()
 		return nil
 	}
+	if !strings.EqualFold(snap.siteID, siteID) || snap.canonicalURL != canonical || snap.accountID != accountID {
+		s.snapshotMu.Unlock()
+		return nil
+	}
 	if !now.Before(snap.expiresAt) {
 		s.clearSnapshotLocked()
 		s.snapshotMu.Unlock()
 		return nil
 	}
-	if !strings.EqualFold(snap.siteID, siteID) || snap.canonicalURL != canonical || snap.accountID != accountID {
-		s.snapshotMu.Unlock()
-		return nil
-	}
-	cloned := cloneMediaInfo(snap.media)
 	s.snapshotMu.Unlock()
 
 	// 若绑定了登录账号，再次核对账号会话仍处于有效未撤销状态。
@@ -196,18 +205,18 @@ func (s *DesktopService) lookupExtractSnapshot(siteID, rawURL, accountID string)
 			return nil
 		}
 		if _, err := s.credService.GetClient(siteID, accountID); err != nil {
-			s.invalidateExtractSnapshotForAccount(siteID, accountID)
+			s.invalidateUsedSnapshot(snap)
 			return nil
 		}
 	}
-	return cloned
+	return snap
 }
 
 func normalizeSnapshotURL(rawURL, fallbackSource string) string {
-	if cleaned := cleanSource(rawURL); cleaned != "" {
+	if cleaned := mediacore.CleanSource(rawURL); cleaned != "" {
 		return cleaned
 	}
-	return cleanSource(fallbackSource)
+	return mediacore.CleanSource(fallbackSource)
 }
 
 func cloneMediaInfo(src *extractor.MediaInfo) *extractor.MediaInfo {

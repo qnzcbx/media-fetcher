@@ -464,3 +464,8 @@ func frameRate(raw string) float64 {
 	}
 	return 0
 }
+
+// ValidSelection 检查来自入口的帖子、媒体及规格标识。
+func ValidSelection(postID, mediaID, streamKey string) bool {
+	return mediaIDPattern.MatchString(postID) && mediaIDPattern.MatchString(mediaID) && streamKey != "" && len(streamKey) <= 2048
+}

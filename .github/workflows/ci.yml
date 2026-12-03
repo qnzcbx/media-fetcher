@@ -94,7 +94,7 @@ jobs:
           LOCALAPPDATA: ${{ runner.temp }}\ci-localappdata
         run: |
           New-Item -ItemType Directory -Path $env:APPDATA, $env:LOCALAPPDATA -Force | Out-Null
-          go test -count=1 ./core/... ./internal/... ./pkg/... ./test/...
+          go test -count=1 ./core/... ./internal/... ./pkg/... ./test/... ./cmd/media-fetcher-cli
 
       - name: Verify CGO-free Go build
         env:

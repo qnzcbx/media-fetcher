@@ -230,7 +230,7 @@ with sync_playwright() as playwright:
     batch.get_by_role("button", name="下载所选资源（2）").click()
     page.wait_for_function("window.downloadRequests.length === 2")
     request = page.evaluate("window.lastDownload")
-    assert request["TwitterMedia"] == [
+    assert request["MediaSelections"] == [
         {"PostID": "100", "MediaID": "200", "StreamKey": "100:200:360p"},
         {"PostID": "100", "MediaID": "201", "StreamKey": "100:201:270p"},
     ]
@@ -255,7 +255,7 @@ with sync_playwright() as playwright:
     expect(shortcut).to_have_count(0)
     expect(page.locator("[data-download-card-id]")).to_have_count(0)
     request = page.evaluate("window.lastDownload")
-    assert request["TwitterMedia"] == [
+    assert request["MediaSelections"] == [
         {"PostID": "100", "MediaID": "202", "StreamKey": "100:202:720p60"},
     ]
     assert request["Mode"] == "complete"
@@ -301,7 +301,7 @@ with sync_playwright() as playwright:
     bluesky.get_by_role("button", name="下载所选资源（2）").click()
     page.wait_for_function("window.downloadRequests?.length === 1")
     request = page.evaluate("window.lastDownload")
-    assert request["TwitterMedia"] == [] and request["SelectedImage"] == []
+    assert request["SelectedImage"] == []
     assert [item["MediaID"] for item in request["MediaSelections"]] == ["photo-1", "photo-3"]
     assert [item["StreamKey"] for item in request["MediaSelections"]] == ["blob-1", "blob-3"]
     expect(page.locator("[data-download-card-id]")).to_have_count(2)

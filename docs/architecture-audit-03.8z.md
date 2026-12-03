@@ -136,3 +136,38 @@ FFmpeg 与 ffprobe 均使用 build/windows-amd64/tools/ffmpeg 的 BtbN LGPL Shar
 - internal/desktop/output.go 复用公共发布，保留桌面目录错误映射。
 - cmd/media-fetcher-cli/main.go、cmd/media-fetcher-cli/media_collection.go 和 cmd/media-fetcher-cli/main_test.go 收敛 CLI 暂存、发布、退出码和回归测试。
 - docs/architecture-audit-03.8z.md 追加本节。
+
+## 03.8Z.3 实施与验收
+
+本轮以 `361b4ff02d87d89a667bfada1a3572bdbe677d0f` 为基线。03.8Z.1 的复现证据及 03.8Z.2 的验收记录保留在上文。
+
+### 调用关系
+
+| 入口 | 基线 | 本轮 |
+| --- | --- | --- |
+| 解析 | Desktop 和 CLI 分别装配七个解析器，并分别判断集合站点 | 两个入口调用 `core/media.NewRegistry`。共用集合站点判断、来源地址清理和下载批次开启及关闭。前端链接识别继续服务界面交互，后端负责访问校验。 |
+| 集合下载 | Desktop 和 CLI 分别匹配规格、准备临时文件、分发站点执行并统计单项结果 | Desktop 校验作品、媒体和规格，CLI 保留交互选项。共用规格匹配、单项临时目录、站点下载策略、校验和发布，按原顺序统计结果。 |
+| 普通下载 | 两个入口分别处理主备地址、轨道文件、单轨输出及封装 | 两个入口将选定轨道交给公共下载与封装逻辑，LOFTER 复用图集单项传输。继续使用 `fsutil.PublishUnique` 原子发布，Desktop 保留历史、缩略图和通知，CLI 保留输出和退出码。 |
+| IPC 与前端 | 集合下载同时接受 `TwitterMedia` 和 `MediaSelections`，轨道展示夹带执行数据 | 只接受 `MediaSelections`。删除旧字段、校验分支和调用方。视频及音频 URL、备用地址、请求头和分块参数留在 Go，LOFTER 保留界面使用的预览地址。按实际文件结果展示组状态并重试单项。 |
+
+各站继续使用原有权限与质量策略。保留 Bilibili 分 P 和 PGC 选集、Bilibili 和 YouTube 独立音视频选轨、X 音视频输出模式、Bluesky 来源与文件校验，以及 Instagram 和 TikTok 各自的刷新、补充解析、身份检查和匿名会话。图片集合继续使用已有规格结构和精确 `StreamKey`。凭证存储、账号隔离、后台下载和单活动任务策略沿用既有机制。
+
+### 已关闭的缺陷
+
+- 随包 FFmpeg 缺少 `blackframe` 时，使用 `signalstats` 判断亮度。滤镜缺失或前三秒找不到合适帧时尝试普通抽帧。三种路径共用六秒预算，保持协议、容器、像素和线程限制，输入错误及取消继续返回失败。
+- 预览初始地址和跳转均限制在各站认可的 HTTPS 资源范围。受控直连通过 `httpguard` 校验拨号地址，保留受信任的 TUN Fake-IP。使用既有环境变量和系统代理选路时，远端 DNS 由代理负责，应用侧保障收敛到可信域和跳转限制。图片响应校验 MIME、格式、大小、像素及完整解码，缓存按站点和资源地址隔离，命中前仍校验访问范围。TikTok 继续由当前批次验证封面令牌和管理 CookieJar。
+- 下载失败只使该任务使用的快照失效。旧 YouTube 下载的失败不会清除后来保存的 YouTube 快照，也不会中断正在解析或已建立预览批次的 TikTok。
+- 组级结果分别记录成功、失败和未完成数量，明确区分全成功、部分成功、全失败及取消。历史保存失败单独计为警告，已发布文件保留。IPC 使用稳定错误码区分凭证失效、资源过期、网络、接口拒绝、不支持、取消和输出错误，前端删除宽泛的文本回退。
+
+### 验证与结果
+
+| 检查 | 结果 |
+| --- | --- |
+| 随包媒体工具 | FFmpeg 和 ffprobe 均使用锁定的 BtbN LGPL Shared `n9.0.2-39-g7adfbe40dc-20261031`，两者 SHA-256 核对通过。临时合成音视频轨道用于真实 FFmpeg 封装测试。原 `TestGalleryVideoThumbnailFallbackAndRepair` 和 `TestTwitterBatchOrderCancellationAndHistory` 均通过，保留原断言。 |
+| Go 离线回归 | `go test -count=1 ./...` 通过。覆盖七站、CLI、文件发布与取消、精确规格、平台刷新、图片校验和缓存、代理与受控直连、交错快照、任务终态及历史写入失败。依赖真实账号的 `TestBilibiliPGCDiagnostic` 按现有条件跳过。 |
+| 静态检查和构建 | Go 文件已执行 gofmt，`CGO_ENABLED=0 go build ./...` 通过。`go vet ./...` 仍在基线 Windows 回收站代码 `internal/desktop/recycle_sink_windows.go` 报出 5 条 `unsafe.Pointer` 诊断。关闭该分析器后其余检查通过。 |
+| 前端和绑定 | 前端契约测试、TypeScript 检查、生产构建均通过。MyGo 连续两次生成结果一致。生产构建保留 Vite 的分块体积提示。 |
+| CI | 将既有 CLI 回归加入原 Windows CI 和发布构建脚本的 Go 测试命令。README 同步记录共享流程和 CLI 部分成功的退出行为。 |
+| 实网和未验证环境 | 一次 YouTube 公共 CDN 封面请求返回 HTTP 200，JPEG 解码为 480×360。其余站点的线上预览和下载、真实系统代理及 TUN、Windows GUI、正式安装包本轮未复验。 |
+
+当前仍有上述回收站静态检查诊断。改动留在工作区，供独立源码复审。

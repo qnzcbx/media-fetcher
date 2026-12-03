@@ -11,13 +11,16 @@ export interface AudioStream {
   id: number;
   stream_key?: string;
   container?: string;
-  headers?: Record<string, string>;
-  chunk_size?: number;
   quality: string;
   codec: string;
   bandwidth: number;
-  url: string;
-  backup_urls?: string[];
+}
+
+export interface BatchResult {
+  succeeded: number;
+  failed: number;
+  pending: number;
+  historyWarnings: number;
 }
 
 /** BiliQRSession Bilibili 前端二维码会话信息 */
@@ -67,7 +70,6 @@ export interface DownloadFileState {
 }
 
 export interface DownloadParams {
-  TwitterMedia: MediaSelection[];
   MediaSelections: MediaSelection[];
   Mode: string;
   AudioFormat: string;
@@ -115,7 +117,6 @@ export interface Episode {
 export interface ImageItem {
   index: number;
   url: string;
-  backup_urls?: string[];
   filename?: string;
 }
 
@@ -202,6 +203,8 @@ export interface ProgressInfo {
   total: number;
   message: string;
   finalPath: string;
+  result?: BatchResult;
+  errorCode?: string;
 }
 
 export interface RecycleResult {
@@ -251,15 +254,11 @@ export interface VideoStream {
   quality_group_key?: string;
   stream_key?: string;
   container?: string;
-  headers?: Record<string, string>;
-  chunk_size?: number;
   quality_label: string;
   width: number;
   height: number;
   codec: string;
   bandwidth: number;
-  url: string;
-  backup_urls?: string[];
   need_auth: boolean;
 }
 

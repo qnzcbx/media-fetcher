@@ -3,37 +3,34 @@ package desktop
 import (
 	"context"
 	"errors"
+	mediacore "media-fetcher/core/media"
 	"path/filepath"
 
-	"media-fetcher/core/extractor/bluesky"
-	"media-fetcher/core/extractor/instagram"
-	"media-fetcher/core/extractor/tiktok"
 	"media-fetcher/pkg/fsutil"
 )
 
-func validateDownload(p DownloadParams) error {
+func validateDownload(p DownloadParams, site string) error {
 	hasVideo := p.VideoID >= 0 || p.VideoKey != ""
 	hasAudio := p.AudioID >= 0 || p.AudioKey != ""
-	if selected := p.collection(); len(selected) > 0 {
+	if mediacore.IsCollectionSite(site) {
 		if p.Mode == "complete" && !hasVideo && !hasAudio && len(p.SelectedImage) == 0 && p.AccountID == "" && p.AudioFormat == "" {
-			if len(p.TwitterMedia) > 0 && len(p.MediaSelections) == 0 {
-				return validateMediaSelections(selected, "twitter")
-			}
-			if len(p.TwitterMedia) == 0 {
-				if instagram.CleanSource(p.URL) != "" {
-					return validateMediaSelections(selected, instagram.SiteID)
-				}
-				if tiktok.CleanSource(p.URL) != "" {
-					return validateMediaSelections(selected, tiktok.SiteID)
-				}
-				return validateMediaSelections(selected, bluesky.SiteID)
-			}
+			return mediacore.ValidateSelections(p.MediaSelections, site)
 		}
 		return errors.New("下载请求与所选媒体不匹配")
+	}
+	if len(p.MediaSelections) != 0 {
+		return errors.New("下载请求与平台不匹配")
 	}
 	switch p.Mode {
 	case "images":
 		if len(p.SelectedImage) > 0 && !hasAudio && !hasVideo && p.AudioFormat == "" {
+			seen := make(map[int]bool, len(p.SelectedImage))
+			for _, index := range p.SelectedImage {
+				if index <= 0 || seen[index] {
+					return errors.New("无效的图片选择")
+				}
+				seen[index] = true
+			}
 			return nil
 		}
 	case "complete":
@@ -70,5 +67,5 @@ func publishDirectoryError(dir string, cause error) error {
 	if _, err := (&DesktopService{}).resolveDownloadDirectory(dir); err != nil {
 		return &outputFailure{err}
 	}
-	return cause
+	return &outputFailure{cause}
 }

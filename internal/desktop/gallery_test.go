@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"image"
 	"image/png"
+	mediacore "media-fetcher/core/media"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -228,8 +230,10 @@ func TestGalleryPartialDownloadAndRestart(t *testing.T) {
 		URL:       "https://example.lofter.com/post/abc_def?private=fixture",
 		OutputDir: out, SelectedImage: []int{1, 2}, VideoID: -1, AudioID: -1,
 	}
-	if err := service.doDownload(context.Background(), params); err != nil {
-		t.Fatal(err)
+	params.result = &mediacore.BatchResult{}
+	err = service.doDownload(context.Background(), params)
+	if !errors.Is(err, downloader.ErrInvalidHTTPStatus) || params.result.Succeeded != 1 || params.result.Failed != 1 {
+		t.Fatalf("部分成功结果：%+v, %v", params.result, err)
 	}
 	restarted := &DesktopService{historyDir: dir}
 	records, err := restarted.DownloadHistory()
@@ -303,7 +307,7 @@ func TestGallerySourceKeepsOnlyPart(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		if got := cleanSource(tc.in); got != tc.want {
+		if got := mediacore.CleanSource(tc.in); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}

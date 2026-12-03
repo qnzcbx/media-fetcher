@@ -118,7 +118,7 @@ func TestDesktopMediaOutputs(t *testing.T) {
 					t.Fatalf("解析 PGC: %+v %v", parsed, err)
 				}
 			}
-			if err := validateDownload(p); err != nil {
+			if err := validateDownload(p, "bilibili"); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.doDownload(t.Context(), p); err != nil {
@@ -194,14 +194,19 @@ func TestPublishUniquePreservesExistingFile(t *testing.T) {
 }
 
 func TestInvalidDesktopMediaModes(t *testing.T) {
+	reg := extractor.NewRegistry()
+	reg.Register(trackFixture{})
+	service := &DesktopService{registry: reg}
+	dir := t.TempDir()
 	for _, p := range []DownloadParams{
 		{Mode: "audio", AudioID: 1, VideoID: 1, AudioFormat: "mp3"},
 		{Mode: "audio", AudioID: 1, VideoID: -1, AudioFormat: "wav"},
 		{Mode: "video", AudioID: 1, VideoID: 1},
 		{Mode: "complete", AudioID: -1, VideoID: -1},
 	} {
-		if err := (&DesktopService{}).StartDownload(p); err == nil {
-			t.Fatal("无效组合被接受")
+		p.URL, p.OutputDir = "https://www.bilibili.com/video/BV1xx411c7mD", dir
+		if err := service.StartDownload(p); err == nil || !strings.Contains(err.Error(), "下载模式") {
+			t.Fatalf("无效组合没有返回模式错误：%v", err)
 		}
 	}
 }
