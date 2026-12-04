@@ -39,12 +39,12 @@ export const progressText = (progress?: ProgressInfo) => {
 export const formatRate = (bytes: number) =>
   bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MiB/s" : Math.round(bytes / 1024) + " KiB/s";
 
-export const taskTransferText = (progress?: ProgressInfo) => {
+export const taskTransferText = (progress?: ProgressInfo, chapters = false) => {
   if (!progress) return "";
   const { overallDownloaded, overallTotal, bytesPerSecond, completedItems, archiveReady, archiveTotal } = progress;
   const parts: string[] = [];
   if (bytesPerSecond > 0) parts.push(formatRate(bytesPerSecond));
-  if (archiveTotal > 0) parts.push(`已收录 ${archiveReady} / ${archiveTotal} 篇`);
+  if (archiveTotal > 0) parts.push(chapters ? `已完成 ${archiveReady} / ${archiveTotal} 章` : `已收录 ${archiveReady} / ${archiveTotal} 篇`);
   else if (completedItems > 0) parts.push("已完成 " + completedItems + " 项");
   if (bytesPerSecond > 0 && overallTotal > overallDownloaded) {
     const seconds = Math.ceil((overallTotal - overallDownloaded) / bytesPerSecond);

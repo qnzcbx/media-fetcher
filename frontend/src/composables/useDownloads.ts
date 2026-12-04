@@ -209,6 +209,9 @@ export function createDownloads(api = downloadAPI) {
     onAccepted?: (card: GalleryCard) => void,
   ) => {
     params = { ...params, Title: media.title, MediaID: media.id };
+    if (params.BookArchive) {
+      return !!(await start(params, [{ siteId: media.siteId, title: media.title, kind: "document", resourceId: 1, itemId: "document" }]));
+    }
     const archive = params.LofterArchive;
     if (archive) {
       const kind = archive.Format === "images" ? "image" : "document";

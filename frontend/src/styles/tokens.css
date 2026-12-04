@@ -23,6 +23,18 @@
   --brand-instagram: #e4405f;
   --brand-tiktok: #bd2149;
 
+  --site-icon-mat: #ccecf6;
+  --site-icon-mark: #fff;
+  --site-badge-bilibili: #007da9;
+  --site-badge-youtube: #df141b;
+  --site-badge-x: #080a0c;
+  --site-badge-bluesky: #0879e8;
+  --site-badge-instagram: radial-gradient(circle at 24% 106%, #ffce60 5%, #ed723a 30%, #d83176 54%, #8a36b1 76%, #4c51c4 100%);
+  --site-badge-tiktok: #19141b;
+  --site-badge-tiktok-cyan: #25f4ee;
+  --site-badge-tiktok-pink: #fe2c55;
+  --site-badge-lofter: #087c46;
+
   --selection-bg: #caedf6;
   --selection-text: #17323c;
   --selection-soft: rgba(142, 215, 235, 0.15);
@@ -65,6 +77,8 @@
   --brand-bluesky: #75afff;
   --brand-instagram: #ff8098;
   --brand-tiktok: #ff7996;
+
+  --site-icon-mat: #294752;
 
   --selection-bg: #294650;
   --selection-text: #a8e5f4;

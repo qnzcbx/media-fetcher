@@ -120,6 +120,11 @@ func NewDesktopService() (*DesktopService, error) {
 	if err != nil {
 		return nil, err
 	}
+	sources, sourceErr := mediacore.LoadBookSources(filepath.Join(filepath.Dir(historyDir), "book-sources"))
+	if sourceErr != nil {
+		log.Printf("读取本地书源失败: %v", sourceErr)
+	}
+	reg.Register(sources)
 	service := &DesktopService{
 		historyDir:  historyDir,
 		credService: credService,
@@ -142,6 +147,7 @@ func (s *DesktopService) SetWindow(w *mygo.Window) {
 
 // MediaInfoResponse 发送给前端的媒体信息响应结构体
 type MediaInfoResponse struct {
+	BookSource       *extractor.BookSourceWork   `json:"bookSource,omitempty"`
 	LofterWork       *extractor.LofterWork       `json:"lofterWork,omitempty"`
 	LofterCollection *extractor.LofterCollection `json:"lofterCollection,omitempty"`
 	Type             extractor.MediaType         `json:"type"`
@@ -207,7 +213,8 @@ func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResp
 	}
 
 	return MediaInfoResponse{
-		Type: media.Type, LofterWork: media.LofterWork, LofterCollection: media.LofterCollection,
+		BookSource: media.BookSource,
+		Type:       media.Type, LofterWork: media.LofterWork, LofterCollection: media.LofterCollection,
 		MediaItems: media.MediaItems, UnavailableMedia: media.UnavailableMedia,
 		Episodes: media.Episodes, SourceURL: media.SourceURL, SeasonTitle: media.SeasonTitle, EpisodeTitle: media.EpisodeTitle,
 		SiteID:        media.SiteID,
@@ -420,6 +427,7 @@ func (s *DesktopService) PollBiliQRCode(qrcodeKey string) (PollResult, error) {
 }
 
 type DownloadParams struct {
+	BookArchive     *mediacore.BookArchiveOptions   `json:"BookArchive,omitempty"`
 	LofterArchive   *mediacore.LofterArchiveOptions `json:"LofterArchive,omitempty"`
 	relatedFiles    []string
 	MediaSelections []mediacore.MediaSelection
@@ -512,6 +520,11 @@ func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
 		}
 	}
 	params.MediaSelections = slices.Clone(params.MediaSelections)
+	if params.BookArchive != nil {
+		opt := *params.BookArchive
+		opt.ChapterIDs = slices.Clone(opt.ChapterIDs)
+		params.BookArchive = &opt
+	}
 	if params.LofterArchive != nil {
 		archive := *params.LofterArchive
 		archive.WorkIDs = slices.Clone(archive.WorkIDs)

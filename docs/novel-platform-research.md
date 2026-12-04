@@ -35,3 +35,22 @@
 
 MFetch 共享作品身份、题名、作者、来源、简介、语言、封面、顺序章节、分卷及本地资源。当前用 LOFTER 合集验证章节级检查点，正文和图片以校验值复用。权限、章节抓取和会话仍由平台适配器负责。参考项目没有引入为依赖，也未复制实现。
 
+
+## 04.1.N 书源扩展 · 2026-12-05
+
+| 参考 | 核对结果 |
+| --- | --- |
+| [go-novel-dl · fa5f177](https://github.com/guohuiyuan/go-novel-dl/tree/fa5f177406609094ec6abb6b2e455ea485d2787b) | AGPL-3.0。`internal/site/registry.go` 按站点工厂及 host 路由，请求实现与站点配置分开。`internal/cli/search.go` 保留多源候选并按选择下载。`internal/model/book.go` 以站点和作品 ID 定位归档与章节。 |
+| [LegadoTeam/legado · 330e606](https://github.com/LegadoTeam/legado/tree/330e606c4d57e08adc056ff8ab7a4132c784da9a) | GPL-3.0，保有 Legado 源码和包名。原始 gedoor 默认分支现只发布公告。`data/entities/BookSource.kt` 独立保存搜索、作品、目录、正文、请求及会话设置。`model/analyzeRule/{AnalyzeRule,AnalyzeUrl}.kt` 处理不同规则语法、编码与相对地址，`model/webBook/BookChapterList.kt` 和 `BookContent.kt` 处理目录及正文分页。 |
+| [zsyo/go-novel · cc92397](https://github.com/zsyo/go-novel/tree/cc923972c15d164818590d274d5bbc464351dce1) | AGPL-3.0。`internal/model/rule.go` 定义以 So Novel 为目标的 JSON 字段。`internal/core/{extractor,book_parser,chapter_downloader}.go` 分开实现 HTML CSS/XPath 提取、目录、分页正文和下载。其字段和执行范围与 MFetch 都有差异，不能互换配置。 |
+| [novel-downloader · fd5fa5a](https://github.com/404-novel-project/novel-downloader/tree/fd5fa5af174e06c650935f14273aaca5224163b2) | AGPL-3.0。继续参考 `src/rules/special/original` 内各站专用规则、`src/main/{Book,Chapter}.ts` 的任务状态和 `src/save/epub.ts` 的输出边界。 |
+
+本轮采用窄范围 JSON 规则，独立实现 HTML 标签、类、ID、组合及后代选择，支持同站相对链接、目录和单章分页、锁章、UTF-8/GBK/GB18030。源码使用已有 `x/net` 与 HTTPS 公网传输守卫，运行依赖和许可证清单均无新增。路由保留原生适配器，桌面仅加载用户放入配置目录的规则，CLI 显式选择文件。内容版本由书源 ID、规则指纹、作品 URL 和章节 ID 确认。遇到重叠规则要求明确配置，当前没有已验证的同作跨源匹配数据，界面展示当前正文来源。
+
+两套独立 HTML 夹具覆盖作品信息、目录、分卷、重复项、锁章及正文分页；归档验证覆盖四种格式、章节缓存复用、来源隔离和同名发布。Windows 实际队列和前端走同一归档核心。阶段入口与示例见[本地文学书源用法](cli.md#本地文学书源)。
+
+真实来源验证中，作者官网公开提供 Little Brother 的 HTML 下载，实际读到下载页与公开 HTML。当前 Windows DNS 将该域名解析到 TUN 的合成地址，应用公网传输层拒绝连接，未完成生产客户端的真实归档。没有新增内置规则或平台。[作者下载页及保存许可](https://craphound.com/littlebrother/download/)
+
+用户在本机验证了 go-novel-dl 的番茄书目及免费章节下载。这条证据用于评估原生路线。本轮没有重新执行相同下载，也没有把第三方程序的结果标成 MFetch 支持。晋江、起点、长佩和 AO3 沿用上述实测边界。
+
+验收覆盖 Go 全量、书源核心 80.4% 语句覆盖、前端契约、TypeScript、Vite、MyGo IPC 和 Windows amd64 构建。Playwright 使用前端模拟验证 7、10、12 个品牌的布局、明暗主题及选章面板。合成书源 EPUB 通过 EPUBCheck 5.3.0 零错误、零警告校验，MuPDF 解析了分卷目录并渲染正文。按 04.1.E 最终程序体积对比，Windows 主程序从 17,413,632 字节增长到 18,267,136 字节，约增加 834 KiB。新增规则未引入运行依赖。

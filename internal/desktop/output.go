@@ -13,6 +13,13 @@ import (
 func validateDownload(p DownloadParams, site string) error {
 	hasVideo := p.VideoID >= 0 || p.VideoKey != ""
 	hasAudio := p.AudioID >= 0 || p.AudioKey != ""
+	if p.BookArchive != nil {
+		if site != mediacore.BookSourceSite || p.Mode != "archive" || hasVideo || hasAudio || p.AccountID != "" || p.LofterArchive != nil ||
+			p.AudioFormat != "" || len(p.MediaSelections) != 0 || len(p.SelectedImage) != 0 || len(p.MediaID) != 64 {
+			return errors.New("书源归档参数与资源不匹配")
+		}
+		return mediacore.ValidateBookArchive(*p.BookArchive)
+	}
 	if p.LofterArchive != nil {
 		if site != lofter.SiteID || p.Mode != "archive" || hasVideo || hasAudio ||
 			p.AudioFormat != "" || len(p.MediaSelections) != 0 || len(p.SelectedImage) != 0 {

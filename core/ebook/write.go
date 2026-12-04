@@ -23,7 +23,6 @@ import (
 
 // Work 接收已清理的作品正文及已下载的本地资源。
 type Work struct {
-	Scope, Status                                              string
 	ID, Title, Author, Language, Platform, Source, Description string
 	Chapters                                                   []Chapter
 	Images                                                     []Image
@@ -206,9 +205,6 @@ func Write(ctx context.Context, file string, work Work) (err error) {
 		fmt.Fprintf(&nav, `<li><a href="%s">%s</a></li>`, name, escape(chapter.Title))
 		var body strings.Builder
 		output := chapterWriter{file: name, images: assets, geometry: geometry, anchors: chapterAnchors}
-		if i == 0 && work.Scope != "" {
-			body.WriteString("<p>" + escape(work.Scope) + "</p>")
-		}
 		output.writeNode(&body, chapter.Body)
 		if err = add("EPUB/"+name, xhtmlPage(work.Language, chapter.Title, body.String())); err != nil {
 			return err
@@ -224,16 +220,10 @@ func Write(ctx context.Context, file string, work Work) (err error) {
 	if err = add("EPUB/nav.xhtml", xhtmlPage(work.Language, work.Title, `<nav epub:type="toc"><h1>`+escape(work.Title)+`</h1><ol>`+nav.String()+`</ol></nav>`+landmarks)); err != nil {
 		return err
 	}
-	var description []string
-	for _, value := range []string{work.Scope, work.Status, work.Description} {
-		if value != "" {
-			description = append(description, value)
-		}
-	}
 	var meta strings.Builder
 	fmt.Fprintf(&meta, `<dc:identifier id="work">%s</dc:identifier><dc:title>%s</dc:title><dc:language>%s</dc:language><meta property="dcterms:modified">%s</meta>`,
 		escape(work.ID), escape(work.Title), escape(work.Language), time.Now().UTC().Format("2006-01-02T15:04:05Z"))
-	for _, p := range []struct{ tag, value string }{{"creator", work.Author}, {"source", work.Source}, {"description", strings.Join(description, "\n")}} {
+	for _, p := range []struct{ tag, value string }{{"creator", work.Author}, {"source", work.Source}, {"description", work.Description}} {
 		if p.value != "" {
 			fmt.Fprintf(&meta, "<dc:%s>%s</dc:%s>", p.tag, escape(p.value), p.tag)
 		}

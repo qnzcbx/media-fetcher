@@ -21,7 +21,7 @@ import (
 
 type lofterDocument struct {
 	epubChapters     []ebook.Chapter
-	scope            string
+	selection        bool
 	skipCoverNetwork bool
 	referencePrefix  string
 	epubImages       []ebook.Image
@@ -149,20 +149,25 @@ func (d *lofterDocument) write(ctx context.Context, name string, work *extractor
 		return "", err
 	}
 	file := filepath.Join(d.work, name+"."+d.format)
-	switch d.format {
-	case "txt":
-		return file, os.WriteFile(file, []byte(strings.Join(lofter.TextParagraphs(d.root), "\n\n")+"\n"), 0600)
-	case "md":
-		contents, err := md.ConvertNode(d.root)
-		if err != nil {
-			return "", err
-		}
-		return file, os.WriteFile(file, contents, 0600)
-	case "epub":
+	if d.format == "epub" {
 		return file, d.writeEPUB(ctx, file, work, fetch)
+	}
+	return file, writeTextDocument(ctx, file, d.format, d.work, d.root)
+}
+
+func writeTextDocument(ctx context.Context, file, format, work string, root *html.Node) error {
+	switch format {
+	case "txt":
+		return os.WriteFile(file, []byte(strings.Join(lofter.TextParagraphs(root), "\n\n")+"\n"), 0600)
+	case "md":
+		contents, err := md.ConvertNode(root)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(file, contents, 0600)
 	case "docx":
-		return file, d.writeDOCX(ctx, file)
+		return writeDOCX(ctx, file, work, root)
 	default:
-		return "", extractor.ErrUnsupportedMedia
+		return extractor.ErrUnsupportedMedia
 	}
 }

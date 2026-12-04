@@ -146,6 +146,16 @@ func (s *DesktopService) loadDownloadQueue() error {
 			continue
 		}
 		ext, err := s.registry.Find(t.Intent.URL)
+		missingSource := err != nil && t.Task.SiteID == mediacore.BookSourceSite && t.Intent.BookArchive != nil &&
+			validateDownload(t.Intent, mediacore.BookSourceSite) == nil
+		if missingSource && !terminalDownload(t.Task.Stage) && t.Task.Stage != "cancelling" {
+			t.Held = true
+			t.Task.Stage = "paused"
+			t.Task.Progress = ProgressInfo{TaskID: t.Task.TaskID, Stage: "paused", Message: "本地书源当前不可用"}
+			seen[t.Task.TaskID] = true
+			s.downloadTasks = append(s.downloadTasks, t)
+			continue
+		}
 		intent := t.Intent
 		retiredHTML := intent.LofterArchive != nil && intent.LofterArchive.Format == "html"
 		if retiredHTML {
@@ -154,7 +164,7 @@ func (s *DesktopService) loadDownloadQueue() error {
 			archive.Format = "md"
 			intent.LofterArchive = &archive
 		}
-		if err != nil || ext.SiteID() != t.Task.SiteID || validateDownload(intent, ext.SiteID()) != nil {
+		if !missingSource && (err != nil || ext.SiteID() != t.Task.SiteID || validateDownload(intent, ext.SiteID()) != nil) {
 			invalidTasks++
 			continue
 		}
@@ -378,6 +388,9 @@ func (s *DesktopService) runQueuedDownload(ctx context.Context, t *queuedDownloa
 	var ext extractor.Extractor
 	if err == nil {
 		ext, err = s.registry.Find(params.URL)
+		if err != nil && params.BookArchive != nil {
+			err = errors.Join(mediacore.ErrBookArchivePending, err)
+		}
 	} else {
 		err = &outputFailure{err}
 	}
@@ -398,6 +411,8 @@ func (s *DesktopService) runQueuedDownload(ctx context.Context, t *queuedDownloa
 	}
 	if err == nil {
 		switch {
+		case params.BookArchive != nil:
+			err = s.doBookSourceArchive(ctx, params, ext)
 		case params.LofterArchive != nil:
 			err = s.doLofterArchive(ctx, params, ext)
 		case len(params.MediaSelections) > 0:
@@ -414,6 +429,11 @@ func (s *DesktopService) runQueuedDownload(ctx context.Context, t *queuedDownloa
 	t.cancel, t.done, t.release = nil, nil, nil
 	if terminal.Stage == "cancelled" && err == nil && result.Pending == 0 {
 		terminal = taskProgress(context.WithoutCancel(ctx), result, nil)
+	}
+	if errors.Is(err, mediacore.ErrBookArchivePending) && terminal.Stage != "cancelled" {
+		t.Held = true
+		terminal = ProgressInfo{Stage: "paused", Message: mediacore.ErrBookArchivePending.Error(),
+			ArchiveReady: t.Task.Progress.ArchiveReady, ArchiveTotal: t.Task.Progress.ArchiveTotal}
 	}
 	if errors.Is(err, mediacore.ErrLofterArchivePending) && terminal.Stage != "cancelled" {
 		t.Held = true

@@ -243,6 +243,32 @@ func TestLofterSeparatePicturesKeepSuccessfulWorkAndExistingDirectory(t *testing
 	}
 }
 
+func TestLofterMergedEPUBSelectionPreservesDescription(t *testing.T) {
+	rows := []extractor.LofterCollectionItem{{ID: "1", Title: "第一篇", SourceURL: "one"}, {ID: "2", Title: "第二篇", SourceURL: "two"}}
+	c := &extractor.MediaInfo{ID: "collection", Title: "合集", SiteID: "lofter", LofterCollection: &extractor.LofterCollection{Works: rows, Total: 2, Description: "作者的原始简介 & 内容"}}
+	f := lofterArchiveFixture{works: map[string]*extractor.MediaInfo{"one": syntheticLofterWork("1", "第一篇")}}
+	var output LofterArchiveOutput
+	result, err := ArchiveLofter(t.Context(), f, c, t.TempDir(), LofterArchiveOptions{Format: "epub", Merge: true, WorkIDs: []string{"1"}}, syntheticLofterImage, func(out LofterArchiveOutput) { output = out }, nil, nil)
+	if err != nil || result.Succeeded != 1 || result.Failed != 0 || !strings.Contains(filepath.Base(output.Path), "（选集）") || strings.Contains(output.Path, "（部分）") {
+		t.Fatalf("选集结果错误: %+v %+v %v", result, output, err)
+	}
+	raw, err := os.ReadFile(output.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := ebook.Open(strings.NewReader(string(raw)), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if book.Title != "合集（选集）" || book.Description != c.LofterCollection.Description {
+		t.Fatalf("题名或简介错误: %+v", book)
+	}
+	chapter, err := book.Chapter(0)
+	if err != nil || strings.Contains(chapter, "按选择收录") || strings.Contains(chapter, "此篇未能导出") {
+		t.Fatalf("首章内容错误: %s %v", chapter, err)
+	}
+}
+
 func TestLofterMergedEPUBMarksMissingChapterAndCover(t *testing.T) {
 	rows := []extractor.LofterCollectionItem{{ID: "1", Title: "第一篇", SourceURL: "one"}, {ID: "3", Title: "第三篇", SourceURL: "three"}}
 	c := &extractor.MediaInfo{ID: "collection", Title: "合集", SiteID: "lofter", LofterCollection: &extractor.LofterCollection{
@@ -272,7 +298,7 @@ func TestLofterMergedEPUBMarksMissingChapterAndCover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if book.Cover != "" || book.Outline[0].Title != "第一篇" || book.Outline[2].Title != "第三篇" {
+	if book.Title != "合集（部分）" || book.Cover != "" || book.Outline[0].Title != "第一篇" || book.Outline[2].Title != "第三篇" {
 		t.Fatalf("部分输出顺序或封面错误: %+v", book.Outline)
 	}
 	missing, err := book.Chapter(1)

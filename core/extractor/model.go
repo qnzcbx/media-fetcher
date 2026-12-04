@@ -140,6 +140,7 @@ type MediaDownloadTrack struct {
 
 // MediaInfo 统一且结构化地承载自各站点解析出的媒体资源元数据与流描述符。
 type MediaInfo struct {
+	BookSource       *BookSourceWork   `json:"book_source,omitempty"`
 	Episodes         []Episode         `json:"episodes,omitempty"`
 	SeasonTitle      string            `json:"season_title,omitempty"`
 	EpisodeTitle     string            `json:"episode_title,omitempty"`
@@ -166,4 +167,26 @@ type MediaInfo struct {
 type ExtractOptions struct {
 	AccountID   string // 可选：指定要使用的站点账号 ID。若为空则使用匿名模式。
 	RequireAuth bool   // 若为 true，凭据不可用时报错 ErrCredentialExpired，严禁静默回退至匿名低画质。
+}
+
+type BookSourceChapter struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Volume string `json:"volume"`
+	URL    string `json:"-"`
+	Locked bool   `json:"locked"`
+}
+type BookSourceWork struct {
+	CoverPreview string              `json:"coverPreview,omitempty"`
+	ID           string              `json:"id"`
+	Title        string              `json:"title"`
+	Author       string              `json:"author"`
+	Description  string              `json:"description"`
+	Cover        string              `json:"cover"`
+	Language     string              `json:"language"`
+	SourceID     string              `json:"sourceId"`
+	SourceName   string              `json:"sourceName"`
+	SourceURL    string              `json:"sourceUrl"`
+	Revision     string              `json:"revision"`
+	Chapters     []BookSourceChapter `json:"chapters"`
 }

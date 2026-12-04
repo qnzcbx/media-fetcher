@@ -21,12 +21,12 @@ type wordStyle struct {
 	bold, italic bool
 }
 
-func (d *lofterDocument) writeDOCX(ctx context.Context, path string) error {
-	writer := wordWriter{doc: docxgo.NewDocument(), dir: d.work}
+func writeDOCX(ctx context.Context, path, dir string, root *html.Node) error {
+	writer := wordWriter{doc: docxgo.NewDocument(), dir: dir}
 	if err := writer.doc.SetLanguage(&domain.Language{Val: "zh-CN", EastAsia: "zh-CN"}); err != nil {
 		return err
 	}
-	for node := d.root.FirstChild; node != nil; node = node.NextSibling {
+	for node := root.FirstChild; node != nil; node = node.NextSibling {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

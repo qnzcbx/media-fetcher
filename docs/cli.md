@@ -57,3 +57,37 @@ go run ./cmd/media-fetcher-cli download -audio-only -audio-format mp3 -output ".
 | `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号 |
 
 [本地开发与运行组件](development.md)
+
+## 本地文学书源
+
+把已核对保存权限的网站配置成一个本地 JSON 文件。桌面端把文件放入 Windows 的 `%APPDATA%\media-fetcher\book-sources` 后重启，再在首页粘贴作品的完整 HTTPS 链接。重叠规则须先明确选定一份。命令行直接用 `-source` 指定同一格式的文件。
+
+```json
+{
+  "id": "my-library",
+  "name": "作者书库",
+  "base": "https://books.example",
+  "bookPath": "/works/[a-z0-9-]+",
+  "language": "zh-CN",
+  "title": "main h1",
+  "author": ".author",
+  "description": ".intro",
+  "cover": "img.cover",
+  "entries": ".chapter",
+  "chapterLink": "a",
+  "volume": ".volume",
+  "locked": ".locked",
+  "tocNext": "a.next-catalog",
+  "body": "article.text",
+  "chapterNext": "a.next-page"
+}
+```
+
+示例域名和选择器需要替换为实际作品站点。选择器支持标签、类、ID、组合和简单后代关系。可选 `toc` 从作品页提取单独目录的链接，`chapterPath` 限定目录中的章节路径，`blocked` 标记站点的拒绝页面，`encoding` 可指定 UTF-8、GBK 或 GB18030。正文分页规则选择本章的下一页。作品入口使用无查询参数的地址，章节和翻页链接可以在同一站点使用查询参数。
+
+```powershell
+go run ./cmd/media-fetcher-cli book inspect -source .\my-library.json "https://books.example/works/sample"
+go run ./cmd/media-fetcher-cli book download -source .\my-library.json -chapters 1,4-7 -format epub -output .\downloads -resume "https://books.example/works/sample"
+```
+
+`-chapters` 从 1 开始，省略时选择可下载章节。TXT、Markdown、DOCX 和 EPUB 使用同一正文。使用 `-resume` 后，在同一输出位置重跑相同命令可复用已校验的章节。桌面存档后可从下载历史阅读和打开来源页面。书源为匿名配置，使用同域 HTTPS。纯文本正文支持基本排版，站内 JPEG/PNG 封面可随 EPUB 保存。规则不支持自定义脚本、凭证及内嵌正文图片。

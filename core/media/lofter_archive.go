@@ -166,7 +166,7 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 		defer os.RemoveAll(work)
 		merged = newLofterDocument(work, opt.Format, parsed.Title)
 		if opt.Format == "epub" && len(opt.WorkIDs) > 0 && len(selected) < parsed.LofterCollection.Total {
-			merged.scope = fmt.Sprintf("按选择收录 %d / %d 篇作品。", len(selected), parsed.LofterCollection.Total)
+			merged.selection = true
 		}
 	}
 
@@ -271,7 +271,7 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 		return result, err
 	}
 	name := archiveName(parsed.Title)
-	if merged.scope != "" {
+	if merged.selection {
 		name += "（选集）"
 	}
 	if result.Failed > 0 {

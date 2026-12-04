@@ -1,5 +1,5 @@
 import { computed, ref, type Ref } from "vue";
-import { DesktopService, type Episode, type LofterArchiveOptions, type MediaInfoResponse, type MediaSelection } from "../mygo";
+import { DesktopService, type Episode, type BookArchiveOptions, type LofterArchiveOptions, type MediaInfoResponse, type MediaSelection } from "../mygo";
 import { audioKey, getUniqueVideoStreams } from "../utils/media";
 import { closeActiveActionMenu } from "./useActionMenu";
 import { canUnlock, resolveParseTarget, type useCredentials } from "./useCredentials";
@@ -91,8 +91,22 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     const input = url.value;
     let target = resolveParseTarget(input, getActiveAccountId);
     if (!target.url) {
-      parseError.value = "未找到支持的链接 (Bilibili / YouTube / X / LOFTER)";
-      return;
+      const raw = input.trim();
+      isPreparing.value = true;
+      let recognized = false;
+      try {
+        if (/^https:\/\/\S+$/.test(raw)) recognized = await DesktopService.matchBookSource(raw);
+      } catch {
+        // 普通不支持链接沿用原有提示。
+      } finally {
+        isPreparing.value = false;
+      }
+      if (input !== url.value) return;
+      if (!recognized) {
+        parseError.value = "请粘贴可识别的作品或媒体链接";
+        return;
+      }
+      target = { url: raw, siteId: "booksource", accountId: "" };
     }
 
     closeActiveActionMenu();
@@ -105,7 +119,7 @@ export function useMediaWorkflow(options: WorkflowOptions) {
         parseError.value = credentialError.value;
         return;
       }
-      target = resolveParseTarget(input, getActiveAccountId);
+      if (target.siteId !== "booksource") target = resolveParseTarget(input, getActiveAccountId);
       if (url.value === input) url.value = target.url;
       const res = await parse(target.url, target.accountId);
       if (res) {
@@ -146,6 +160,7 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     mode: string,
     format: string,
     archive?: LofterArchiveOptions,
+    book?: BookArchiveOptions,
   ) => {
     if (
       isParsing.value ||
@@ -164,9 +179,10 @@ export function useMediaWorkflow(options: WorkflowOptions) {
       URL: url,
       MediaSelections: [],
       LofterArchive: archive,
+      BookArchive: book,
       Mode: mode,
       AudioFormat: format,
-      CoverPreview: previewMap.value[media.coverUrl] ?? "",
+      CoverPreview: media.bookSource?.coverPreview ?? previewMap.value[media.coverUrl] ?? "",
       PreviewURLs:
         mode === "images"
           ? (media.images ?? [])
@@ -175,11 +191,11 @@ export function useMediaWorkflow(options: WorkflowOptions) {
           : [media.coverUrl],
       AccountID: media.usedAccountId,
       OutputDir: options.downloadDirectory.value,
-      VideoID: archive || mode === "images" || mode === "audio" ? -1 : selectedVideoID.value,
-      VideoCodec: archive || mode === "images" || mode === "audio" ? "" : selectedVideoCodec.value,
-      VideoKey: archive || mode === "images" || mode === "audio" ? "" : selectedVideoKey.value,
+      VideoID: archive || book || mode === "images" || mode === "audio" ? -1 : selectedVideoID.value,
+      VideoCodec: archive || book || mode === "images" || mode === "audio" ? "" : selectedVideoCodec.value,
+      VideoKey: archive || book || mode === "images" || mode === "audio" ? "" : selectedVideoKey.value,
       AudioKey: mode === "audio" || mode === "complete" ? selectedAudioKey.value : "",
-      AudioID: archive || mode === "images" || mode === "video" ? -1 : selectedAudioID.value,
+      AudioID: archive || book || mode === "images" || mode === "video" ? -1 : selectedAudioID.value,
       SelectedImage: mode === "images" ? selectedImages.value : [],
     };
 

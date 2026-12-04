@@ -46,6 +46,8 @@ func run(ctx context.Context, args []string, newRegistry func(*auth.CredentialSe
 		err = handleExtract(ctx, args[1:], newRegistry)
 	case "download":
 		err = handleDownload(ctx, args[1:], newRegistry)
+	case "book":
+		err = handleBook(ctx, args[1:])
 	case "accounts":
 		err = handleAccounts()
 	case "bili-qr":
@@ -77,6 +79,7 @@ func printUsage() {
 用法:
   media-fetcher-cli extract [-account ID] <URL>     解析媒体资源信息（音画轨道/图片列表）
   media-fetcher-cli download [选项] <URL>           下载媒体资源
+  media-fetcher-cli book inspect|download -source RULE.json <URL>  解析或归档文学书源
   media-fetcher-cli accounts                        查看已保存的站点账号列表（脱敏）
   media-fetcher-cli bili-qr                         申请 Bilibili 扫码登录会话
   media-fetcher-cli runtime                         检查运行组件（yt-dlp / JS / FFmpeg）状态与来源

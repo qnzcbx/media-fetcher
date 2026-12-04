@@ -4,6 +4,7 @@ import RecycleConfirmation from "./components/download/RecycleConfirmation.vue";
 import LifecycleModal from "./components/common/LifecycleModal.vue";
 import MediaCollectionGrid from "./components/media/MediaCollectionGrid.vue";
 import ResourcePicker from "./components/media/ResourcePicker.vue";
+import BookSourcePicker from "./components/media/BookSourcePicker.vue";
 import LofterPicker from "./components/media/LofterPicker.vue";
 import CredentialModal from "./components/credential/CredentialModal.vue";
 import BilibiliQRModal from "./components/credential/BilibiliQRModal.vue";
@@ -415,6 +416,15 @@ const openCredentials = () => {
       :error="submitError"
       @close="closeResourcePicker"
       @download="handleCollectionDownload"
+    />
+
+    <BookSourcePicker
+      v-else-if="pickerMedia?.bookSource"
+      :book="pickerMedia.bookSource"
+      :busy="submitting"
+      :error="submitError"
+      @close="closeResourcePicker"
+      @archive="handleStartDownload('archive', '', undefined, $event)"
     />
 
     <LofterPicker

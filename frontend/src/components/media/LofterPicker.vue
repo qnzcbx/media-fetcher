@@ -510,9 +510,12 @@ small {
   font-size: 14px;
   font-weight: 600;
 }
+.work-row > svg {
+  flex-shrink: 0;
+}
+
 .selected-mark {
   color: var(--primary);
-  flex: 0 0 auto;
 }
 .work-preview {
   display: flex;

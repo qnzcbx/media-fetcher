@@ -107,7 +107,7 @@ with sync_playwright() as playwright:
     page = browser.new_page(viewport={"width": 960, "height": 720})
     failures = []
     page.on("pageerror", lambda error: failures.append(str(error)))
-    page.route("**/src/mygo.ts", lambda route: route.fulfill(content_type="text/javascript", body=mock))
+    page.route(re.compile(r"/src/mygo\.ts(?:\?.*)?$"), lambda route: route.fulfill(content_type="text/javascript", body=mock))
     page.goto(base)
     page.wait_for_load_state("networkidle")
     page.locator("html").evaluate("el => el.dataset.theme = 'light'")
@@ -191,6 +191,7 @@ with sync_playwright() as playwright:
     collection_dialog = page.get_by_role("dialog", name="选择资源")
     expect(collection_dialog.get_by_text("沿海手记", exact=True)).to_be_visible()
     expect(collection_dialog.get_by_text("18 篇", exact=True)).to_be_visible()
+    expect(collection_dialog.locator(".work-row > svg").first).to_have_css("flex-shrink", "0")
     expect(collection_dialog.get_by_role("button", name=re.compile(r"^篇目 2 .*不可用$"))).to_be_disabled()
     expect(collection_dialog.get_by_role("button", name="导出作品（17）")).to_be_enabled()
     assert page.evaluate("(window.imageChecks ?? []).length") == 0

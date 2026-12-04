@@ -30,12 +30,41 @@ export interface BiliQRSession {
   url: string;
 }
 
+export interface BookArchiveOptions {
+  SourceID: string;
+  Revision: string;
+  Format: string;
+  ChapterIDs: string[];
+}
+
 export interface BookContentsItem {
   id: string;
   title: string;
   level: number;
   chapter: number;
   anchor: string;
+}
+
+export interface BookSourceChapter {
+  id: string;
+  title: string;
+  volume: string;
+  locked: boolean;
+}
+
+export interface BookSourceWork {
+  coverPreview?: string;
+  id: string;
+  title: string;
+  author: string;
+  description: string;
+  cover: string;
+  language: string;
+  sourceId: string;
+  sourceName: string;
+  sourceUrl: string;
+  revision: string;
+  chapters: BookSourceChapter[];
 }
 
 /** ClipboardReadResult 描述桌面端原生剪贴板文本读取结果。 */
@@ -79,6 +108,7 @@ export interface DownloadFileState {
 }
 
 export interface DownloadParams {
+  BookArchive?: BookArchiveOptions;
   LofterArchive?: LofterArchiveOptions;
   MediaSelections: MediaSelection[];
   Mode: string;
@@ -237,6 +267,7 @@ export interface LofterWork {
 
 /** MediaInfoResponse 发送给前端的媒体信息响应结构体 */
 export interface MediaInfoResponse {
+  bookSource?: BookSourceWork;
   lofterWork?: LofterWork;
   lofterCollection?: LofterCollection;
   type: MediaType;
@@ -410,6 +441,8 @@ export const DesktopService = {
   initTray: bind<[], void>("DesktopService.InitTray", () => []),
   /** LogoutAccount 仅清理 Media Fetcher 本地指定账号，不触发平台远程注销。 */
   logoutAccount: bind<[string, string], void>("DesktopService.LogoutAccount", (siteID: string, accountID: string) => [siteID, accountID]),
+  /** MatchBookSource 只匹配本地配置，手动输入时不发出网络请求。 */
+  matchBookSource: bind<[string], boolean>("DesktopService.MatchBookSource", (raw: string) => [raw]),
   openDownloadDirectory: bind<[string], void>("DesktopService.OpenDownloadDirectory", (path: string) => [path]),
   openDownloadRecord: bind<[string, string], void>("DesktopService.OpenDownloadRecord", (id: string, action: string) => [id, action]),
   openLocalBook: bind<[string], LocalBook>("DesktopService.OpenLocalBook", (token: string) => [token]),

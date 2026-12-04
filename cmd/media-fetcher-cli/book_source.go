@@ -1,0 +1,177 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"media-fetcher/core/booksource"
+	"media-fetcher/core/downloader"
+	"media-fetcher/core/media"
+	"media-fetcher/pkg/fsutil"
+)
+
+func handleBook(ctx context.Context, args []string) (runErr error) {
+	if len(args) == 0 || args[0] != "inspect" && args[0] != "download" {
+		return errors.New("用法：book inspect|download -source RULE.json [选项] <URL>")
+	}
+	action := args[0]
+	fs := flag.NewFlagSet("book "+action, flag.ContinueOnError)
+	rule := fs.String("source", "", "本地书源 JSON")
+	output := fs.String("output", ".", "输出目录")
+	format := fs.String("format", "epub", "归档格式 epub/txt/md/docx")
+	chapters := fs.String("chapters", "", "章节序号或区间，例如 1,4-7")
+	resume := fs.Bool("resume", false, "保留并恢复已完成章节")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *rule == "" || fs.NArg() != 1 {
+		return errors.New("请提供本地书源和作品链接")
+	}
+	info, err := os.Stat(*rule)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("书源须为普通配置文件")
+	}
+	file, err := os.Open(*rule)
+	if err != nil {
+		return err
+	}
+	source, err := booksource.Load(file)
+	file.Close()
+	if err != nil {
+		return err
+	}
+	if action == "inspect" {
+		book, err := source.Inspect(ctx, fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(book)
+	}
+	out, err := filepath.Abs(*output)
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(out, 0755); err != nil {
+		return err
+	}
+	if *resume {
+		work, cleanup, err := resumeWorkspace(append([]string{"book"}, args...), out)
+		if err != nil {
+			return err
+		}
+		defer func() { cleanup(runErr == nil) }()
+		ctx = downloader.WithWorkspace(ctx, work)
+	}
+	book, err := source.Inspect(ctx, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	ids, err := selectBookChapters(ctx, source.Revision(), book, *chapters)
+	if err != nil {
+		return err
+	}
+	path, err := media.ArchiveBookSource(ctx, source, book, ids, out, *format, func(done, total int, publishing bool) {
+		if !publishing && (done == total || done%10 == 0) {
+			fmt.Fprintf(os.Stderr, "已完成 %d / %d 章\n", done, total)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stdout, path)
+	return nil
+}
+
+type bookSelection struct {
+	Book, Revision string
+	IDs            []string
+}
+
+func selectBookChapters(ctx context.Context, revision string, book booksource.Book, requested string) ([]string, error) {
+	current := bookSelection{Book: book.ID, Revision: revision}
+	var path string
+	if downloader.PersistentWorkspace(ctx) {
+		dir, _, err := downloader.ResourceWorkspace(ctx, "booksource-selection")
+		if err != nil {
+			return nil, err
+		}
+		path = filepath.Join(dir, "selection.json")
+		file, err := os.Open(path)
+		if err == nil {
+			raw, err := io.ReadAll(io.LimitReader(file, (384<<10)+1))
+			file.Close()
+			if err != nil || len(raw) > 384<<10 || json.Unmarshal(raw, &current) != nil ||
+				current.Book != book.ID || current.Revision != revision || len(current.IDs) == 0 || len(current.IDs) > len(book.Chapters) {
+				return nil, errors.New("书源、作品或选章快照已变化")
+			}
+			return current.IDs, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	picks := map[int]bool{}
+	if requested != "" {
+		for _, part := range strings.Split(requested, ",") {
+			first, last, hasRange := strings.Cut(strings.TrimSpace(part), "-")
+			from, err := strconv.Atoi(first)
+			to := from
+			if hasRange && err == nil {
+				to, err = strconv.Atoi(last)
+			}
+			if err != nil || from < 1 || to < from || to > len(book.Chapters) {
+				return nil, errors.New("章节序号或区间无效")
+			}
+			for n := from; n <= to; n++ {
+				picks[n] = true
+			}
+		}
+	}
+	for i, ch := range book.Chapters {
+		if len(picks) > 0 && !picks[i+1] {
+			continue
+		}
+		if ch.Locked || ch.ID == "" {
+			if len(picks) > 0 {
+				return nil, fmt.Errorf("第 %d 章不可下载", i+1)
+			}
+			continue
+		}
+		current.IDs = append(current.IDs, ch.ID)
+	}
+	if len(current.IDs) == 0 {
+		return nil, errors.New("没有可下载的章节")
+	}
+	if path == "" {
+		return current.IDs, nil
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".selection-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(file.Name())
+	err = json.NewEncoder(file).Encode(current)
+	if err == nil {
+		err = file.Sync()
+	}
+	if err = errors.Join(err, file.Close()); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return current.IDs, fsutil.PublishFile(file.Name(), path, fsutil.StrategyCreateNew)
+}

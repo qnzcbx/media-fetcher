@@ -17,14 +17,13 @@ func (d *lofterDocument) writeEPUB(ctx context.Context, file string, info *extra
 		ID:    "urn:mfetch:" + info.SiteID + ":" + info.ID,
 		Title: info.Title, Author: info.Author, Language: "und", Platform: info.SiteID, Source: info.SourceURL,
 	}
-	if d.scope != "" {
+	if d.selection {
 		book.Title += "（选集）"
 	}
 	if d.partial {
 		book.Title += "（部分）"
 	}
 	book.Chapters = d.epubChapters
-	book.Scope = d.scope
 	book.Images = d.epubImages
 	if collection := info.LofterCollection; collection != nil {
 		book.Description = collection.Description
