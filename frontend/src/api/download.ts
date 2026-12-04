@@ -10,6 +10,7 @@ export const downloadAPI = {
   pause: DesktopService.pauseDownload,
   resume: DesktopService.resumeDownload,
   retry: DesktopService.retryDownload,
+  dismiss: DesktopService.dismissDownload,
   tasks: DesktopService.getDownloadTasks,
   history: DesktopService.downloadHistory,
   duration: DesktopService.downloadDuration,

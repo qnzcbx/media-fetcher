@@ -45,14 +45,14 @@ async function save() {
     </label>
     <label>
       <span>单文件连接数上限</span>
-      <input v-model.number="draft.connections" type="number" min="1" max="8" step="1" required />
+      <input v-model.number="draft.connections" type="number" min="1" max="4" step="1" required />
     </label>
     <label>
       <span>全局限速 <small>MiB/s，0 为不限速</small></span>
       <input v-model.number="speedMiB" type="number" min="0" max="1024" step="any" required />
     </label>
     <label>
-      <span>自适应分块</span>
+      <span>自适应连接</span>
       <input v-model="draft.adaptive" type="checkbox" />
     </label>
     <label>

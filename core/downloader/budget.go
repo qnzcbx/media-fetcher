@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+const MaxTaskConnections = 4
+
 type Budget struct {
 	connections chan struct{}
 	processes   chan struct{}
@@ -46,8 +48,8 @@ type taskBudget struct {
 type budgetKey struct{}
 
 func (b *Budget) Task(ctx context.Context, connections int, adaptive bool, limit int64) context.Context {
-	t := &taskBudget{b: b, requests: make(chan struct{}, 4),
-		connections: connections, adaptive: adaptive}
+	t := &taskBudget{b: b, requests: make(chan struct{}, MaxTaskConnections),
+		connections: min(max(1, connections), MaxTaskConnections), adaptive: adaptive}
 	t.rate.rate.Store(limit)
 	return context.WithValue(ctx, budgetKey{}, t)
 }

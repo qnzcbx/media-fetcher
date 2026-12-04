@@ -54,7 +54,10 @@ type queuedDownload struct {
 	last           time.Time
 	ctx            context.Context
 	speed          int64
+	retrying       bool
 }
+
+const maxQueueBytes = 8 << 20
 
 type downloadQueueFile struct {
 	Version  int
@@ -64,7 +67,7 @@ type downloadQueueFile struct {
 
 func (s *DesktopService) settingsLocked() DownloadSettings {
 	if s.downloadSettings.ParallelTasks == 0 {
-		s.downloadSettings = DownloadSettings{ParallelTasks: 3, Connections: 8, Adaptive: true}
+		s.downloadSettings = DownloadSettings{ParallelTasks: 3, Connections: downloader.MaxTaskConnections, Adaptive: true}
 	}
 	return s.downloadSettings
 }
@@ -76,7 +79,7 @@ func (s *DesktopService) GetDownloadSettings() DownloadSettings {
 }
 
 func validDownloadSettings(v DownloadSettings) bool {
-	return v.ParallelTasks >= 1 && v.ParallelTasks <= 4 && v.Connections >= 1 && v.Connections <= 8 &&
+	return v.ParallelTasks >= 1 && v.ParallelTasks <= 4 && v.Connections >= 1 && v.Connections <= downloader.MaxTaskConnections &&
 		v.SpeedLimit >= 0 && v.SpeedLimit <= 1<<30
 }
 
@@ -112,7 +115,6 @@ func (s *DesktopService) loadDownloadQueue() error {
 		s.queueReadOnly = true
 		return err
 	}
-	const maxQueueBytes = 8 << 20
 	b, err := io.ReadAll(io.LimitReader(f, maxQueueBytes+1))
 	err = errors.Join(err, f.Close())
 	if err != nil {
@@ -120,7 +122,10 @@ func (s *DesktopService) loadDownloadQueue() error {
 		return err
 	}
 	var data downloadQueueFile
-	if len(b) > maxQueueBytes || json.Unmarshal(b, &data) != nil || data.Version != 1 || !validDownloadSettings(data.Settings) {
+	parseErr := json.Unmarshal(b, &data)
+	// 保存过的偏好受当前预算约束，调整连接上限时保留原有任务。
+	data.Settings.Connections = min(data.Settings.Connections, downloader.MaxTaskConnections)
+	if len(b) > maxQueueBytes || parseErr != nil || data.Version != 1 || !validDownloadSettings(data.Settings) {
 		invalid := filepath.Join(s.historyDir, "queue-invalid-"+newDownloadID()+".json")
 		if err := fsutil.PublishFile(path, invalid, fsutil.StrategyCreateNew); err != nil {
 			s.queueReadOnly = true
@@ -130,15 +135,18 @@ func (s *DesktopService) loadDownloadQueue() error {
 	}
 	s.downloadSettings = data.Settings
 	seen := make(map[string]bool)
+	invalidTasks := 0
 	for _, t := range data.Tasks {
 		if t == nil || !taskIDPattern.MatchString(t.Intent.TaskID) || !taskIDPattern.MatchString(t.Owner) || t.Task.TaskID != t.Intent.TaskID ||
 			seen[t.Task.TaskID] || !filepath.IsAbs(t.Intent.OutputDir) || t.Task.SourceURL != t.Intent.URL ||
 			t.Intent.SpeedLimit < 0 || t.Intent.SpeedLimit > 1<<30 || mediacore.CleanSource(t.Intent.URL) != t.Intent.URL ||
-			terminalDownload(t.Task.Stage) && !t.RecoverHistory && !t.Cleanup {
+			!validStoredTaskStage(t) {
+			invalidTasks++
 			continue
 		}
 		ext, err := s.registry.Find(t.Intent.URL)
 		if err != nil || ext.SiteID() != t.Task.SiteID || validateDownload(t.Intent, ext.SiteID()) != nil {
+			invalidTasks++
 			continue
 		}
 		seen[t.Task.TaskID] = true
@@ -176,10 +184,28 @@ func (s *DesktopService) loadDownloadQueue() error {
 		t.Task.Progress = ProgressInfo{TaskID: t.Task.TaskID, Stage: t.Task.Stage}
 		s.downloadTasks = append(s.downloadTasks, t)
 	}
+	if invalidTasks > 0 {
+		return fmt.Errorf("下载队列有 %d 条无效任务，未启动这些任务", invalidTasks)
+	}
 	return nil
 }
 
+func validStoredTaskStage(t *queuedDownload) bool {
+	switch t.Task.Stage {
+	case "queued", "running", "processing", "paused", "pausing":
+		return !t.Cleanup && !t.RecoverHistory
+	case "cancelling":
+		return true
+	default:
+		return terminalDownload(t.Task.Stage) && (t.Cleanup || t.RecoverHistory)
+	}
+}
+
 func (s *DesktopService) saveDownloadQueueLocked() error {
+	return s.persistDownloadQueueLocked(false)
+}
+
+func (s *DesktopService) persistDownloadQueueLocked(adding bool) error {
 	if s.queueReadOnly {
 		return errors.New("无法写入下载队列，请检查本地数据目录")
 	}
@@ -200,6 +226,14 @@ func (s *DesktopService) saveDownloadQueueLocked() error {
 	}
 	b, err := json.Marshal(data)
 	if err == nil {
+		limit := maxQueueBytes
+		if adding {
+			// 为之后变长的取消阶段、Held 和设置预留空间，满队列仍可取消。
+			limit -= 5*len(data.Tasks) + 16
+		}
+		if len(b) > limit {
+			return &outputFailure{errors.New("下载队列已达到保存容量，请完成或取消部分任务后再试")}
+		}
 		err = publishHistoryFile(s.historyDir, "queue.json", b)
 	}
 	if err != nil {
@@ -233,7 +267,8 @@ func (s *DesktopService) enqueueDownload(params DownloadParams, ext extractor.Ex
 	if s.downloadsStopping {
 		return errors.New("应用正在退出")
 	}
-	if slices.ContainsFunc(s.downloadTasks, func(t *queuedDownload) bool { return t.Task.TaskID == params.TaskID }) {
+	_, used := s.usedDownloadIDs[params.TaskID]
+	if used || slices.ContainsFunc(s.downloadTasks, func(t *queuedDownload) bool { return t.Task.TaskID == params.TaskID }) {
 		return errors.New("下载任务标识已存在")
 	}
 	kind := params.Mode
@@ -260,10 +295,15 @@ func (s *DesktopService) enqueueDownload(params DownloadParams, ext extractor.Ex
 		Progress: ProgressInfo{TaskID: params.TaskID, Stage: "queued"},
 	}}
 	s.downloadTasks = append(s.downloadTasks, t)
-	if err := s.saveDownloadQueueLocked(); err != nil {
+	if err := s.persistDownloadQueueLocked(true); err != nil {
+		s.downloadTasks[len(s.downloadTasks)-1] = nil
 		s.downloadTasks = s.downloadTasks[:len(s.downloadTasks)-1]
 		return err
 	}
+	if s.usedDownloadIDs == nil {
+		s.usedDownloadIDs = make(map[string]struct{})
+	}
+	s.usedDownloadIDs[params.TaskID] = struct{}{}
 	s.scheduleDownloadsLocked()
 	return nil
 }
@@ -377,6 +417,9 @@ func (s *DesktopService) runQueuedDownload(ctx context.Context, t *queuedDownloa
 	s.setDownloadStageLocked(t, terminal)
 	summary := s.takeTaskCompletion(params.TaskID)
 	close(done)
+	if terminal.Stage == "finished" {
+		s.forgetTerminalDownloadLocked(t)
+	}
 	s.scheduleDownloadsLocked()
 	s.postDownloadTray(ProgressInfo{Stage: "starting"})
 	s.downloadMu.Unlock()
@@ -551,18 +594,29 @@ func hasTaskReceipts(work string) bool {
 
 func (s *DesktopService) RetryDownload(taskID string) error {
 	s.downloadMu.Lock()
+	var previous *queuedDownload
 	var params DownloadParams
 	var owner string
 	for _, t := range s.downloadTasks {
 		if t.Task.TaskID == taskID && (t.Task.Stage == "partial" || t.Task.Stage == "error" || t.Task.Stage == "cancelled") {
-			params, owner = t.Intent, t.Owner
+			if t.retrying {
+				s.downloadMu.Unlock()
+				return errors.New("任务正在重试")
+			}
+			t.retrying = true
+			previous, params, owner = t, t.Intent, t.Owner
 			break
 		}
 	}
 	s.downloadMu.Unlock()
-	if params.TaskID == "" {
+	if previous == nil {
 		return errors.New("任务无法重试")
 	}
+	defer func() {
+		s.downloadMu.Lock()
+		previous.retrying = false
+		s.downloadMu.Unlock()
+	}()
 	work := filepath.Join(s.historyDir, "queue-work", params.TaskID)
 	if owned, err := openOwnedWorkspace(work, owner); err == nil {
 		owned.Close()
@@ -589,7 +643,40 @@ func (s *DesktopService) RetryDownload(taskID string) error {
 		params.LofterArchive = &archive
 	}
 	params.TaskID = ""
-	return s.StartDownload(params)
+	if err := s.StartDownload(params); err != nil {
+		return err
+	}
+	return s.DismissDownload(taskID)
+}
+
+// DismissDownload 回收已从界面移除的终态任务，保留需要恢复的回执。
+func (s *DesktopService) DismissDownload(taskID string) error {
+	s.downloadMu.Lock()
+	defer s.downloadMu.Unlock()
+	for _, t := range s.downloadTasks {
+		if t.Task.TaskID != taskID {
+			continue
+		}
+		if !terminalDownload(t.Task.Stage) {
+			return errors.New("仍在队列中的任务不能移除")
+		}
+		s.forgetTerminalDownloadLocked(t)
+		break
+	}
+	return nil
+}
+
+func (s *DesktopService) forgetTerminalDownloadLocked(t *queuedDownload) {
+	if t.Cleanup || t.RecoverHistory {
+		return
+	}
+	if s.usedDownloadIDs == nil {
+		s.usedDownloadIDs = make(map[string]struct{})
+	}
+	s.usedDownloadIDs[t.Task.TaskID] = struct{}{}
+	if i := slices.Index(s.downloadTasks, t); i >= 0 {
+		s.downloadTasks = slices.Delete(s.downloadTasks, i, i+1)
+	}
 }
 
 func (s *DesktopService) setDownloadStageLocked(t *queuedDownload, info ProgressInfo) {

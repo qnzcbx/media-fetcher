@@ -356,6 +356,14 @@ export function createDownloads(api = downloadAPI) {
     }
   };
 
+  const dismissUnlistedTasks = async (taskIds: Iterable<string>, removed: Set<string>) => {
+    for (const taskId of taskIds) {
+      if (!cards.value.some(card => card.taskId === taskId && card.status !== "done" && !removed.has(card.id))) {
+        await api.dismiss?.(taskId).catch(() => {});
+      }
+    }
+  };
+
   const removeMultiple = async (ids: string[]) => {
     if (removing.value) return;
     // 只处理当前存在且允许移除的记录，活动任务跳过。
@@ -375,8 +383,11 @@ export function createDownloads(api = downloadAPI) {
           // 单条失败保留记录，等待用户重试。
         }
       }
+      const removedIDs = new Set(removed);
+      const removedTasks = new Set(targets.filter(card => removedIDs.has(card.id) && card.status !== "done").map(card => card.taskId));
+      await dismissUnlistedTasks(removedTasks, removedIDs);
       // 仅移除真正成功的记录，避免重启后失败记录重新出现。
-      cards.value = cards.value.filter((card) => !removed.includes(card.id));
+      cards.value = cards.value.filter((card) => !removedIDs.has(card.id));
       if (removed.length < targets.length) {
         managementError.value = "部分记录移除失败，请重试";
       }
@@ -403,8 +414,10 @@ export function createDownloads(api = downloadAPI) {
         cards.value = cards.value.filter((item) => item.id !== card.id);
         await syncTasks();
       } else if (action === "retry" && card.retry) {
-        if (await start(card.retry, [card]))
+        if (await start(card.retry, [card])) {
+          await dismissUnlistedTasks([card.taskId], new Set([card.id]));
           cards.value = cards.value.filter((item) => item.id !== card.id);
+        }
       } else if (action === "recycle") {
         await recycleMultiple([card.id]);
       } else if (action === "remove") {

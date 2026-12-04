@@ -358,6 +358,8 @@ export const DesktopService = {
   closeLocalView: bind<[string], void>("DesktopService.CloseLocalView", (token: string) => [token]),
   /** ConfirmForceQuit 在用户明确确认退出活跃下载后取消任务、等待清理并退出应用。 */
   confirmForceQuit: bind<[], void>("DesktopService.ConfirmForceQuit", () => []),
+  /** DismissDownload 回收已从界面移除的终态任务，保留需要恢复的回执。 */
+  dismissDownload: bind<[string], void>("DesktopService.DismissDownload", (taskID: string) => [taskID]),
   /** DownloadDuration 按需补读旧记录，工具或文件不可用时仍保留历史。 */
   downloadDuration: bind<[string], number>("DesktopService.DownloadDuration", (id: string) => [id]),
   downloadHistory: bind<[], DownloadRecord[]>("DesktopService.DownloadHistory", () => []),

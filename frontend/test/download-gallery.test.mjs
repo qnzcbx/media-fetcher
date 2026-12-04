@@ -309,6 +309,16 @@ try {
   assert.equal(group.error.value, "文件已下载，历史记录保存失败");
   assert.equal(group.isDownloading.value, false);
 
+  const retired = [];
+  const retryGroup = createDownloads({ ...api, dismiss: async (id) => { retired.push(id); } });
+  await retryGroup.doDownload(request, media, {});
+  const originalTask = latest;
+  retryGroup.handleProgress(event("error", "", originalTask));
+  await retryGroup.act(retryGroup.cards.value.find(card => card.id === originalTask + "-1"), "retry");
+  assert.deepEqual(retired, []);
+  await retryGroup.act(retryGroup.cards.value.find(card => card.id === originalTask + "-2"), "retry");
+  assert.deepEqual(retired, [originalTask]);
+
   console.log("下载图库任务状态回归通过");
 } finally {
   await vite.close();

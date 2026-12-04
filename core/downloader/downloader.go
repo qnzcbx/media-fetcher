@@ -90,6 +90,7 @@ type DownloadOptions struct {
 	MaxRetries   int           // 分块模式下单块瞬时错误最大重试次数（<=0 默认 3）
 	RetryDelay   time.Duration // 分块重试基础退避时长（<=0 默认 500ms）
 	OnProgress   ProgressCallback
+	onCheckpoint func(time.Duration) // 本地基准记录检查点同步与写入时间。
 }
 
 // SanitizeHeaders 过滤轨道或调用方提供的 HTTP 请求头，仅保留白名单且不含换行控制字符的安全字段。
@@ -246,13 +247,16 @@ func (d *Downloader) downloadSingle(ctx context.Context, client *http.Client, me
 		if resp.StatusCode != http.StatusPartialContent {
 			return "", &HTTPStatusError{resp.StatusCode}
 		}
-		start, end, _, parseErr := parseContentRange(resp.Header.Get("Content-Range"))
+		start, end, total, parseErr := parseContentRange(resp.Header.Get("Content-Range"))
 		if parseErr != nil {
 			return "", parseErr
 		}
 		// 严格校验返回区间与客户端请求区间是否一致
 		if start != opts.RangeStart {
 			return "", fmt.Errorf("%w: 期望起始 %d, 实际返回 %d", ErrRangeMismatch, opts.RangeStart, start)
+		}
+		if opts.ExpectedSize > 0 && total != opts.ExpectedSize {
+			return "", ErrRangeMismatch
 		}
 		if opts.HasRangeEnd && end != opts.RangeEnd {
 			return "", fmt.Errorf("%w: 期望结束 %d, 实际返回 %d", ErrRangeMismatch, opts.RangeEnd, end)
@@ -306,6 +310,9 @@ func (d *Downloader) downloadSingle(ctx context.Context, client *http.Client, me
 
 		n, rErr := resp.Body.Read(buf)
 		if n > 0 {
+			if expectedLen >= 0 && int64(n) > expectedLen-downloaded {
+				return "", ErrIncompleteDownload
+			}
 			if opts.MaxBytes > 0 && downloaded+int64(n) > opts.MaxBytes {
 				return "", fmt.Errorf("%w: 文件超过允许大小", ErrIncompleteDownload)
 			}
@@ -372,6 +379,10 @@ func finalizePartFile(ctx context.Context, file *os.File, partPath, finalPath st
 	if err := file.Sync(); err != nil {
 		return fmt.Errorf("downloader: 刷盘失败: %w", err)
 	}
+	return publishSyncedPartFile(ctx, file, partPath, finalPath)
+}
+
+func publishSyncedPartFile(ctx context.Context, file *os.File, partPath, finalPath string) error {
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("downloader: 关闭文件失败: %w", err)
 	}

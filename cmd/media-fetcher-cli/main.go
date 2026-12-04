@@ -305,7 +305,7 @@ func handleBiliQR(ctx context.Context, args []string) error {
 }
 
 func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.CredentialService) *extractor.Registry) (runErr error) {
-	ctx = downloader.NewBudget(0).Task(ctx, 8, true, 0)
+	ctx = downloader.NewBudget(0).Task(ctx, downloader.MaxTaskConnections, true, 0)
 	fs := flag.NewFlagSet("download", flag.ContinueOnError)
 	outputDir := fs.String("output", ".", "输出目录")
 	resume := fs.Bool("resume", false, "保留单视频轨道断点，使用同一命令继续")

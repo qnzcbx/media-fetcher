@@ -44,6 +44,7 @@ type DesktopService struct {
 	downloadMu        sync.Mutex
 	downloadSettings  DownloadSettings
 	downloadTasks     []*queuedDownload
+	usedDownloadIDs   map[string]struct{}
 	downloadsStopping bool
 	queueReadOnly     bool
 	budget            *downloader.Budget

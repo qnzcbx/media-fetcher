@@ -51,6 +51,7 @@ func TestDownloader_ChunkedRangeSuccessAndBoundaries(t *testing.T) {
 			return
 		}
 		gotRanges = append(gotRanges, rng)
+		w.Header().Set("ETag", "\"test-fixture\"")
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", s, e, len(data)))
 		w.Header().Set("Content-Length", strconv.FormatInt(e-s+1, 10))
 		w.WriteHeader(http.StatusPartialContent)
@@ -113,12 +114,14 @@ func TestDownloader_ChunkedRetryNoDuplicateBytesOrProgress(t *testing.T) {
 		}
 		if s == 1000 && chunk2Attempts.Add(1) == 1 {
 			// 第 2 块首次故意只写一半后断流
+			w.Header().Set("ETag", "\"test-fixture\"")
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", s, e, len(data)))
 			w.Header().Set("Content-Length", strconv.FormatInt(e-s+1, 10))
 			w.WriteHeader(http.StatusPartialContent)
 			_, _ = w.Write(data[s : s+400])
 			return
 		}
+		w.Header().Set("ETag", "\"test-fixture\"")
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", s, e, len(data)))
 		w.Header().Set("Content-Length", strconv.FormatInt(e-s+1, 10))
 		w.WriteHeader(http.StatusPartialContent)
@@ -194,9 +197,10 @@ func TestDownloader_ChunkedErrorRejections(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			s, e, _ := parseTestRangeHeader(r.Header.Get("Range"))
 			total := 20
-			if reqs.Add(1) > 1 {
+			if reqs.Add(1) > 2 {
 				total = 25 // 第二块总大小突变
 			}
+			w.Header().Set("ETag", "\"test-fixture\"")
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", s, e, total))
 			w.Header().Set("Content-Length", strconv.FormatInt(e-s+1, 10))
 			w.WriteHeader(http.StatusPartialContent)
@@ -234,7 +238,7 @@ func TestDownloader_ChunkedErrorRejections(t *testing.T) {
 	})
 
 	t.Run("403 large first chunk falls back to 2MiB once", func(t *testing.T) {
-		total := int64(3 << 20)
+		total := int64(65 << 20)
 		var largeCalls, smallCalls atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			s, e, _ := parseTestRangeHeader(r.Header.Get("Range"))
@@ -244,6 +248,7 @@ func TestDownloader_ChunkedErrorRejections(t *testing.T) {
 				return
 			}
 			smallCalls.Add(1)
+			w.Header().Set("ETag", "\"test-fixture\"")
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", s, e, total))
 			w.Header().Set("Content-Length", strconv.FormatInt(e-s+1, 10))
 			w.WriteHeader(http.StatusPartialContent)
@@ -251,13 +256,14 @@ func TestDownloader_ChunkedErrorRejections(t *testing.T) {
 		}))
 		defer server.Close()
 		saved, err := New(nil).Download(context.Background(), nil, server.URL, DownloadOptions{
-			OutputDir: t.TempDir(), Filename: "fallback2m.bin", ChunkSize: 10 << 20, ExpectedSize: total, RetryDelay: time.Millisecond,
+			OutputDir: t.TempDir(), Filename: "fallback2m.bin", ChunkSize: 10 << 20, ExpectedSize: total, RetryDelay: time.Millisecond, Connections: 1,
 		})
 		if err != nil {
 			t.Fatalf("2MiB 回退下载失败: %v", err)
 		}
-		if largeCalls.Load() != 1 || smallCalls.Load() != 2 {
-			t.Fatalf("期望大块 1 次 + 小块 2 次，实际 large=%d small=%d", largeCalls.Load(), smallCalls.Load())
+		wantSmall := 1 + (total+fallbackSmallChunk-1)/fallbackSmallChunk // 含 1 字节探测。
+		if largeCalls.Load() != 1 || int64(smallCalls.Load()) != wantSmall {
+			t.Fatalf("大块请求=%d，小块请求=%d，期望 1 和 %d", largeCalls.Load(), smallCalls.Load(), wantSmall)
 		}
 		info, _ := os.Stat(saved)
 		if info.Size() != total {
@@ -273,6 +279,7 @@ func TestDownloader_ChunkedErrorRejections(t *testing.T) {
 			if calls.Add(1) == 1 {
 				cancel() // 首块完成后立即取消
 			}
+			w.Header().Set("ETag", "\"test-fixture\"")
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/300", s, e))
 			w.Header().Set("Content-Length", strconv.FormatInt(e-s+1, 10))
 			w.WriteHeader(http.StatusPartialContent)

@@ -21,10 +21,9 @@ import (
 var errRangeUnsupported = errors.New("服务器不支持请求的 Range")
 
 type rangeIdentity struct {
-	URLHash  [32]byte
-	ETag     string
-	Modified string
-	Size     int64
+	URLHash [32]byte
+	ETag    string
+	Size    int64
 }
 
 type rangePiece struct {
@@ -83,19 +82,26 @@ func rangeReply(ctx context.Context, client *http.Client, raw string, opts Downl
 	if resp.Request != nil && resp.Request.URL != nil {
 		effectiveURL = resp.Request.URL
 	}
-	identity := rangeIdentity{
-		URLHash: sha256.Sum256([]byte(effectiveURL.String())),
-		ETag:    resp.Header.Get("ETag"), Modified: resp.Header.Get("Last-Modified"), Size: size,
+	identity := rangeIdentity{URLHash: sha256.Sum256([]byte(effectiveURL.String())), Size: size}
+	if tags := resp.Header.Values("ETag"); len(tags) == 1 && strongETag(tags[0]) {
+		identity.ETag = tags[0]
 	}
-	if expected.URLHash != ([32]byte{}) && (expected.URLHash != identity.URLHash ||
-		expected.ETag != identity.ETag || !strongETag(expected.ETag) && expected.Modified != identity.Modified) {
+	if expected.URLHash != ([32]byte{}) && (expected.URLHash != identity.URLHash || expected.ETag != identity.ETag) {
 		return fail(ErrRangeMismatch)
 	}
 	return resp, identity, nil
 }
 
 func strongETag(tag string) bool {
-	return len(tag) >= 2 && len(tag) <= 512 && tag[0] == '"' && tag[len(tag)-1] == '"'
+	if len(tag) < 2 || len(tag) > 512 || tag[0] != '"' || tag[len(tag)-1] != '"' {
+		return false
+	}
+	for i := 1; i < len(tag)-1; i++ {
+		if b := tag[i]; b <= ' ' || b == '"' || b == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 type rangeBusy struct {
@@ -127,7 +133,14 @@ func probeRange(ctx context.Context, client *http.Client, raw string, opts Downl
 	return identity, nil
 }
 
-func openRangeFile(final string, state *rangeCheckpoint, keep bool) (*os.File, string, error) {
+const maxCheckpointBytes = 4 << 20
+const maxCheckpointPieces = 16 << 10
+
+func validCheckpointChunk(size, chunk, maximum int64) bool {
+	return size > 0 && chunk > 0 && chunk <= maximum && (size-1)/chunk < maxCheckpointPieces
+}
+
+func openRangeFile(final string, state *rangeCheckpoint, keep bool, maxChunk int64) (*os.File, string, error) {
 	if !keep {
 		f, err := os.CreateTemp(filepath.Dir(final), filepath.Base(final)+".part.")
 		if err != nil {
@@ -137,10 +150,19 @@ func openRangeFile(final string, state *rangeCheckpoint, keep bool) (*os.File, s
 	}
 	part := final + ".range-part"
 	meta := final + ".range.json"
-	if info, err := os.Lstat(meta); err == nil && info.Mode().IsRegular() && info.Size() <= 4<<20 {
+	if info, err := os.Lstat(meta); err == nil && info.Mode().IsRegular() && info.Size() <= maxCheckpointBytes {
 		var saved rangeCheckpoint
-		raw, err := os.ReadFile(meta)
-		if err == nil && json.Unmarshal(raw, &saved) == nil && saved.Identity == state.Identity && saved.Size == state.Size && saved.Chunk == state.Chunk {
+		checkpoint, err := os.Open(meta)
+		var raw []byte
+		if err == nil {
+			raw, err = io.ReadAll(io.LimitReader(checkpoint, maxCheckpointBytes+1))
+			checkpoint.Close()
+		}
+		if err == nil && len(raw) <= maxCheckpointBytes && json.Unmarshal(raw, &saved) == nil &&
+			saved.Identity == state.Identity && saved.Size == state.Size &&
+			validCheckpointChunk(state.Size, saved.Chunk, maxChunk) && len(saved.Pieces) <= maxCheckpointPieces {
+			freshChunk := state.Chunk
+			state.Chunk = saved.Chunk
 			for _, path := range []string{part, final} {
 				if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Size() == state.Size {
 					f, err := os.OpenFile(path, os.O_RDWR, 0600)
@@ -155,6 +177,7 @@ func openRangeFile(final string, state *rangeCheckpoint, keep bool) (*os.File, s
 					clear(state.Pieces)
 				}
 			}
+			state.Chunk = freshChunk
 		}
 	}
 	if err := os.Remove(part); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -192,7 +215,14 @@ func saveRangeCheckpoint(file *os.File, path string, state *rangeCheckpoint) err
 		return err
 	}
 	defer os.Remove(f.Name())
-	if err = json.NewEncoder(f).Encode(state); err == nil {
+	data, err := json.Marshal(state)
+	if err == nil && len(data) > maxCheckpointBytes {
+		err = errors.New("下载检查点超过可恢复大小")
+	}
+	if err == nil {
+		_, err = f.Write(data)
+	}
+	if err == nil {
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
@@ -201,55 +231,79 @@ func saveRangeCheckpoint(file *os.File, path string, state *rangeCheckpoint) err
 	return fsutil.PublishFile(f.Name(), path, fsutil.StrategyReplace)
 }
 
+func rangeChunkSize(size, maximum int64) int64 {
+	switch {
+	case size <= 64<<20:
+		return min(maximum, 2<<20)
+	case size <= 256<<20:
+		return min(maximum, 4<<20)
+	default:
+		return min(maximum, 8<<20)
+	}
+}
+
 func (d *Downloader) downloadChunked(ctx context.Context, client *http.Client, raw, final string, opts DownloadOptions) (string, error) {
 	t := taskNetwork(ctx)
-	connections, adaptive := 4, true
+	connections, adaptive := MaxTaskConnections, true
 	if t != nil {
 		connections, adaptive = t.connections, t.adaptive
 	}
 	if opts.Connections > 0 {
-		connections, adaptive = min(8, opts.Connections), opts.Adaptive
+		connections, adaptive = min(MaxTaskConnections, opts.Connections), opts.Adaptive
 	}
-	size := opts.ExpectedSize
-	identity := rangeIdentity{Size: size}
-	probed := t != nil || opts.Resume || size <= 0 || size >= 8<<20
-	if probed {
-		var err error
-		identity, err = probeRange(ctx, client, raw, opts)
-		if err != nil {
-			return d.rangeFallback(ctx, client, raw, final, opts, err, t != nil || opts.Connections > 0)
-		}
+	allowFallback := t != nil || opts.Connections > 0 || opts.Resume
+	identity, err := probeRange(ctx, client, raw, opts)
+	if err != nil {
+		return d.rangeFallback(ctx, client, raw, final, opts, err, allowFallback)
 	}
-	size = identity.Size
-	if size <= 0 || opts.MaxBytes > 0 && size > opts.MaxBytes {
+	if opts.MaxBytes > 0 && identity.Size > opts.MaxBytes {
 		return "", ErrIncompleteDownload
 	}
-	keep := opts.Resume && strongETag(identity.ETag)
-	if !strongETag(identity.ETag) || size < 8<<20 {
+	opts.ExpectedSize = identity.Size
+	if identity.ETag == "" {
+		return d.downloadWholeRepresentation(ctx, client, raw, final, opts)
+	}
+	if identity.Size < 8<<20 {
 		connections = 1
 	}
-	chunk := opts.ChunkSize
-	if connections > 1 && adaptive {
-		// 较快的连接持续领取短区间，限制末尾慢连接独占的数据量。
-		chunk = min(chunk, max(1<<20, min(max(2<<20, size/128), (size-1)/int64(connections*4)+1)))
-	}
-	// 持久化的边界不随用户调整并发设置变化。
-	if keep {
-		chunk = min(opts.ChunkSize, 2<<20)
-	}
+	maxChunk := opts.ChunkSize
 	for {
-		err := downloadRanges(ctx, client, raw, final, opts, identity, chunk, connections, adaptive, keep)
+		chunk := rangeChunkSize(identity.Size, maxChunk)
+		keep := opts.Resume && validCheckpointChunk(identity.Size, chunk, maxChunk)
+		err := downloadRanges(ctx, client, raw, final, opts, identity, chunk, maxChunk, connections, adaptive, keep)
 		var status *HTTPStatusError
 		if errors.As(err, &status) && status.Code == http.StatusForbidden &&
-			(connections > 1 || chunk > fallbackSmallChunk) && ctx.Err() == nil {
-			chunk, connections = min(chunk, fallbackSmallChunk), 1
+			(connections > 1 || maxChunk > fallbackSmallChunk) && ctx.Err() == nil {
+			maxChunk, connections = min(maxChunk, fallbackSmallChunk), 1
 			continue
 		}
 		if err != nil {
-			return d.rangeFallback(ctx, client, raw, final, opts, err, t != nil || opts.Connections > 0)
+			return d.rangeFallback(ctx, client, raw, final, opts, err, allowFallback)
 		}
 		return final, nil
 	}
+}
+
+// 缺少强验证器时，只接受一次携带全部字节的响应。
+func (d *Downloader) downloadWholeRepresentation(ctx context.Context, client *http.Client, raw, final string, opts DownloadOptions) (string, error) {
+	path, err := d.downloadSingle(ctx, client, raw, final, opts)
+	if err == nil || ctx.Err() != nil {
+		return path, err
+	}
+	var status *HTTPStatusError
+	tryFullRange := errors.Is(err, ErrIncompleteDownload)
+	if errors.As(err, &status) {
+		switch status.Code {
+		case http.StatusBadRequest, http.StatusForbidden, http.StatusPartialContent, http.StatusRequestedRangeNotSatisfiable:
+			tryFullRange = true
+		}
+	}
+	if !tryFullRange {
+		return "", err
+	}
+	opts.EnableRange, opts.HasRangeEnd = true, true
+	opts.RangeStart, opts.RangeEnd = 0, opts.ExpectedSize-1
+	return d.downloadSingle(ctx, client, raw, final, opts)
 }
 
 func (d *Downloader) rangeFallback(ctx context.Context, client *http.Client, raw, final string, opts DownloadOptions, err error, allow bool) (string, error) {
@@ -259,12 +313,12 @@ func (d *Downloader) rangeFallback(ctx context.Context, client *http.Client, raw
 	return "", err
 }
 
-func downloadRanges(ctx context.Context, client *http.Client, raw, final string, opts DownloadOptions, identity rangeIdentity, chunk int64, connections int, adaptive, keep bool) error {
+func downloadRanges(ctx context.Context, client *http.Client, raw, final string, opts DownloadOptions, identity rangeIdentity, chunk, maxChunk int64, connections int, adaptive, keep bool) error {
 	fingerprint := sha256.New()
 	fingerprint.Write(identity.URLHash[:])
 	io.WriteString(fingerprint, identity.ETag)
 	state := rangeCheckpoint{Identity: [32]byte(fingerprint.Sum(nil)), Size: identity.Size, Chunk: chunk, Pieces: make(map[int64]rangePiece)}
-	f, part, err := openRangeFile(final, &state, keep)
+	f, part, err := openRangeFile(final, &state, keep, maxChunk)
 	if err != nil {
 		return err
 	}
@@ -273,8 +327,15 @@ func downloadRanges(ctx context.Context, client *http.Client, raw, final string,
 	}
 	defer f.Close()
 	size := identity.Size
-	if err := f.Truncate(size); err != nil {
+	chunk = state.Chunk
+	info, err := f.Stat()
+	if err != nil {
 		return err
+	}
+	if info.Size() != size {
+		if err := f.Truncate(size); err != nil {
+			return err
+		}
 	}
 	var confirmed int64
 	for _, p := range state.Pieces {
@@ -286,31 +347,43 @@ func downloadRanges(ctx context.Context, client *http.Client, raw, final string,
 		}
 	}
 	report()
+	dirty := false
+	lastSave := time.Now()
 	save := func() error {
-		if !keep {
+		if !keep || !dirty {
 			return nil
 		}
-		return saveRangeCheckpoint(f, final+".range.json", &state)
+		began := time.Now()
+		err := saveRangeCheckpoint(f, final+".range.json", &state)
+		if opts.onCheckpoint != nil {
+			opts.onCheckpoint(time.Since(began))
+		}
+		if err != nil {
+			return err
+		}
+		dirty, lastSave = false, time.Now()
+		return nil
 	}
-	lastSave := time.Now()
 	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var mu sync.Mutex
 	var next int64
 	var firstErr error
-	backoff := false
 	var wg sync.WaitGroup
-	successes := 0
-	var observedSpeed int64
-	workers := connections
-	if adaptive {
-		workers = min(2, connections)
+	workers, target := connections, connections
+	tune := adaptive && connections > 1
+	if tune {
+		workers, target = 1, 1
 	}
+	var windowStart time.Time
+	var windowBytes int64
+	var samples int
+	var previousRate float64
 	var worker func()
 	worker = func() {
 		for {
 			mu.Lock()
-			if adaptive && backoff && workers > 1 {
+			if workers > target {
 				workers--
 				mu.Unlock()
 				return
@@ -325,39 +398,51 @@ func downloadRanges(ctx context.Context, client *http.Client, raw, final string,
 			}
 			end := pieceEnd(start, chunk, size)
 			next = end
-			speed := observedSpeed
-			mu.Unlock()
-			began := time.Now()
-			var slowAfter time.Duration
-			budget := taskNetwork(ctx)
-			unlimited := budget == nil || (budget.rate.rate.Load() == 0 && budget.b.global.rate.Load() == 0)
-			if adaptive && unlimited && connections > 1 && speed > 0 {
-				slowAfter = max(3*time.Second, time.Duration(float64(end-start)/float64(speed)*6*float64(time.Second)))
+			if windowStart.IsZero() {
+				windowStart = time.Now()
 			}
-			sum, err := readRangeWithRetry(workCtx, client, raw, opts, identity, f, start, end, slowAfter, func() {
+			mu.Unlock()
+			sum, err := readRangeWithRetry(workCtx, client, raw, opts, identity, f, start, end, func() {
 				mu.Lock()
-				backoff = true
+				if adaptive {
+					target, tune = 1, false
+				}
 				mu.Unlock()
 			})
 			mu.Lock()
 			if err == nil {
-				state.Pieces[start] = rangePiece{Start: start, End: end, Sum: sum}
+				if keep {
+					state.Pieces[start] = rangePiece{Start: start, End: end, Sum: sum}
+					dirty = true
+				}
 				confirmed += end - start
 				report()
-				if keep && time.Since(lastSave) >= time.Second {
+				if keep && time.Since(lastSave) >= 2*time.Second {
 					err = save()
-					lastSave = time.Now()
 				}
-				successes++
-				speed := int64(float64(end-start) / max(0.001, time.Since(began).Seconds()))
-				if observedSpeed == 0 {
-					observedSpeed = speed
-				} else {
-					observedSpeed = (observedSpeed*3 + speed) / 4
+				windowBytes += end - start
+				samples++
+				t := taskNetwork(ctx)
+				limited := t != nil && (t.rate.rate.Load() > 0 || t.b.global.rate.Load() > 0)
+				if tune && !limited && err == nil && samples >= 2*target && size-next >= chunk {
+					// 比较各工作者数量下文件实际完成的总吞吐量。
+					rate := float64(windowBytes) / time.Since(windowStart).Seconds()
+					switch {
+					case target > 1 && rate < previousRate*1.1:
+						target--
+						tune = false
+					case target < connections:
+						previousRate = rate
+						target++
+						workers++
+						wg.Go(worker)
+					default:
+						tune = false
+					}
+					windowStart, windowBytes, samples = time.Now(), 0, 0
 				}
-				if adaptive && !backoff && err == nil && workers < connections && successes >= workers && size-next >= chunk {
-					workers++
-					wg.Go(worker)
+				if limited {
+					windowStart, windowBytes, samples = time.Now(), 0, 0
 				}
 			}
 			if err != nil && firstErr == nil {
@@ -382,10 +467,13 @@ func downloadRanges(ctx context.Context, client *http.Client, raw, final string,
 	if part == final {
 		return nil
 	}
+	if keep {
+		return publishSyncedPartFile(ctx, f, part, final)
+	}
 	return finalizePartFile(ctx, f, part, final)
 }
 
-func readRangeWithRetry(ctx context.Context, client *http.Client, raw string, opts DownloadOptions, identity rangeIdentity, f *os.File, start, end int64, slowAfter time.Duration, backoff func()) ([32]byte, error) {
+func readRangeWithRetry(ctx context.Context, client *http.Client, raw string, opts DownloadOptions, identity rangeIdentity, f *os.File, start, end int64, backoff func()) ([32]byte, error) {
 	retries, delay := opts.MaxRetries, opts.RetryDelay
 	if retries <= 0 {
 		retries = defaultChunkRetries
@@ -394,13 +482,7 @@ func readRangeWithRetry(ctx context.Context, client *http.Client, raw string, op
 		delay = defaultRetryBaseDelay
 	}
 	for attempt := 0; ; attempt++ {
-		attemptCtx, stop := ctx, func() {}
-		if slowAfter > 0 && attempt == 0 {
-			// 在同一个工作者上重派未验证的慢区间，等待旧写入退出后才重试。
-			attemptCtx, stop = context.WithTimeout(ctx, slowAfter)
-		}
-		sum, err := readRange(attemptCtx, client, raw, opts, identity, f, start, end)
-		stop()
+		sum, err := readRange(ctx, client, raw, opts, identity, f, start, end)
 		if err == nil {
 			return sum, nil
 		}
