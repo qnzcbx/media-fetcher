@@ -2,6 +2,7 @@
 import { X } from "@lucide/vue";
 import BaseSheet from "../common/BaseSheet.vue";
 import DownloadDirectorySetting from "./DownloadDirectorySetting.vue";
+import DownloadEngineSettings from "./DownloadEngineSettings.vue";
 import RuntimeStatusSection from "./RuntimeStatusSection.vue";
 import ThemeSelector from "./ThemeSelector.vue";
 import {
@@ -153,6 +154,13 @@ const emit = defineEmits<{
           :modelValue="downloadDirectory"
           @update:modelValue="(value) => emit('update:downloadDirectory', value)"
         />
+      </section>
+
+      <div class="settings-divider"></div>
+
+      <section class="settings-section">
+        <h3>下载引擎</h3>
+        <DownloadEngineSettings v-if="open" />
       </section>
 
       <div class="settings-divider"></div>

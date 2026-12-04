@@ -59,12 +59,15 @@ func classifyMediaError(err error) mediaError {
 // taskProgress 以文件交付计数为准，历史写入故障单列为警告。
 func taskProgress(ctx context.Context, result media.BatchResult, err error) ProgressInfo {
 	event := ProgressInfo{Stage: "finished", Result: &result}
-	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+	if ctx.Err() != nil {
 		event.Stage, event.ErrorCode = "cancelled", "cancelled"
 		return event
 	}
 	if err == nil {
-		return event
+		if result.Pending == 0 {
+			return event
+		}
+		err = errors.New("下载任务仍有未完成的资源")
 	}
 	problem := classifyMediaError(err)
 	event.ErrorCode = problem.code

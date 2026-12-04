@@ -46,7 +46,8 @@ try {
   assert.equal(await state.doDownload({ ...params, SelectedImage: [3] }, media, {}), true);
   state.handleProgress(event("cancelled", "", first));
   assert.equal(state.isDownloading.value, true);
-  await state.doCancel();
+  await state.doCancel(latest);
+  state.handleProgress(event("cancelling"));
   assert.equal(state.cards.value[0].status, "cancelling");
   assert.equal(state.isDownloading.value, true);
   state.handleProgress(event("cancelled"));

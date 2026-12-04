@@ -64,6 +64,12 @@ func (e *HTTPStatusError) Error() string {
 }
 func (e *HTTPStatusError) Unwrap() error { return ErrInvalidHTTPStatus }
 
+// IsRateLimited 识别需要尊重服务器节流的响应，阻止立即重试备用地址。
+func IsRateLimited(err error) bool {
+	var status *HTTPStatusError
+	return errors.As(err, &status) && (status.Code == http.StatusTooManyRequests || status.Code == http.StatusServiceUnavailable)
+}
+
 // DownloadOptions 配置下载的目标路径、头部、分块及重试策略。
 type DownloadOptions struct {
 	OutputDir    string
@@ -75,7 +81,10 @@ type DownloadOptions struct {
 	RangeStart   int64
 	HasRangeEnd  bool
 	RangeEnd     int64
-	ChunkSize    int64         // >0 且未显式 EnableRange 时启用顺序 Range 分块下载
+	ChunkSize    int64 // >0 且未显式 EnableRange 时启用 Range 分块下载
+	Resume       bool  // 仅在调用方独占的工作目录启用检查点。
+	Connections  int
+	Adaptive     bool
 	ExpectedSize int64         // 轨道声明的已知总大小（可选，<=0 时自动探测）
 	MaxBytes     int64         // 整文件下载的大小上限（可选，<=0 时不限制）
 	MaxRetries   int           // 分块模式下单块瞬时错误最大重试次数（<=0 默认 3）
@@ -197,7 +206,7 @@ func (d *Downloader) Download(ctx context.Context, client *http.Client, mediaURL
 		return "", err
 	}
 
-	// 顺序 Range 分块下载模式（仅在显式配置 ChunkSize 且非单次手动 Range 时启用）
+	// 显式配置分块且未指定单一 Range 时启用区间调度。
 	if !opts.EnableRange && opts.ChunkSize > 0 {
 		return d.downloadChunked(ctx, client, mediaURL, finalPath, opts)
 	}
@@ -214,6 +223,7 @@ func (d *Downloader) downloadSingle(ctx context.Context, client *http.Client, me
 
 	isRange := opts.EnableRange
 	if isRange {
+		req.Header.Set("Accept-Encoding", "identity")
 		if opts.HasRangeEnd {
 			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", opts.RangeStart, opts.RangeEnd))
 		} else {
@@ -221,7 +231,7 @@ func (d *Downloader) downloadSingle(ctx context.Context, client *http.Client, me
 		}
 	}
 
-	resp, err := client.Do(req)
+	resp, err := openResponse(client, req)
 	if err != nil {
 		return "", fmt.Errorf("downloader: HTTP 请求失败: %w", err)
 	}
@@ -230,6 +240,9 @@ func (d *Downloader) downloadSingle(ctx context.Context, client *http.Client, me
 	var expectedLen int64 = -1
 
 	if isRange {
+		if coding := resp.Header.Get("Content-Encoding"); coding != "" && !strings.EqualFold(coding, "identity") {
+			return "", ErrInvalidContentRange
+		}
 		if resp.StatusCode != http.StatusPartialContent {
 			return "", &HTTPStatusError{resp.StatusCode}
 		}
@@ -255,6 +268,12 @@ func (d *Downloader) downloadSingle(ctx context.Context, client *http.Client, me
 		if resp.ContentLength > 0 {
 			expectedLen = resp.ContentLength
 		}
+	}
+	if !isRange && opts.ExpectedSize > 0 {
+		if expectedLen > 0 && expectedLen != opts.ExpectedSize {
+			return "", ErrIncompleteDownload
+		}
+		expectedLen = opts.ExpectedSize
 	}
 	if opts.MaxBytes > 0 && expectedLen > opts.MaxBytes {
 		return "", fmt.Errorf("%w: 文件超过允许大小", ErrIncompleteDownload)
@@ -320,245 +339,6 @@ func (d *Downloader) downloadSingle(ctx context.Context, client *http.Client, me
 
 	success = true
 	return finalPath, nil
-}
-
-func (d *Downloader) downloadChunked(ctx context.Context, client *http.Client, mediaURL, finalPath string, opts DownloadOptions) (string, error) {
-	maxRetries := opts.MaxRetries
-	if maxRetries <= 0 {
-		maxRetries = defaultChunkRetries
-	}
-	baseDelay := opts.RetryDelay
-	if baseDelay <= 0 {
-		baseDelay = defaultRetryBaseDelay
-	}
-
-	totalSize := opts.ExpectedSize
-	if totalSize <= 0 {
-		probed, err := probeTotalByRange(ctx, client, mediaURL, opts.Headers, opts.UserAgent, opts.Referer)
-		if err != nil {
-			return "", err
-		}
-		totalSize = probed
-	}
-	if totalSize <= 0 {
-		return "", fmt.Errorf("%w: 分块下载无法确定有效文件总大小", ErrInvalidContentRange)
-	}
-
-	partPath := fmt.Sprintf("%s.part.%d.%d", finalPath, os.Getpid(), time.Now().UnixNano())
-	file, err := os.OpenFile(partPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
-	if err != nil {
-		return "", fmt.Errorf("downloader: 创建独占临时文件失败: %w", err)
-	}
-
-	success := false
-	defer func() {
-		_ = file.Close()
-		if !success {
-			_ = os.Remove(partPath)
-		}
-	}()
-
-	chunkSize := opts.ChunkSize
-	var offset int64
-	var reportedHighWater int64
-	reducedChunkFor403 := false
-	buf := make([]byte, 64*1024)
-
-	for offset < totalSize {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-
-		end := offset + chunkSize - 1
-		if end >= totalSize {
-			end = totalSize - 1
-		}
-		expectedLen := end - offset + 1
-
-		var chunkErr error
-		for attempt := 0; attempt <= maxRetries; attempt++ {
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-
-			var retryable bool
-			var status403 bool
-			chunkErr, retryable, status403 = fetchAndWriteChunk(
-				ctx, client, mediaURL, opts, file, buf,
-				offset, end, expectedLen, totalSize,
-				&reportedHighWater,
-			)
-			if chunkErr == nil {
-				break
-			}
-			// 仅当首块且分块大于 2 MiB 时收到 403，尝试单次缩小分块以兼容严格分块上限的边缘节点；
-			// 若缩小后仍 403 则立即失败，绝不掩盖真实权限/失效错误。
-			if status403 && offset == 0 && chunkSize > fallbackSmallChunk && !reducedChunkFor403 {
-				reducedChunkFor403 = true
-				chunkSize = fallbackSmallChunk
-				end = offset + chunkSize - 1
-				if end >= totalSize {
-					end = totalSize - 1
-				}
-				expectedLen = end - offset + 1
-				attempt = -1
-				continue
-			}
-			if !retryable || attempt >= maxRetries {
-				return "", chunkErr
-			}
-
-			delay := baseDelay << min(attempt, 4)
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return "", ctx.Err()
-			case <-timer.C:
-			}
-		}
-
-		offset += expectedLen
-	}
-
-	info, err := file.Stat()
-	if err != nil {
-		return "", fmt.Errorf("downloader: 校验分块文件大小失败: %w", err)
-	}
-	if info.Size() != totalSize {
-		return "", fmt.Errorf("%w: 分块汇总大小不符，期望 %d 字节, 实际 %d 字节", ErrIncompleteDownload, totalSize, info.Size())
-	}
-
-	if err := finalizePartFile(ctx, file, partPath, finalPath); err != nil {
-		return "", err
-	}
-
-	success = true
-	return finalPath, nil
-}
-
-func fetchAndWriteChunk(
-	ctx context.Context,
-	client *http.Client,
-	mediaURL string,
-	opts DownloadOptions,
-	file *os.File,
-	buf []byte,
-	offset, end, expectedLen, totalSize int64,
-	reportedHighWater *int64,
-) (err error, retryable bool, is403 bool) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, mediaURL, nil)
-	if err != nil {
-		return err, false, false
-	}
-	ApplySafeHeaders(req, opts.Headers, opts.UserAgent, opts.Referer)
-	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, end))
-
-	resp, err := client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err(), false, false
-		}
-		return fmt.Errorf("downloader: 分块 HTTP 请求失败: %w", err), true, false
-	}
-	defer resp.Body.Close()
-
-	switch resp.StatusCode {
-	case http.StatusPartialContent:
-		// 正常 206，继续严格校验 Content-Range
-	case http.StatusForbidden:
-		return &HTTPStatusError{resp.StatusCode}, false, true
-	case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return &HTTPStatusError{resp.StatusCode}, true, false
-	default:
-		// 含 200 OK（服务端忽略 Range）、401/404/410/416 等明确错误，不盲目重试
-		return &HTTPStatusError{resp.StatusCode}, false, false
-	}
-
-	start, crEnd, crTotal, parseErr := parseContentRange(resp.Header.Get("Content-Range"))
-	if parseErr != nil {
-		return parseErr, false, false
-	}
-	if crTotal <= 0 {
-		return fmt.Errorf("%w: 分块响应缺少有效总大小", ErrInvalidContentRange), false, false
-	}
-	if crTotal != totalSize {
-		return fmt.Errorf("%w: 服务端文件总大小已变化，期望 %d, 实际 %d", ErrRangeMismatch, totalSize, crTotal), false, false
-	}
-	if start != offset || crEnd != end {
-		return fmt.Errorf("%w: 期望区间 %d-%d, 实际返回 %d-%d", ErrRangeMismatch, offset, end, start, crEnd), false, false
-	}
-	if resp.ContentLength >= 0 && resp.ContentLength != expectedLen {
-		return fmt.Errorf("%w: 返回 Content-Length %d 与 Range 长度 %d 不符", ErrInvalidContentRange, resp.ContentLength, expectedLen), false, false
-	}
-
-	var chunkRead int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return err, false, false
-		}
-
-		n, rErr := resp.Body.Read(buf)
-		if n > 0 {
-			if chunkRead+int64(n) > expectedLen {
-				return fmt.Errorf("%w: 分块实收字节超出预期区间 %d", ErrIncompleteDownload, expectedLen), false, false
-			}
-			// 按精确偏移写入，保证分块重试不会重复追加或错位。
-			if _, wErr := file.WriteAt(buf[:n], offset+chunkRead); wErr != nil {
-				return fmt.Errorf("downloader: 写入分块数据失败: %w", wErr), false, false
-			}
-			chunkRead += int64(n)
-			if opts.OnProgress != nil {
-				current := offset + chunkRead
-				if current > *reportedHighWater {
-					*reportedHighWater = current
-				}
-				opts.OnProgress(*reportedHighWater, totalSize)
-			}
-		}
-		if rErr != nil {
-			if errors.Is(rErr, io.EOF) {
-				break
-			}
-			if ctx.Err() != nil {
-				return ctx.Err(), false, false
-			}
-			return fmt.Errorf("%w: 分块流读取中断: %v", ErrIncompleteDownload, rErr), true, false
-		}
-	}
-
-	if chunkRead != expectedLen {
-		return fmt.Errorf("%w: 分块实收不足，期望 %d 字节, 实收 %d 字节", ErrIncompleteDownload, expectedLen, chunkRead), true, false
-	}
-	return nil, false, false
-}
-
-func probeTotalByRange(ctx context.Context, client *http.Client, mediaURL string, headers map[string]string, userAgent, referer string) (int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, mediaURL, nil)
-	if err != nil {
-		return 0, err
-	}
-	ApplySafeHeaders(req, headers, userAgent, referer)
-	req.Header.Set("Range", "bytes=0-0")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("downloader: 探测文件大小失败: %w", err)
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
-
-	if resp.StatusCode != http.StatusPartialContent {
-		return 0, &HTTPStatusError{resp.StatusCode}
-	}
-	start, end, total, parseErr := parseContentRange(resp.Header.Get("Content-Range"))
-	if parseErr != nil {
-		return 0, parseErr
-	}
-	if start != 0 || end != 0 || total <= 0 {
-		return 0, fmt.Errorf("%w: Range 探测返回无效区间 %d-%d/%d", ErrRangeMismatch, start, end, total)
-	}
-	return total, nil
 }
 
 func parseContentRange(cr string) (start, end, total int64, err error) {

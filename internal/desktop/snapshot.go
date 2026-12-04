@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	mediacore "media-fetcher/core/media"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -320,7 +321,10 @@ func shouldRetryWithFreshExtract(err error) bool {
 	if err == nil {
 		return false
 	}
-	return errors.Is(err, downloader.ErrInvalidHTTPStatus) ||
-		errors.Is(err, downloader.ErrInvalidContentRange) ||
+	var status *downloader.HTTPStatusError
+	if errors.As(err, &status) {
+		return status.Code == http.StatusForbidden || status.Code == http.StatusNotFound || status.Code == http.StatusGone
+	}
+	return errors.Is(err, extractor.ErrResourceExpired) || errors.Is(err, downloader.ErrInvalidContentRange) ||
 		errors.Is(err, downloader.ErrRangeMismatch)
 }

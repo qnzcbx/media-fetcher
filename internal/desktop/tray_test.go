@@ -187,12 +187,12 @@ func TestWindowCloseAndQuitLifecycleStateMachine(t *testing.T) {
 			appFocusFunc:      func() {},
 			lifecycleEmitHook: func(ev LifecycleEvent) { events = append(events, ev) },
 			quitFunc:          func() { quitCalled <- struct{}{} },
-			activeDownload:    true,
-			downloadDone:      doneCh,
-			cancelDownload: func() {
-				cancelled = true
-				close(doneCh)
-			},
+			downloadTasks: []*queuedDownload{{Task: DownloadTask{Stage: "running"}, done: doneCh,
+				cancel: func() {
+					cancelled = true
+					close(doneCh)
+				},
+			}},
 		}
 		_ = svc.InitTray()
 
@@ -283,7 +283,6 @@ func TestDownloadCompletionNotifications(t *testing.T) {
 		svc := &DesktopService{notifierImpl: n, windowCtrl: win}
 		svc.SetViewContext("downloads", false)
 
-		svc.resetTaskCompletion("t1")
 		svc.recordTaskCompletion("t1", "t1-media", "Demo Video", "video")
 		svc.notifyTaskCompleted(svc.takeTaskCompletion("t1"))
 		if len(n.shown) != 0 {
@@ -302,7 +301,6 @@ func TestDownloadCompletionNotifications(t *testing.T) {
 			lifecycleEmitHook: func(ev LifecycleEvent) { events = append(events, ev) },
 		}
 
-		svc.resetTaskCompletion("t2")
 		svc.recordTaskCompletion("t2", "t2-1", "LOFTER 图集", "image")
 		svc.recordTaskCompletion("t2", "t2-2", "LOFTER 图集", "image")
 		svc.recordTaskCompletion("t2", "t2-3", "LOFTER 图集", "image")

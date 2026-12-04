@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, computed } from "vue";
 import { formatFileSize, formatDuration, resolveSourceBrand } from "../../utils/fileMetadata";
-import { progressText } from "../../utils/downloadStatus";
+import { progressText, stageLabel, taskTransferText } from "../../utils/downloadStatus";
 import { isSelectableCard } from "../../composables/useGallerySelection";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
@@ -22,7 +22,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   action: [card: GalleryCard, action: string];
-  cancel: [];
   toggleSelect: [];
 }>();
 
@@ -46,8 +45,7 @@ const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, rowRe
 
 const pick = (action: string) => {
   closeMenu();
-  if (action === "cancel") emit("cancel");
-  else emit("action", props.card, action);
+  emit("action", props.card, action);
 };
 
 const handleItemClick = () => {
@@ -156,12 +154,13 @@ const joinBrandMeta = (text: string) =>
         />
         <span class="meta-text" v-if="card.status === 'running' && card.progress">
           <template v-if="sourceBrand">{{ sourceBrand.name }}{{ card.animated ? " · GIF 动图" : "" }} · </template>
-          <span v-if="progressText(card.progress)">{{ progressText(card.progress) }}</span><span v-else class="loading-feedback" role="status" aria-label="处理中">◌</span>
+          <span>{{ progressText(card.progress) || "下载中" }}</span>
+          <span v-if="taskTransferText(card.taskProgress)"> · {{ taskTransferText(card.taskProgress) }}</span>
         </span>
-        <span class="meta-text" v-else-if="card.status === 'failed'">{{ joinBrandMeta("下载失败") }}</span>
+        <span class="meta-text" v-else-if="card.status === 'failed'">{{ joinBrandMeta(card.progress?.message || card.taskProgress?.message || "下载失败") }}</span>
         <span class="meta-text" v-else-if="card.status === 'cancelled'">{{ joinBrandMeta("已取消") }}</span>
-        <span class="meta-text" v-else-if="card.status === 'queued' || card.status === 'cancelling'">
-          {{ joinBrandMeta(card.status === "cancelling" ? "取消中..." : "排队中...") }}
+        <span class="meta-text" v-else-if="['queued', 'cancelling', 'processing', 'paused', 'pausing'].includes(card.status)">
+          {{ joinBrandMeta(stageLabel(card.status)) }}
         </span>
         <span class="meta-text" v-else>
           {{
@@ -186,9 +185,6 @@ const joinBrandMeta = (text: string) =>
 </template>
 
 <style scoped>
-.loading-feedback {display:inline-block; animation:rotate-feedback 1s linear infinite;}
-@keyframes rotate-feedback {to {transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.loading-feedback{animation:none}}
 .file-warning { position:absolute; bottom:5px; z-index:3; color:white; background:#202427bb; padding:3px 6px; border-radius:5px; font-size:12px; }
 .list-item {
   display: flex;

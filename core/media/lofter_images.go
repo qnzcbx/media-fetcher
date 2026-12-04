@@ -48,6 +48,9 @@ func LofterImageDownloader(base *http.Client) LofterImageDownload {
 			}
 			file, err := downloader.New(client).DownloadImage(ctx, id, candidate, opts)
 			client.CloseIdleConnections()
+			if downloader.IsRateLimited(err) {
+				return "", err
+			}
 			if err == nil {
 				_, format, readErr := readLofterImage(file, false)
 				if readErr == nil {

@@ -304,9 +304,11 @@ func handleBiliQR(ctx context.Context, args []string) error {
 	}
 }
 
-func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.CredentialService) *extractor.Registry) error {
+func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.CredentialService) *extractor.Registry) (runErr error) {
+	ctx = downloader.NewBudget(0).Task(ctx, 8, true, 0)
 	fs := flag.NewFlagSet("download", flag.ContinueOnError)
 	outputDir := fs.String("output", ".", "输出目录")
+	resume := fs.Bool("resume", false, "保留单视频轨道断点，使用同一命令继续")
 	accountID := fs.String("account", "", "指定登录账号ID")
 	mediaIndex := fs.Int("media", 0, "多媒体帖子列表序号（从 1 开始）")
 	videoIdx := fs.Int("video", -1, "选择视频流序号")
@@ -347,6 +349,21 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		return fmt.Errorf("匹配站点解析器失败: %w", err)
 	}
 
+	if *resume {
+		if ext.SiteID() != "bilibili" && ext.SiteID() != "youtube" {
+			return errors.New("CLI 跨进程续传适用于 Bilibili 与 YouTube 单视频轨道")
+		}
+		out, err := filepath.Abs(*outputDir)
+		if err != nil {
+			return err
+		}
+		work, cleanup, err := resumeWorkspace(args, out)
+		if err != nil {
+			return err
+		}
+		defer func() { cleanup(runErr == nil) }()
+		ctx = downloader.WithWorkspace(ctx, work)
+	}
 	if ext.SiteID() != lofter.SiteID && (*documentFormat != "" || *saveMode != "separate" || *works != "") {
 		return errors.New("归档参数仅适用于 LOFTER")
 	}
@@ -546,11 +563,11 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	work, err := os.MkdirTemp("", "mfetch-cli-*")
+	work, cleanup, err := downloader.ResourceWorkspace(ctx, "media")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	defer cleanup()
 
 	if !*audioOnly && vIdx >= 0 {
 		selectedVideo = &media.VideoStreams[vIdx]

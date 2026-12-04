@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { CircleStop, ExternalLink, File, FolderOpen, Link, RotateCcw, Trash2 } from "@lucide/vue";
+import { CircleStop, ExternalLink, File, FolderOpen, Link, Pause, Play, RotateCcw, Trash2 } from "@lucide/vue";
 import type { GalleryCard } from "../../composables/useDownloads";
 import { viewableSource } from "../../utils/url";
 
@@ -9,7 +9,7 @@ const props = defineProps<{
   anchor: HTMLElement | null;
   busy?: boolean;
 }>();
-const emit = defineEmits<{ action: [action: "file" | "folder" | "source" | "copy" | "recycle" | "retry" | "cancel"] }>();
+const emit = defineEmits<{ action: [action: "file" | "folder" | "source" | "copy" | "recycle" | "retry" | "cancel" | "pause" | "resume"] }>();
 const element = ref<HTMLElement | null>(null);
 defineExpose({ element });
 
@@ -62,13 +62,19 @@ watch(() => [props.anchor, props.card.status, props.card.retry, hasSource.value]
         </button>
       </template>
     </template>
-    <button v-if="canRetry && card.retry" type="button" :disabled="busy" @click="emit('action', 'retry')">
+    <button v-if="canRetry && (card.retry || card.restoredTask)" type="button" :disabled="busy" @click="emit('action', 'retry')">
       <RotateCcw :size="16" aria-hidden="true" /> 重试
     </button>
     <button v-if="finished || canRetry" type="button" class="danger" @click="emit('action', 'recycle')">
       <Trash2 :size="16" aria-hidden="true" /> 删除
     </button>
-    <button v-else type="button" :disabled="card.status === 'cancelling'" @click="emit('action', 'cancel')">
+    <button v-if="['queued', 'running'].includes(card.status)" type="button" :disabled="busy" @click="emit('action', 'pause')">
+      <Pause :size="16" aria-hidden="true" /> 暂停下载
+    </button>
+    <button v-if="card.status === 'paused'" type="button" :disabled="busy" @click="emit('action', 'resume')">
+      <Play :size="16" aria-hidden="true" /> 继续下载
+    </button>
+    <button v-if="!finished && !canRetry" type="button" :disabled="busy || card.status === 'cancelling'" @click="emit('action', 'cancel')">
       <CircleStop :size="16" aria-hidden="true" /> 取消下载
     </button>
   </div>

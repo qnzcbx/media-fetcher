@@ -34,7 +34,6 @@ const emit = defineEmits<{
   openSettings: [];
   openDrawer: [];
   openDownloads: [];
-  cancel: [];
   action: [card: GalleryCard, action: string];
 }>();
 
@@ -103,7 +102,6 @@ defineExpose({ capture });
       :busy="busy"
       :error="downloadError"
       @action="(card, action) => emit('action', card, action)"
-      @cancel="emit('cancel')"
       @openDrawer="emit('openDrawer')"
       @openView="emit('openDownloads')"
     />

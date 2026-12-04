@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
@@ -15,9 +17,10 @@ import (
 )
 
 type LofterArchiveOptions struct {
-	Format  string
-	Merge   bool
-	WorkIDs []string
+	Format    string
+	Merge     bool
+	WorkIDs   []string
+	Published map[string]bool `json:"-"`
 }
 
 func ValidateLofterArchive(opt LofterArchiveOptions) error {
@@ -64,6 +67,9 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 	if !isCollection {
 		if len(opt.WorkIDs) != 0 || opt.Merge || opt.Format == "images" {
 			return BatchResult{}, extractor.ErrUnsupportedMedia
+		}
+		if opt.Published["document"] {
+			return BatchResult{Succeeded: 1}, nil
 		}
 		if onProgress != nil {
 			onProgress("document")
@@ -120,6 +126,9 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 
 	var merged *lofterDocument
 	if opt.Merge {
+		if opt.Published["document"] {
+			return BatchResult{Succeeded: 1}, nil
+		}
 		work, err := os.MkdirTemp("", "mfetch-lofter-*")
 		if err != nil {
 			return BatchResult{}, err
@@ -129,15 +138,27 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 	}
 
 	collectionDir := ""
-	withoutImages := 0
+	claim := sync.OnceValues(func() (string, error) {
+		path, err := claimDirectory(dir, archiveName(parsed.Title))
+		collectionDir = path
+		return path, err
+	})
+	var withoutImages atomic.Int32
+	workers := 1
+	if downloader.PersistentWorkspace(ctx) && !opt.Merge {
+		workers = 2
+	}
 	defer func() {
 		if collectionDir != "" {
 			_ = os.Remove(collectionDir)
 		}
 	}()
-	result, err := RunItems(ctx, len(selected), func(i int) error {
+	result, err := RunItemsParallel(ctx, len(selected), workers, func(i int) error {
 		entry := selected[i]
 		item := entry.item
+		if opt.Published[item.ID] {
+			return nil
+		}
 		eventID := item.ID
 		if opt.Merge {
 			eventID = "document"
@@ -153,7 +174,7 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 			if opt.Format == "images" {
 				images := downloadableLofterImages(work.Images)
 				if len(images) == 0 {
-					withoutImages++
+					withoutImages.Add(1)
 					if onUnpublished != nil {
 						onUnpublished(item.ID, nil)
 					}
@@ -166,14 +187,12 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 			if opt.Merge {
 				return merged.add(ctx, entry.position, work, fetch)
 			}
-			if collectionDir == "" {
-				collectionDir, err = claimDirectory(dir, archiveName(parsed.Title))
-				if err != nil {
-					return err
-				}
+			destination, err := claim()
+			if err != nil {
+				return err
 			}
 			name := fmt.Sprintf("%03d %s", entry.position, archiveName(work.Title))
-			out, err := archiveWork(ctx, work, collectionDir, name, opt.Format, fetch)
+			out, err := archiveWork(ctx, work, destination, name, opt.Format, fetch)
 			if err != nil {
 				return err
 			}
@@ -190,7 +209,7 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 		}
 		return archiveErr
 	})
-	result.Succeeded -= withoutImages
+	result.Succeeded -= int(withoutImages.Load())
 	if !opt.Merge || ctx.Err() != nil || result.Succeeded == 0 {
 		return result, err
 	}

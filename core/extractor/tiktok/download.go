@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -89,6 +88,9 @@ func mediaError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if downloader.IsRateLimited(err) {
+		return err
+	}
 	var status *downloader.HTTPStatusError
 	if errors.As(err, &status) {
 		return statusError(status.Code)
@@ -123,7 +125,7 @@ func (b *DownloadBatch) retrieve(ctx context.Context, spec variant, work string,
 			plan.Main.Range = data.ranged
 		}
 		plan.Main.URL = address
-		dir, err := os.MkdirTemp(work, "tiktok-attempt-")
+		dir, err := downloader.WorkSubdirectory(work, fmt.Sprintf("candidate-%d", i))
 		if err != nil {
 			return "", "", err
 		}

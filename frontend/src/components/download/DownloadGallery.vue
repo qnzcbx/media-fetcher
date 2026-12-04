@@ -6,7 +6,6 @@ import DownloadCard from "./DownloadCard.vue";
 const props = defineProps<{ cards: GalleryCard[]; busy: boolean; error: string }>();
 const emit = defineEmits<{
   action: [card: GalleryCard, action: string];
-  cancel: [];
   openDrawer: [];
   openView: [];
 }>();
@@ -33,7 +32,6 @@ const emit = defineEmits<{
         :card="card"
         :busy="busy"
         @action="(item, action) => emit('action', item, action)"
-        @cancel="emit('cancel')"
       />
     </div>
   </section>

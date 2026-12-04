@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"testing"
+	"time"
 
 	"media-fetcher/core/extractor"
 )
@@ -18,15 +19,16 @@ func (f blockedDirectoryExtractor) Extract(ctx context.Context, _ string, _ extr
 	return nil, ctx.Err()
 }
 
-func TestDesktopService_StartDownload_Concurrency(t *testing.T) {
+func TestDesktopService_RejectsDuplicateTaskID(t *testing.T) {
 	s, err := NewDesktopService()
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.historyDir = t.TempDir()
 	fixture := blockedDirectoryExtractor{make(chan struct{}), make(chan struct{})}
 	s.registry = extractor.NewRegistry()
 	s.registry.Register(fixture)
-	params := DownloadParams{OutputDir: t.TempDir(), URL: "fixture", Mode: "video", VideoID: 80, AudioID: -1}
+	params := DownloadParams{TaskID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", OutputDir: t.TempDir(), URL: "fixture", Mode: "video", VideoID: 80, AudioID: -1}
 	if err := s.StartDownload(params); err != nil {
 		t.Fatal(err)
 	}
@@ -34,6 +36,7 @@ func TestDesktopService_StartDownload_Concurrency(t *testing.T) {
 	if err := s.StartDownload(params); err == nil {
 		t.Fatal("并发任务被接受")
 	}
-	s.CancelDownload()
+	_ = s.CancelDownload(params.TaskID)
 	<-fixture.finished
+	s.waitDownloadStopped(time.Second)
 }

@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -95,7 +93,7 @@ func (b *DownloadBatch) retrieve(ctx context.Context, plan extractor.MediaDownlo
 		}
 	}
 	path, format, err := downloader.DownloadMediaPlan(ctx, b.client, plan, dir, b.source, report)
-	if err == nil || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil || downloader.IsRateLimited(err) {
 		return path, format, err
 	}
 	var status *downloader.HTTPStatusError
@@ -132,8 +130,8 @@ func (b *DownloadBatch) Download(ctx context.Context, item extractor.MediaItem, 
 		return "", "", extractor.ErrResourceExpired
 	}
 	run := func(attempt string, p extractor.MediaDownloadPlan) (string, string, error) {
-		dir := filepath.Join(work, attempt)
-		if err := os.Mkdir(dir, 0700); err != nil {
+		dir, err := downloader.WorkSubdirectory(work, attempt)
+		if err != nil {
 			return "", "", err
 		}
 		path, format, err := b.retrieve(ctx, p, dir, report)

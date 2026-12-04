@@ -1,0 +1,767 @@
+package desktop
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"media-fetcher/core/downloader"
+	"media-fetcher/core/extractor"
+	mediacore "media-fetcher/core/media"
+	"media-fetcher/pkg/fsutil"
+)
+
+type DownloadSettings struct {
+	ParallelTasks int   `json:"parallelTasks"`
+	Connections   int   `json:"connections"`
+	Adaptive      bool  `json:"adaptive"`
+	SpeedLimit    int64 `json:"speedLimit"`
+	AutoResume    bool  `json:"autoResume"`
+}
+
+type DownloadTask struct {
+	TaskID    string       `json:"taskId"`
+	SiteID    string       `json:"siteId"`
+	Title     string       `json:"title"`
+	SourceURL string       `json:"sourceUrl"`
+	Kind      string       `json:"kind"`
+	CreatedAt time.Time    `json:"createdAt"`
+	Stage     string       `json:"stage"`
+	Progress  ProgressInfo `json:"progress"`
+}
+
+type queuedDownload struct {
+	Task           DownloadTask
+	Intent         DownloadParams
+	Held           bool
+	Owner          string
+	Cleanup        bool
+	RecoverHistory bool
+	cancel         context.CancelFunc
+	done           chan struct{}
+	release        func()
+	latest         map[string]ProgressInfo
+	last           time.Time
+	ctx            context.Context
+	speed          int64
+}
+
+type downloadQueueFile struct {
+	Version  int
+	Settings DownloadSettings
+	Tasks    []*queuedDownload
+}
+
+func (s *DesktopService) settingsLocked() DownloadSettings {
+	if s.downloadSettings.ParallelTasks == 0 {
+		s.downloadSettings = DownloadSettings{ParallelTasks: 3, Connections: 8, Adaptive: true}
+	}
+	return s.downloadSettings
+}
+
+func (s *DesktopService) GetDownloadSettings() DownloadSettings {
+	s.downloadMu.Lock()
+	defer s.downloadMu.Unlock()
+	return s.settingsLocked()
+}
+
+func validDownloadSettings(v DownloadSettings) bool {
+	return v.ParallelTasks >= 1 && v.ParallelTasks <= 4 && v.Connections >= 1 && v.Connections <= 8 &&
+		v.SpeedLimit >= 0 && v.SpeedLimit <= 1<<30
+}
+
+func (s *DesktopService) SetDownloadSettings(v DownloadSettings) error {
+	if !validDownloadSettings(v) {
+		return errors.New("下载引擎设置超出可用范围")
+	}
+	s.downloadMu.Lock()
+	defer s.downloadMu.Unlock()
+	old := s.settingsLocked()
+	s.downloadSettings = v
+	if err := s.saveDownloadQueueLocked(); err != nil {
+		s.downloadSettings = old
+		return err
+	}
+	if s.budget != nil {
+		s.budget.SetLimit(v.SpeedLimit)
+	}
+	s.scheduleDownloadsLocked()
+	return nil
+}
+
+func (s *DesktopService) loadDownloadQueue() error {
+	if s.historyDir == "" {
+		return nil
+	}
+	path := filepath.Join(s.historyDir, "queue.json")
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		s.queueReadOnly = true
+		return err
+	}
+	const maxQueueBytes = 8 << 20
+	b, err := io.ReadAll(io.LimitReader(f, maxQueueBytes+1))
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		s.queueReadOnly = true
+		return err
+	}
+	var data downloadQueueFile
+	if len(b) > maxQueueBytes || json.Unmarshal(b, &data) != nil || data.Version != 1 || !validDownloadSettings(data.Settings) {
+		invalid := filepath.Join(s.historyDir, "queue-invalid-"+newDownloadID()+".json")
+		if err := fsutil.PublishFile(path, invalid, fsutil.StrategyCreateNew); err != nil {
+			s.queueReadOnly = true
+			return fmt.Errorf("无法隔离损坏的下载队列: %w", err)
+		}
+		return errors.New("下载队列检查点格式无效，原文件已隔离")
+	}
+	s.downloadSettings = data.Settings
+	seen := make(map[string]bool)
+	for _, t := range data.Tasks {
+		if t == nil || !taskIDPattern.MatchString(t.Intent.TaskID) || !taskIDPattern.MatchString(t.Owner) || t.Task.TaskID != t.Intent.TaskID ||
+			seen[t.Task.TaskID] || !filepath.IsAbs(t.Intent.OutputDir) || t.Task.SourceURL != t.Intent.URL ||
+			t.Intent.SpeedLimit < 0 || t.Intent.SpeedLimit > 1<<30 || mediacore.CleanSource(t.Intent.URL) != t.Intent.URL ||
+			terminalDownload(t.Task.Stage) && !t.RecoverHistory && !t.Cleanup {
+			continue
+		}
+		ext, err := s.registry.Find(t.Intent.URL)
+		if err != nil || ext.SiteID() != t.Task.SiteID || validateDownload(t.Intent, ext.SiteID()) != nil {
+			continue
+		}
+		seen[t.Task.TaskID] = true
+		if t.RecoverHistory || t.Task.Stage == "cancelling" {
+			work := filepath.Join(s.historyDir, "queue-work", t.Task.TaskID)
+			check, err := openOwnedWorkspace(work, t.Owner)
+			if err == nil {
+				check.Close()
+				t.Intent.workDir = work
+				_ = s.completedTaskItems(t.Intent)
+				t.RecoverHistory = hasTaskReceipts(work)
+				t.Intent.workDir = ""
+			}
+			if t.RecoverHistory {
+				if t.Task.Stage == "cancelling" {
+					t.Task.Stage = "cancelled"
+				}
+				s.downloadTasks = append(s.downloadTasks, t)
+				continue
+			}
+			t.Cleanup = true
+		}
+		if t.Task.Stage == "cancelling" || t.Cleanup {
+			if err := s.clearTaskWork(t); err != nil {
+				t.Cleanup = true
+				t.Task.Stage = "cancelled"
+				s.downloadTasks = append(s.downloadTasks, t)
+			}
+			continue
+		}
+		t.Task.Stage = "paused"
+		if data.Settings.AutoResume && !t.Held {
+			t.Task.Stage = "queued"
+		}
+		t.Task.Progress = ProgressInfo{TaskID: t.Task.TaskID, Stage: t.Task.Stage}
+		s.downloadTasks = append(s.downloadTasks, t)
+	}
+	return nil
+}
+
+func (s *DesktopService) saveDownloadQueueLocked() error {
+	if s.queueReadOnly {
+		return errors.New("无法写入下载队列，请检查本地数据目录")
+	}
+	if s.historyDir == "" {
+		return nil
+	}
+	data := downloadQueueFile{Version: 1, Settings: s.settingsLocked()}
+	for _, t := range s.downloadTasks {
+		if t.Task.SourceURL == "" || terminalDownload(t.Task.Stage) && !t.Cleanup && !t.RecoverHistory {
+			continue
+		}
+		intent := t.Intent
+		intent.URL = t.Task.SourceURL
+		intent.PreviewURLs, intent.CoverPreview = nil, ""
+		task := t.Task
+		task.Progress = ProgressInfo{}
+		data.Tasks = append(data.Tasks, &queuedDownload{Task: task, Intent: intent, Held: t.Held, Owner: t.Owner, Cleanup: t.Cleanup, RecoverHistory: t.RecoverHistory})
+	}
+	b, err := json.Marshal(data)
+	if err == nil {
+		err = publishHistoryFile(s.historyDir, "queue.json", b)
+	}
+	if err != nil {
+		return &outputFailure{fmt.Errorf("保存下载队列失败: %w", err)}
+	}
+	return nil
+}
+
+func terminalDownload(stage string) bool {
+	switch stage {
+	case "finished", "partial", "error", "cancelled":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *DesktopService) GetDownloadTasks() []DownloadTask {
+	s.downloadMu.Lock()
+	defer s.downloadMu.Unlock()
+	tasks := make([]DownloadTask, 0, len(s.downloadTasks))
+	for _, t := range s.downloadTasks {
+		tasks = append(tasks, t.Task)
+	}
+	return tasks
+}
+
+func (s *DesktopService) enqueueDownload(params DownloadParams, ext extractor.Extractor) error {
+	s.downloadMu.Lock()
+	defer s.downloadMu.Unlock()
+	if s.downloadsStopping {
+		return errors.New("应用正在退出")
+	}
+	if slices.ContainsFunc(s.downloadTasks, func(t *queuedDownload) bool { return t.Task.TaskID == params.TaskID }) {
+		return errors.New("下载任务标识已存在")
+	}
+	kind := params.Mode
+	switch kind {
+	case "images":
+		kind = "image"
+	case "audio":
+	case "archive":
+		kind = "document"
+		if params.LofterArchive != nil && params.LofterArchive.Format == "images" {
+			kind = "image"
+		}
+	default:
+		kind = "video"
+	}
+	source := mediacore.CleanSource(params.URL)
+	title := params.Title
+	if title == "" {
+		title = source
+	}
+	t := &queuedDownload{Intent: params, Owner: newDownloadID(), Task: DownloadTask{
+		TaskID: params.TaskID, SiteID: ext.SiteID(), Title: title, Kind: kind,
+		SourceURL: source, CreatedAt: time.Now(), Stage: "queued",
+		Progress: ProgressInfo{TaskID: params.TaskID, Stage: "queued"},
+	}}
+	s.downloadTasks = append(s.downloadTasks, t)
+	if err := s.saveDownloadQueueLocked(); err != nil {
+		s.downloadTasks = s.downloadTasks[:len(s.downloadTasks)-1]
+		return err
+	}
+	s.scheduleDownloadsLocked()
+	return nil
+}
+
+func (s *DesktopService) scheduleDownloadsLocked() {
+	settings := s.settingsLocked()
+	if s.downloadsStopping {
+		return
+	}
+	running := 0
+	for _, t := range s.downloadTasks {
+		if t.done != nil {
+			running++
+		}
+	}
+	for _, t := range s.downloadTasks {
+		if running >= settings.ParallelTasks {
+			break
+		}
+		if t.Task.Stage != "queued" {
+			continue
+		}
+		if s.budget == nil {
+			s.budget = downloader.NewBudget(settings.SpeedLimit)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		t.done, t.cancel = make(chan struct{}), cancel
+		t.release = s.useAccount(t.Task.SiteID, t.Intent.AccountID)
+		t.latest = make(map[string]ProgressInfo)
+		t.last = time.Time{}
+		running++
+		s.setDownloadStageLocked(t, ProgressInfo{Stage: "running"})
+		s.postDownloadTray(ProgressInfo{Stage: "starting"})
+		ctx = s.budget.Task(ctx, settings.Connections, settings.Adaptive, t.Intent.SpeedLimit)
+		t.ctx = ctx
+		t.speed = 0
+		go s.sampleNetwork(ctx, t)
+		go s.runQueuedDownload(ctx, t)
+	}
+}
+
+func (s *DesktopService) runQueuedDownload(ctx context.Context, t *queuedDownload) {
+	params := t.Intent
+	result := mediacore.BatchResult{Pending: 1}
+	if params.LofterArchive != nil {
+		result.Pending = max(1, len(params.LofterArchive.WorkIDs))
+	} else if params.Mode == "images" {
+		result.Pending = len(params.SelectedImage)
+	} else if len(params.MediaSelections) > 0 {
+		result.Pending = len(params.MediaSelections)
+	}
+	params.result = &result
+	_, err := s.ValidateDownloadDirectory(params.OutputDir)
+	var ext extractor.Extractor
+	if err == nil {
+		ext, err = s.registry.Find(params.URL)
+	} else {
+		err = &outputFailure{err}
+	}
+	if err == nil && s.historyDir != "" {
+		work, workErr := s.taskWork(t)
+		if workErr != nil {
+			err = &outputFailure{workErr}
+		} else {
+			params.workDir = work
+			ctx = downloader.WithWorkspace(ctx, work)
+			params.completed = s.completedTaskItems(params)
+			s.downloadMu.Lock()
+			for id := range params.completed {
+				t.latest[id] = ProgressInfo{Stage: "done"}
+			}
+			s.downloadMu.Unlock()
+		}
+	}
+	if err == nil {
+		switch {
+		case params.LofterArchive != nil:
+			err = s.doLofterArchive(ctx, params, ext)
+		case len(params.MediaSelections) > 0:
+			err = s.doMediaCollectionDownload(ctx, params, ext)
+		default:
+			err = s.doDownload(ctx, params)
+		}
+	}
+	terminal := taskProgress(ctx, result, err)
+	s.downloadMu.Lock()
+	t.cancel()
+	t.release()
+	done := t.done
+	t.cancel, t.done, t.release = nil, nil, nil
+	if terminal.Stage == "cancelled" && err == nil && result.Pending == 0 {
+		terminal = taskProgress(context.WithoutCancel(ctx), result, nil)
+	}
+	if t.Task.Stage == "pausing" && terminal.Stage == "cancelled" {
+		terminal = ProgressInfo{Stage: "paused"}
+	}
+	t.Task.Stage = terminal.Stage
+	t.RecoverHistory = terminalDownload(terminal.Stage) && hasTaskReceipts(params.workDir)
+	if terminalDownload(terminal.Stage) && !t.RecoverHistory {
+		if cleanupErr := s.clearTaskWork(t); cleanupErr != nil {
+			t.Cleanup = true
+			terminal.Message = "任务结束，无法清理任务工作目录"
+		}
+	}
+	if err := s.saveDownloadQueueLocked(); err != nil {
+		terminal.Message = "无法保存下载队列检查点"
+	}
+	t.ctx, t.latest = nil, nil
+	t.Intent.snapshot, t.Intent.previews = nil, nil
+	t.Intent.PreviewURLs, t.Intent.CoverPreview = nil, ""
+	s.setDownloadStageLocked(t, terminal)
+	summary := s.takeTaskCompletion(params.TaskID)
+	close(done)
+	s.scheduleDownloadsLocked()
+	s.postDownloadTray(ProgressInfo{Stage: "starting"})
+	s.downloadMu.Unlock()
+	if (terminal.Stage == "finished" || terminal.Stage == "partial") && summary.Count > 0 {
+		s.notifyTaskCompleted(summary)
+	}
+}
+
+func (s *DesktopService) downloadWorkersLocked() bool {
+	return slices.ContainsFunc(s.downloadTasks, func(t *queuedDownload) bool { return t.done != nil })
+}
+
+func (s *DesktopService) updateTaskProgress(info ProgressInfo) {
+	s.downloadMu.Lock()
+	defer s.downloadMu.Unlock()
+	for _, t := range s.downloadTasks {
+		if t.Task.TaskID != info.TaskID || t.done == nil {
+			continue
+		}
+		switch info.Stage {
+		case "done", "item-error", "item-skipped":
+			info.OverallDownloaded = t.latest[info.ItemID].OverallDownloaded
+			info.OverallTotal = t.latest[info.ItemID].OverallTotal
+			t.latest[info.ItemID] = info
+			s.sendDownloadEvent(info)
+		case "processing", "muxing", "remuxing", "transcoding", "publishing":
+			info.OverallDownloaded = t.latest[info.ItemID].OverallDownloaded
+			info.OverallTotal = t.latest[info.ItemID].OverallTotal
+			t.latest[info.ItemID] = info
+		default:
+			if info.OverallTotal == 0 && info.Stage == "images" {
+				info.OverallDownloaded, info.OverallTotal = info.Downloaded, info.Total
+			}
+			t.latest[info.ItemID] = info
+			if time.Since(t.last) < 200*time.Millisecond {
+				return
+			}
+			s.sendDownloadEvent(info)
+		}
+		if t.Task.Stage == "pausing" || t.Task.Stage == "cancelling" {
+			return
+		}
+		t.last = time.Now()
+		p := ProgressInfo{Stage: "running", NetworkBytes: downloader.NetworkBytes(t.ctx), BytesPerSecond: t.speed}
+		allKnown := len(t.latest) >= expectedTaskItems(t.Intent)
+		for _, item := range t.latest {
+			switch item.Stage {
+			case "done":
+				p.CompletedItems++
+				p.OverallDownloaded += item.OverallDownloaded
+				p.OverallTotal += item.OverallTotal
+				allKnown = allKnown && item.OverallTotal > 0
+			case "processing", "muxing", "remuxing", "transcoding", "publishing":
+				p.Stage = "processing"
+				fallthrough
+			default:
+				p.OverallDownloaded += item.OverallDownloaded
+				p.OverallTotal += item.OverallTotal
+				allKnown = allKnown && item.OverallTotal > 0
+			}
+		}
+		if !allKnown {
+			p.OverallTotal = 0
+		}
+		s.setDownloadStageLocked(t, p)
+		s.postDownloadTray(info)
+		return
+	}
+	s.sendDownloadEvent(info)
+}
+
+func (s *DesktopService) sampleNetwork(ctx context.Context, t *queuedDownload) {
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	previous := time.Now()
+	var bytes int64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			current := downloader.NetworkBytes(ctx)
+			s.downloadMu.Lock()
+			if t.ctx != ctx || (t.Task.Stage != "running" && t.Task.Stage != "processing") {
+				s.downloadMu.Unlock()
+				return
+			}
+			t.speed = int64(float64(current-bytes) / now.Sub(previous).Seconds())
+			p := t.Task.Progress
+			p.BytesPerSecond, p.NetworkBytes = t.speed, current
+			s.setDownloadStageLocked(t, p)
+			s.downloadMu.Unlock()
+			previous, bytes = now, current
+		}
+	}
+}
+
+func expectedTaskItems(p DownloadParams) int {
+	if p.LofterArchive != nil && !p.LofterArchive.Merge {
+		return max(1, len(p.LofterArchive.WorkIDs))
+	}
+	return max(1, len(p.MediaSelections), len(p.SelectedImage))
+}
+
+// 已发布的作品由历史记录确认，恢复时仅跳过身份仍匹配的文件。
+func (s *DesktopService) completedTaskItems(params DownloadParams) map[string]bool {
+	out := make(map[string]bool)
+	records, _ := s.DownloadHistory()
+	for _, r := range records {
+		if validTaskReceipt(params, r) {
+			out[r.ID[len(params.TaskID)+1:]] = true
+		}
+	}
+	if params.workDir == "" {
+		return out
+	}
+	entries, _ := os.ReadDir(params.workDir)
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), ".receipt-") || !entry.Type().IsRegular() {
+			continue
+		}
+		path := filepath.Join(params.workDir, entry.Name())
+		info, err := entry.Info()
+		if err != nil || info.Size() > 1<<20 {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		var record DownloadRecord
+		if err != nil || json.Unmarshal(raw, &record) != nil || !validTaskReceipt(params, record) ||
+			receiptName(record.ID) != entry.Name() {
+			continue
+		}
+		item := record.ID[len(params.TaskID)+1:]
+		if !out[item] {
+			_, err = s.saveRecord(context.Background(), record, "")
+		}
+		if err == nil {
+			_ = os.Remove(path)
+		}
+		out[item] = true
+	}
+	return out
+}
+
+func validTaskReceipt(params DownloadParams, record DownloadRecord) bool {
+	if record.TaskID != params.TaskID || record.FileIdentity == "" ||
+		!strings.HasPrefix(record.ID, params.TaskID+"-") || !filepath.IsLocal(record.ID) || filepath.Base(record.ID) != record.ID ||
+		record.Status != "done" || record.SourceURL != mediacore.CleanSource(record.SourceURL) {
+		return false
+	}
+	rel, pathErr := filepath.Rel(params.OutputDir, record.FinalPath)
+	if pathErr != nil || !filepath.IsLocal(rel) || safeLocalPath(record.FinalPath) != nil {
+		return false
+	}
+	info, err := os.Lstat(record.FinalPath)
+	if err != nil || !info.Mode().IsRegular() || fileIdentity(info) != record.FileIdentity {
+		return false
+	}
+	_, err = recyclePath(record)
+	return err == nil
+}
+
+func hasTaskReceipts(work string) bool {
+	if work == "" || safeLocalPath(work) != nil {
+		return false
+	}
+	entries, err := os.ReadDir(work)
+	return err == nil && slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
+		return strings.HasPrefix(entry.Name(), ".receipt-") && entry.Type().IsRegular()
+	})
+}
+
+func (s *DesktopService) RetryDownload(taskID string) error {
+	s.downloadMu.Lock()
+	var params DownloadParams
+	var owner string
+	for _, t := range s.downloadTasks {
+		if t.Task.TaskID == taskID && (t.Task.Stage == "partial" || t.Task.Stage == "error" || t.Task.Stage == "cancelled") {
+			params, owner = t.Intent, t.Owner
+			break
+		}
+	}
+	s.downloadMu.Unlock()
+	if params.TaskID == "" {
+		return errors.New("任务无法重试")
+	}
+	work := filepath.Join(s.historyDir, "queue-work", params.TaskID)
+	if owned, err := openOwnedWorkspace(work, owner); err == nil {
+		owned.Close()
+		params.workDir = work
+	}
+	completed := s.completedTaskItems(params)
+	params.workDir = ""
+	if len(params.MediaSelections) > 0 {
+		params.MediaSelections = slices.DeleteFunc(slices.Clone(params.MediaSelections), func(selected mediacore.MediaSelection) bool {
+			return completed[selected.MediaID]
+		})
+	}
+	if len(params.SelectedImage) > 0 {
+		params.SelectedImage = slices.DeleteFunc(slices.Clone(params.SelectedImage), func(index int) bool {
+			return completed[strconv.Itoa(index)]
+		})
+	}
+	if old := params.LofterArchive; old != nil && !old.Merge && len(old.WorkIDs) > 0 {
+		archive := *old
+		archive.WorkIDs = slices.DeleteFunc(slices.Clone(old.WorkIDs), func(id string) bool { return completed[id] })
+		if len(archive.WorkIDs) == 0 {
+			return errors.New("所选作品已下载完成")
+		}
+		params.LofterArchive = &archive
+	}
+	params.TaskID = ""
+	return s.StartDownload(params)
+}
+
+func (s *DesktopService) setDownloadStageLocked(t *queuedDownload, info ProgressInfo) {
+	info.TaskID, info.ItemID = t.Task.TaskID, ""
+	t.Task.Stage, t.Task.Progress = info.Stage, info
+	s.sendDownloadEvent(info)
+}
+
+func (s *DesktopService) PauseDownload(taskID string) error {
+	return s.changeDownload(taskID, "paused")
+}
+
+func (s *DesktopService) ResumeDownload(taskID string) error {
+	return s.changeDownload(taskID, "queued")
+}
+
+func (s *DesktopService) CancelDownload(taskID string) error {
+	return s.changeDownload(taskID, "cancelled")
+}
+
+func (s *DesktopService) changeDownload(taskID, action string) error {
+	s.downloadMu.Lock()
+	defer s.downloadMu.Unlock()
+	if s.downloadsStopping {
+		return errors.New("应用正在退出")
+	}
+	for _, t := range s.downloadTasks {
+		if t.Task.TaskID != taskID {
+			continue
+		}
+		old, held := t.Task.Stage, t.Held
+		stage := action
+		switch {
+		case action == "paused" && old == "running":
+			stage = "pausing"
+		case action == "paused" && old == "queued":
+		case action == "queued" && old == "paused":
+		case action == "cancelled" && (old == "running" || old == "pausing" || old == "processing"):
+			stage = "cancelling"
+		case action == "cancelled" && (old == "queued" || old == "paused"):
+			stage = "cancelling"
+		default:
+			return errors.New("任务状态已变化")
+		}
+		t.Task.Stage, t.Held = stage, action == "paused"
+		if err := s.saveDownloadQueueLocked(); err != nil {
+			t.Task.Stage, t.Held = old, held
+			return err
+		}
+		if t.cancel != nil && stage != "queued" {
+			t.cancel()
+		}
+		if stage == "cancelling" && t.done == nil {
+			t.RecoverHistory = hasTaskReceipts(filepath.Join(s.historyDir, "queue-work", t.Task.TaskID))
+			t.Cleanup = !t.RecoverHistory && s.clearTaskWork(t) != nil
+			stage = "cancelled"
+			t.Task.Stage = stage
+			// 若此处落盘失败，已经持久化的取消状态会在下次启动完成清理。
+			_ = s.saveDownloadQueueLocked()
+		}
+		s.setDownloadStageLocked(t, ProgressInfo{Stage: stage})
+		s.scheduleDownloadsLocked()
+		return nil
+	}
+	return errors.New("下载任务不存在")
+}
+
+func (s *DesktopService) stopDownloads() {
+	s.downloadMu.Lock()
+	defer s.downloadMu.Unlock()
+	s.downloadsStopping = true
+	for _, t := range s.downloadTasks {
+		if t.cancel == nil || t.Task.Stage == "cancelling" {
+			continue
+		}
+		s.setDownloadStageLocked(t, ProgressInfo{Stage: "pausing"})
+		t.cancel()
+	}
+}
+
+func (s *DesktopService) taskWork(t *queuedDownload) (string, error) {
+	root := filepath.Join(s.historyDir, "queue-work")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	if err := safeLocalPath(root); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(root, t.Task.TaskID)
+	err := os.Mkdir(dir, 0700)
+	switch {
+	case err == nil:
+		if err := publishHistoryFile(dir, ".owner", []byte(t.Owner)); err != nil {
+			return "", err
+		}
+	case !errors.Is(err, os.ErrExist):
+		return "", err
+	}
+	workspace, err := openOwnedWorkspace(dir, t.Owner)
+	if err != nil {
+		return "", err
+	}
+	workspace.Close()
+	return dir, nil
+}
+
+func openOwnedWorkspace(dir, owner string) (*os.Root, error) {
+	if !taskIDPattern.MatchString(owner) || safeLocalPath(dir) != nil {
+		return nil, errors.New("任务工作目录无效")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	read, err := root.Open(".owner")
+	if err == nil {
+		b, readErr := io.ReadAll(io.LimitReader(read, 33))
+		read.Close()
+		if readErr == nil && string(b) == owner {
+			return root, nil
+		}
+	}
+	root.Close()
+	return nil, errors.New("无法验证任务工作目录归属")
+}
+
+func (s *DesktopService) clearTaskWork(t *queuedDownload) error {
+	if s.historyDir == "" || !taskIDPattern.MatchString(t.Task.TaskID) {
+		return nil
+	}
+	dir := filepath.Join(s.historyDir, "queue-work", t.Task.TaskID)
+	before, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	root, err := openOwnedWorkspace(dir, t.Owner)
+	if err != nil {
+		return err
+	}
+	folder, err := root.Open(".")
+	if err != nil {
+		root.Close()
+		return err
+	}
+	names, err := folder.Readdirnames(-1)
+	folder.Close()
+	if err == nil {
+		for _, name := range names {
+			if name != ".owner" {
+				err = errors.Join(err, root.RemoveAll(name))
+			}
+		}
+	}
+	if err == nil {
+		err = root.Remove(".owner")
+	}
+	err = errors.Join(err, root.Close())
+	if err != nil {
+		return err
+	}
+	after, err := os.Lstat(dir)
+	if err == nil && os.SameFile(before, after) {
+		return os.Remove(dir)
+	}
+	return err
+}
+
+func newDownloadID() string {
+	var buf [16]byte
+	rand.Read(buf[:])
+	return hex.EncodeToString(buf[:])
+}

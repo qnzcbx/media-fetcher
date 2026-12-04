@@ -2,10 +2,14 @@ package desktop
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -36,10 +41,12 @@ type DesktopService struct {
 	win         *mygo.Window
 
 	// 下载状态
-	downloadMu     sync.Mutex
-	cancelDownload context.CancelFunc
-	activeDownload bool
-	downloadDone   chan struct{}
+	downloadMu        sync.Mutex
+	downloadSettings  DownloadSettings
+	downloadTasks     []*queuedDownload
+	downloadsStopping bool
+	queueReadOnly     bool
+	budget            *downloader.Budget
 	// 预览缓存与短 TTL 内存解析快照（绝不持久化签名 URL）
 	previewCache       sync.Map
 	previewMu          sync.Mutex
@@ -89,7 +96,7 @@ type DesktopService struct {
 	lastTrayTooltip       string
 	lastTrayStage         string
 	lastTrayTipAt         time.Time
-	currentTaskSummary    taskCompletionSummary
+	taskSummaries         map[string]taskCompletionSummary
 	notifiedTasks         map[string]bool
 	trayFactory           func() (trayHandle, error)
 	notifierImpl          notifierBackend
@@ -112,17 +119,24 @@ func NewDesktopService() (*DesktopService, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DesktopService{
+	service := &DesktopService{
 		historyDir:  historyDir,
 		credService: credService,
 		registry:    reg,
-	}, nil
+	}
+	if err := service.loadDownloadQueue(); err != nil {
+		log.Printf("读取下载队列失败: %v", err)
+	}
+	return service, nil
 }
 
 func (s *DesktopService) SetWindow(w *mygo.Window) {
 	s.win = w
 	s.setupClipboardWatch(w)
 	s.setupWindowLifecycle(w)
+	s.downloadMu.Lock()
+	s.scheduleDownloadsLocked()
+	s.downloadMu.Unlock()
 }
 
 // MediaInfoResponse 发送给前端的媒体信息响应结构体
@@ -415,7 +429,13 @@ type DownloadParams struct {
 	previews        map[string]string
 	snapshot        *extractSnapshot
 	result          *mediacore.BatchResult
+	completed       map[string]bool
+	workDir         string
+	cover           func() string
 	TaskID          string
+	Title           string
+	MediaID         string
+	SpeedLimit      int64
 	URL             string
 	AccountID       string
 	OutputDir       string
@@ -425,11 +445,15 @@ type DownloadParams struct {
 	AudioID         int
 	AudioKey        string
 	SelectedImage   []int
+	ImageKeys       map[int]string `json:"ImageKeys,omitempty"`
 }
 
 var ProgressEvent = mygo.NewEvent[ProgressInfo]("progress")
 
 type ProgressInfo struct {
+	BytesPerSecond    int64                  `json:"bytesPerSecond"`
+	NetworkBytes      int64                  `json:"networkBytes"`
+	CompletedItems    int                    `json:"completedItems"`
 	OverallDownloaded int64                  `json:"overallDownloaded"`
 	OverallTotal      int64                  `json:"overallTotal"`
 	TaskID            string                 `json:"taskId"`
@@ -458,24 +482,37 @@ func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
 	if len(params.CoverPreview) > base64.StdEncoding.EncodedLen(2<<20)+128 {
 		params.CoverPreview = ""
 	}
-	s.downloadMu.Lock()
-	if s.activeDownload {
-		s.downloadMu.Unlock()
-		return fmt.Errorf("当前已有任务正在下载或取消中，请稍后再试")
+	if params.TaskID == "" {
+		params.TaskID = newDownloadID()
 	}
-
-	if params.TaskID != "" && !taskIDPattern.MatchString(params.TaskID) {
-		s.downloadMu.Unlock()
-		return errors.New("无效的下载任务标识")
+	if !taskIDPattern.MatchString(params.TaskID) || params.SpeedLimit < 0 || params.SpeedLimit > 1<<30 {
+		return errors.New("无效的下载任务标识或限速")
 	}
 	ext, err := s.registry.Find(params.URL)
 	if err != nil {
-		s.downloadMu.Unlock()
 		return err
 	}
 	if err := validateDownload(params, ext.SiteID()); err != nil {
-		s.downloadMu.Unlock()
 		return err
+	}
+	params.Title = strings.TrimSpace(params.Title)
+	if r := []rune(params.Title); len(r) > 300 {
+		params.Title = string(r[:300])
+	}
+	params.SelectedImage = slices.Clone(params.SelectedImage)
+	if params.Mode == "images" && len(params.PreviewURLs) == len(params.SelectedImage) {
+		ordered := slices.Clone(params.SelectedImage)
+		slices.Sort(ordered)
+		params.ImageKeys = make(map[int]string, len(ordered))
+		for i, index := range ordered {
+			params.ImageKeys[index] = imageSourceKey(params.PreviewURLs[i])
+		}
+	}
+	params.MediaSelections = slices.Clone(params.MediaSelections)
+	if params.LofterArchive != nil {
+		archive := *params.LofterArchive
+		archive.WorkIDs = slices.Clone(archive.WorkIDs)
+		params.LofterArchive = &archive
 	}
 	previews := make(map[string]string)
 	for _, key := range params.PreviewURLs[:min(len(params.PreviewURLs), 32)] {
@@ -485,75 +522,21 @@ func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
 	}
 	params.previews = previews
 	params.snapshot = s.lookupExtractSnapshot(ext.SiteID(), params.URL, params.AccountID)
-	finish := s.useAccount(ext.SiteID(), params.AccountID)
-	ctx, cancel := context.WithCancel(context.Background())
-	doneCh := make(chan struct{})
-	s.cancelDownload = cancel
-	s.activeDownload = true
-	s.downloadDone = doneCh
-	s.resetTaskCompletion(params.TaskID)
-	s.updateTrayDownloadProgress(ProgressInfo{Stage: "starting"})
-	s.downloadMu.Unlock()
+	if params.MediaID == "" && params.snapshot != nil {
+		params.MediaID = params.snapshot.media.ID
+	}
+	return s.enqueueDownload(params, ext)
+}
 
-	go func() {
-		defer finish()
-		defer close(doneCh)
-		result := mediacore.BatchResult{Pending: 1}
-		if params.LofterArchive != nil {
-			result.Pending = max(1, len(params.LofterArchive.WorkIDs))
-		} else if params.Mode == "images" {
-			result.Pending = len(params.SelectedImage)
-		} else if len(params.MediaSelections) > 0 {
-			result.Pending = len(params.MediaSelections)
-		}
-		params.result = &result
-		var err error
-		if params.LofterArchive != nil {
-			err = s.doLofterArchive(ctx, params, ext)
-		} else if len(params.MediaSelections) > 0 {
-			err = s.doMediaCollectionDownload(ctx, params, ext)
-		} else {
-			err = s.doDownload(ctx, params)
-		}
-		terminal := taskProgress(ctx, result, err)
-		cancel()
-		s.downloadMu.Lock()
-		s.cancelDownload = nil
-		s.activeDownload = false
-		if s.downloadDone == doneCh {
-			s.downloadDone = nil
-		}
-		s.emitDownload(params.TaskID, "", terminal)
-		s.resetTrayTooltip()
-		summary := s.takeTaskCompletion(params.TaskID)
-		s.downloadMu.Unlock()
-		if (terminal.Stage == "finished" || terminal.Stage == "partial") && summary.Count > 0 {
-			s.notifyTaskCompleted(summary)
-		}
-	}()
-
-	return nil
+func (s *DesktopService) sendDownloadEvent(info ProgressInfo) {
+	if s.win != nil {
+		ProgressEvent.Emit(s.win, info)
+	}
 }
 
 func (s *DesktopService) emitDownload(taskID, itemID string, info ProgressInfo) {
-	switch info.Stage {
-	case "video", "audio", "images", "muxing", "remuxing", "transcoding", "publishing":
-		s.updateTrayDownloadProgress(info)
-	}
-	if s.win == nil {
-		return
-	}
 	info.TaskID, info.ItemID = taskID, itemID
-	ProgressEvent.Emit(s.win, info)
-}
-
-func (s *DesktopService) CancelDownload() {
-	s.downloadMu.Lock()
-	defer s.downloadMu.Unlock()
-	if s.cancelDownload != nil {
-		s.cancelDownload()
-		s.updateTrayDownloadProgress(ProgressInfo{Stage: "cancelling"})
-	}
+	s.updateTaskProgress(info)
 }
 
 func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) error {
@@ -566,10 +549,7 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 	var usedSnapshot *extractSnapshot
 	if params.Mode != "images" {
 		snap := params.snapshot
-		if snap == nil {
-			snap = s.lookupExtractSnapshot(ext.SiteID(), params.URL, params.AccountID)
-		}
-		if snap != nil {
+		if snap != nil && s.now().Before(snap.expiresAt) {
 			snapImagesOnly := len(snap.media.Images) > 0 && len(snap.media.VideoStreams) == 0 && len(snap.media.AudioStreams) == 0
 			if !snapImagesOnly {
 				if tv, ta, selErr := downloader.SelectTracks(snap.media, params.VideoID, params.VideoCodec, params.VideoKey, params.AudioID, params.AudioKey); selErr == nil {
@@ -587,20 +567,27 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 
 	if media == nil {
 		media, err = ext.Extract(ctx, params.URL, extractor.ExtractOptions{
-			AccountID: params.AccountID,
+			AccountID: params.AccountID, RequireAuth: params.AccountID != "",
 		})
 		if err != nil {
 			return fmt.Errorf("解析失败: %w", err)
 		}
 	}
 
+	if params.MediaID != "" && media.ID != params.MediaID {
+		return extractor.ErrResourceExpired
+	}
+	if params.AccountID != "" && media.UsedAccountID != params.AccountID {
+		return extractor.ErrCredentialExpired
+	}
 	imagesOnly := len(media.Images) > 0 && len(media.VideoStreams) == 0 && len(media.AudioStreams) == 0
 	if (params.Mode == "images") != imagesOnly {
 		return errors.New("资源类型已变化，请重新解析")
 	}
 	createdAt := time.Now()
-	complete := func(itemID, kind, path string, resourceID int, animated bool) bool {
-		return s.completeDownload(ctx, params, media, itemID, kind, path, resourceID, animated, createdAt)
+	published := params.completed
+	complete := func(itemID, kind, path string, resourceID int, animated bool, at time.Time) bool {
+		return s.completeDownload(context.WithoutCancel(ctx), params, media, itemID, kind, path, resourceID, animated, at)
 	}
 	client := s.credService.GetAnonymousClient(media.SiteID)
 	if media.UsedAccountID != "" {
@@ -624,11 +611,11 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 	}
 
 	// 创建独立临时工作目录
-	workDir, err := os.MkdirTemp("", "media-fetcher-work-*")
+	workDir, cleanup, err := downloader.ResourceWorkspace(ctx, "media")
 	if err != nil {
 		return &outputFailure{fmt.Errorf("创建临时工作目录失败: %w", err)}
 	}
-	defer os.RemoveAll(workDir)
+	defer cleanup()
 
 	// LOFTER 图片下载逻辑
 	if imagesOnly {
@@ -656,16 +643,26 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 			}
 		}
 
-		warnings := 0
-		result, err := mediacore.RunItems(ctx, len(imagesToDownload), func(i int) error {
+		var warnings atomic.Int32
+		result, err := mediacore.RunItemsParallel(ctx, len(imagesToDownload), 2, func(i int) error {
 			img := imagesToDownload[i]
 			itemID := strconv.Itoa(img.Index)
-			if img.URL == "" {
+			if published[itemID] {
+				return nil
+			}
+			if img.URL == "" || params.ImageKeys[img.Index] != "" && params.ImageKeys[img.Index] != imageSourceKey(img.URL) {
 				s.emitItemError(params.TaskID, itemID, extractor.ErrResourceExpired)
 				return extractor.ErrResourceExpired
 			}
+			itemDir := filepath.Join(workDir, itemID)
+			if err := os.Mkdir(itemDir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			if err := safeLocalPath(itemDir); err != nil {
+				return err
+			}
 			opts := downloader.DownloadOptions{
-				OutputDir: workDir,
+				OutputDir: itemDir,
 				OnProgress: func(downloaded, total int64) {
 					s.emitDownload(params.TaskID, itemID, ProgressInfo{
 						Stage: "images", Downloaded: downloaded, Total: total,
@@ -688,18 +685,24 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 				}
 				return err
 			}
-			if complete(itemID, "image", path, img.Index, false) {
-				warnings++
+			if complete(itemID, "image", path, img.Index, false, createdAt.Add(-time.Duration(i))) {
+				warnings.Add(1)
 			}
 			return nil
 		})
-		result.HistoryWarnings = warnings
+		result.HistoryWarnings = int(warnings.Load())
 		if params.result != nil {
 			*params.result = result
 		}
 		return err
 	}
 
+	if published["media"] {
+		if params.result != nil {
+			*params.result = mediacore.BatchResult{Succeeded: 1}
+		}
+		return nil
+	}
 	var files downloader.TrackFiles
 	var targetVideo *extractor.VideoStream
 	var targetAudio *extractor.AudioStream
@@ -717,8 +720,8 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 		aggregate := trackProgress{}
 		completeMode := targetVideo != nil && targetAudio != nil
 		if completeMode {
-			aggregate.total[0] = probeTrackSize(ctx, client, targetVideo.URL, targetVideo.Size, targetVideo.Headers)
-			aggregate.total[1] = probeTrackSize(ctx, client, targetAudio.URL, targetAudio.Size, targetAudio.Headers)
+			aggregate.total[0] = targetVideo.Size
+			aggregate.total[1] = targetAudio.Size
 		}
 		progress := func(track int, stage string, downloaded, total int64) {
 			overallDownloaded, overallTotal := downloaded, total
@@ -743,12 +746,12 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 
 		// 若本次复用了短 TTL 内存快照且远端拒绝/区间异常，则失效快照并单次回退重新解析；
 		// 重新解析后若仍失败（如持续 403 访问受限），直接返回真实错误，绝不把所有 403 视作 URL 过期。
-		if usedSnapshot != nil && attempt == 0 && ctx.Err() == nil && shouldRetryWithFreshExtract(trackErr) {
-			s.invalidateUsedSnapshot(usedSnapshot)
-			_ = os.Remove(filepath.Join(workDir, "video.tmp"))
-			_ = os.Remove(filepath.Join(workDir, "audio.tmp"))
+		if attempt == 0 && ctx.Err() == nil && (usedSnapshot != nil || params.MediaID != "") && shouldRetryWithFreshExtract(trackErr) {
+			if usedSnapshot != nil {
+				s.invalidateUsedSnapshot(usedSnapshot)
+			}
 			fresh, freshErr := ext.Extract(ctx, params.URL, extractor.ExtractOptions{
-				AccountID: params.AccountID,
+				AccountID: params.AccountID, RequireAuth: params.AccountID != "",
 			})
 			if freshErr != nil {
 				return fmt.Errorf("解析失败: %w", freshErr)
@@ -756,6 +759,9 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 			freshImagesOnly := len(fresh.Images) > 0 && len(fresh.VideoStreams) == 0 && len(fresh.AudioStreams) == 0
 			if (params.Mode == "images") != freshImagesOnly {
 				return errors.New("资源类型已变化，请重新解析")
+			}
+			if fresh.ID != media.ID || fresh.UsedAccountID != media.UsedAccountID {
+				return extractor.ErrResourceExpired
 			}
 			media = fresh
 			usedSnapshot = nil
@@ -773,6 +779,7 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 	if files.Video == "" {
 		kind, resourceID = "audio", params.AudioID
 	}
+	s.emitDownload(params.TaskID, "media", ProgressInfo{Stage: "processing"})
 	staged, format, err := files.Prepare(ctx, workDir, params.AudioFormat, func(stage string) {
 		s.emitDownload(params.TaskID, "media", ProgressInfo{Stage: stage})
 	})
@@ -784,7 +791,7 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 	if err != nil {
 		return &outputFailure{err}
 	}
-	warning := complete("media", kind, finalOut, resourceID, false)
+	warning := complete("media", kind, finalOut, resourceID, false, createdAt)
 	if params.result != nil {
 		*params.result = mediacore.BatchResult{Succeeded: 1}
 		if warning {
@@ -792,6 +799,24 @@ func (s *DesktopService) doDownload(ctx context.Context, params DownloadParams) 
 		}
 	}
 	return nil
+}
+
+// 图片身份在入队时从解析结果生成，避免图片重排后用另一张替代。
+func imageSourceKey(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err == nil && lofter.CDNHost(u.Hostname()) {
+		query := u.Query()
+		for _, key := range []string{"signature", "token", "expires", "auth_key"} {
+			query.Del(key)
+		}
+		u.RawQuery, u.Fragment = query.Encode(), ""
+		raw = u.String()
+	}
+	hash := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(hash[:])
 }
 
 type outputFailure struct{ error }
@@ -810,12 +835,6 @@ func (s *DesktopService) completeDownload(ctx context.Context, params DownloadPa
 		CompletedAt: time.Now(), Status: "done", ResourceID: resourceID, Codec: params.VideoCodec,
 		FileSize: fileSize,
 	}
-	if kind == "audio" {
-		if probe, err := downloader.ProbeMedia(ctx, path); err == nil && len(probe.Streams) == 1 {
-			record.Codec = probe.Streams[0].Codec
-		}
-	}
-
 	if info, err := os.Stat(path); err == nil {
 		record.FileIdentity = fileIdentity(info)
 	}
@@ -831,9 +850,19 @@ func (s *DesktopService) completeDownload(ctx context.Context, params DownloadPa
 		}
 	}
 	record.Format = strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
+	receipt := ""
+	if params.workDir != "" && validTaskReceipt(params, record) {
+		name := receiptName(record.ID)
+		if raw, err := json.Marshal(record); err == nil && publishHistoryFile(params.workDir, name, raw) == nil {
+			receipt = filepath.Join(params.workDir, name)
+		}
+	}
 	if kind == "audio" || kind == "video" || animated {
 		if probe, err := downloader.ProbeMedia(ctx, path); err == nil {
 			record.DurationSeconds = probe.Seconds()
+			if kind == "audio" && len(probe.Streams) == 1 {
+				record.Codec = probe.Streams[0].Codec
+			}
 			if media.SiteID == bluesky.SiteID && kind == "video" {
 				for _, track := range probe.Streams {
 					if track.Type == "video" {
@@ -845,6 +874,9 @@ func (s *DesktopService) completeDownload(ctx context.Context, params DownloadPa
 		}
 	}
 	cover := params.CoverPreview
+	if cover == "" && params.cover != nil {
+		cover = params.cover()
+	}
 	if cover == "" && kind != "document" {
 		cover = params.previews[media.CoverURL]
 	}
@@ -868,9 +900,16 @@ func (s *DesktopService) completeDownload(ctx context.Context, params DownloadPa
 		record, err = s.saveRecord(ctx, record, cover)
 		if err != nil {
 			message = "文件已下载，历史记录保存失败"
+		} else if receipt != "" {
+			_ = os.Remove(receipt)
 		}
 	}
 	s.recordTaskCompletion(params.TaskID, record.ID, record.Title, kind)
 	s.emitDownload(params.TaskID, itemID, ProgressInfo{Stage: "done", FinalPath: path, Record: &record, Message: message})
 	return message != ""
+}
+
+func receiptName(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return ".receipt-" + hex.EncodeToString(sum[:]) + ".json"
 }

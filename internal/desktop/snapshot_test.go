@@ -136,7 +136,8 @@ func TestExtractSnapshot_ReuseTTLExpiryInvalidationAndFallback(t *testing.T) {
 		outDir := filepath.Join(tmp, "out-reuse")
 		_ = os.MkdirAll(outDir, 0755)
 		err := svc.doDownload(context.Background(), DownloadParams{
-			URL: watchURL, Mode: "complete", OutputDir: outDir,
+			snapshot: svc.snapshot,
+			URL:      watchURL, Mode: "complete", OutputDir: outDir,
 			VideoID: 244, VideoKey: "244", VideoCodec: "vp9",
 			AudioID: 251, AudioKey: "251",
 		})
@@ -177,7 +178,8 @@ func TestExtractSnapshot_ReuseTTLExpiryInvalidationAndFallback(t *testing.T) {
 		outDir := filepath.Join(tmp, "out-ttl")
 		_ = os.MkdirAll(outDir, 0755)
 		if err := svc.doDownload(context.Background(), DownloadParams{
-			URL: watchURL, Mode: "complete", OutputDir: outDir,
+			snapshot: svc.snapshot,
+			URL:      watchURL, Mode: "complete", OutputDir: outDir,
 			VideoID: 244, VideoKey: "244", VideoCodec: "vp9",
 			AudioID: 251, AudioKey: "251",
 		}); err != nil {
@@ -220,7 +222,8 @@ func TestExtractSnapshot_ReuseTTLExpiryInvalidationAndFallback(t *testing.T) {
 		outDir := filepath.Join(tmp, "out-expire")
 		_ = os.MkdirAll(outDir, 0755)
 		if err := svc.doDownload(context.Background(), DownloadParams{
-			URL: watchURL, Mode: "complete", OutputDir: outDir,
+			snapshot: svc.snapshot,
+			URL:      watchURL, Mode: "complete", OutputDir: outDir,
 			VideoID: 244, VideoKey: "244", VideoCodec: "vp9",
 			AudioID: 251, AudioKey: "251",
 		}); err != nil {
@@ -262,7 +265,8 @@ func TestExtractSnapshot_ReuseTTLExpiryInvalidationAndFallback(t *testing.T) {
 		outDir := filepath.Join(tmp, "out-fallback")
 		_ = os.MkdirAll(outDir, 0755)
 		if err := svc.doDownload(context.Background(), DownloadParams{
-			URL: watchURL, Mode: "complete", OutputDir: outDir,
+			snapshot: svc.snapshot,
+			URL:      watchURL, Mode: "complete", OutputDir: outDir,
 			VideoID: 244, VideoKey: "244", VideoCodec: "vp9",
 			AudioID: 251, AudioKey: "251",
 		}); err != nil {
@@ -300,7 +304,8 @@ func TestExtractSnapshot_ReuseTTLExpiryInvalidationAndFallback(t *testing.T) {
 		outDir := filepath.Join(tmp, "out-403")
 		_ = os.MkdirAll(outDir, 0755)
 		err := svc.doDownload(context.Background(), DownloadParams{
-			URL: watchURL, Mode: "complete", OutputDir: outDir,
+			snapshot: svc.snapshot,
+			URL:      watchURL, Mode: "complete", OutputDir: outDir,
 			VideoID: 244, VideoKey: "244", VideoCodec: "vp9",
 			AudioID: 251, AudioKey: "251",
 		})

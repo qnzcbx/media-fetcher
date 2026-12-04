@@ -11,7 +11,7 @@ const label = computed(() => {
   if (status === "cancelled") return "已取消";
   if (status === "cancelling") return "取消中";
   if (status === "queued") return "等待下载";
-  return stageLabel(progress?.stage);
+  return stageLabel(["paused", "pausing", "processing"].includes(status) ? status : progress?.stage);
 });
 </script>
 
@@ -31,7 +31,7 @@ const label = computed(() => {
       max="100"
       :aria-label="label"
     />
-    <span v-if="['failed', 'cancelled', 'cancelling'].includes(card.status)">{{ label }}</span>
+    <span v-if="['queued', 'failed', 'cancelled', 'cancelling', 'paused', 'pausing', 'processing'].includes(card.status)">{{ label }}</span>
   </div>
 </template>
 

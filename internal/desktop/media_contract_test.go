@@ -91,10 +91,16 @@ func TestMediaTaskOutcomes(t *testing.T) {
 		{"全失败", "error", "access_denied", media.BatchResult{Failed: 2}, extractor.ErrAPIDenied, 2, 0},
 		{"解析失败", "error", "resource_expired", media.BatchResult{Pending: 2}, extractor.ErrResourceExpired, 2, 0},
 		{"取消", "cancelled", "cancelled", media.BatchResult{Succeeded: 1, Pending: 1}, context.Canceled, 0, 1},
+		{"子项取消", "partial", "cancelled", media.BatchResult{Succeeded: 1, Failed: 1}, context.Canceled, 1, 0},
 		{"历史警告", "finished", "", media.BatchResult{Succeeded: 1, HistoryWarnings: 1}, nil, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out := taskProgress(t.Context(), tc.result, tc.err)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.stage == "cancelled" {
+				cancel()
+			}
+			out := taskProgress(ctx, tc.result, tc.err)
 			if out.Stage != tc.stage || out.ErrorCode != tc.code || out.Result.Failed != tc.failed || out.Result.Pending != tc.pending ||
 				out.Result.Succeeded != tc.result.Succeeded || out.Result.HistoryWarnings != tc.result.HistoryWarnings {
 				t.Fatalf("终态 = %+v，计数 = %+v", out, out.Result)
@@ -205,7 +211,7 @@ func TestFailedOldDownloadPreservesNewSnapshot(t *testing.T) {
 			if _, err := s.Extract(oldURL, ""); err != nil {
 				t.Fatal(err)
 			}
-			params := DownloadParams{URL: oldURL, Mode: "video", VideoID: 80, VideoCodec: "avc1", AudioID: -1, OutputDir: t.TempDir()}
+			params := DownloadParams{snapshot: s.snapshot, URL: oldURL, Mode: "video", VideoID: 80, VideoCodec: "avc1", AudioID: -1, OutputDir: t.TempDir()}
 			done := make(chan error, 1)
 			go func() { done <- s.doDownload(ctx, params) }()
 			select {

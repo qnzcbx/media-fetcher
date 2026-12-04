@@ -64,7 +64,7 @@ watch(
           <DialogDescription class="dialog-desc">
             {{
               activeDownload
-                ? "当前有下载任务正在进行中。隐藏至系统托盘后任务会在后台继续运行，退出应用将中断当前下载。"
+                ? "当前有下载任务正在进行中。隐藏至系统托盘后任务会在后台继续运行，退出会保存未完成任务的检查点。"
                 : "你可以将 MFetch 隐藏至系统托盘保持快捷访问，或直接退出应用。"
             }}
           </DialogDescription>
@@ -121,7 +121,7 @@ watch(
         <template v-else-if="mode === 'quit-downloading'">
           <DialogTitle class="dialog-title">仍有下载任务进行中</DialogTitle>
           <DialogDescription class="dialog-desc">
-            现在退出将取消正在进行的下载任务，并清理未完成的临时文件。你也可以先隐藏至系统托盘让任务在后台完成。
+            退出会停止正在进行的下载并保存检查点。也可以隐藏至系统托盘，让队列继续运行。
           </DialogDescription>
 
           <div class="buttons">

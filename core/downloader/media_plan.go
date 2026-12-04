@@ -44,7 +44,7 @@ func DownloadMediaPlan(ctx context.Context, client *http.Client, plan extractor.
 		if t.URL == "" || t.Size > limit {
 			return "", extractor.ErrUnsupportedMedia
 		}
-		options := DownloadOptions{OutputDir: dir, Filename: filename, Referer: referer, ExpectedSize: t.Size, MaxBytes: limit}
+		options := DownloadOptions{OutputDir: dir, Filename: filename, Referer: referer, ExpectedSize: t.Size, MaxBytes: limit, Resume: PersistentWorkspace(ctx)}
 		if t.Range && t.Size > 0 {
 			options.ChunkSize = 2 << 20
 			options.MaxRetries = 1

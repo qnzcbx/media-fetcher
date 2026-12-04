@@ -57,7 +57,7 @@ func TestTwitterBatchOrderCancellationAndHistory(t *testing.T) {
 			touched := make(chan string, 4)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				touched <- r.URL.Path
-				if r.URL.Path == "/201" {
+				if r.URL.Path == "/201" || test.cancel && r.URL.Path == "/202" {
 					if test.cancel {
 						<-r.Context().Done()
 					} else {
@@ -98,33 +98,37 @@ func TestTwitterBatchOrderCancellationAndHistory(t *testing.T) {
 			if err := svc.StartDownload(params); err != nil {
 				t.Fatal(err)
 			}
-			defer svc.CancelDownload()
-			for _, want := range []string{"/200", "/201"} {
-				select {
-				case got := <-touched:
-					if got != want {
-						t.Fatalf("下载顺序错误: 得到 %s, 希望 %s", got, want)
-					}
-				case <-time.After(10 * time.Second):
-					t.Fatal("未启动下载")
-				}
-			}
+			defer svc.CancelDownload(params.TaskID)
 			if test.cancel {
-				if !svc.hasActiveDownload() || svc.StartDownload(params) == nil {
-					t.Fatal("批次下载期间接受了第二个任务")
+				// 先等已发布输出，剩余请求可能已与第一项同时开始。
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				for {
+					history, _ := svc.DownloadHistory()
+					if len(history) > 0 {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						t.Fatal("第一项未发布")
+					case <-time.After(15 * time.Millisecond):
+					}
 				}
-				svc.CancelDownload()
+				if !svc.hasActiveDownload() || svc.StartDownload(params) == nil {
+					t.Fatal("批次下载期间接受了重复任务标识")
+				}
+				_ = svc.CancelDownload(params.TaskID)
 			}
 			svc.waitDownloadStopped(10 * time.Second)
 			if svc.hasActiveDownload() || fixture.calls.Load() != 1 {
 				t.Fatal("整组任务未共享一次活动状态和解析")
 			}
-			if test.cancel && len(touched) != 0 {
-				t.Fatal("取消后仍访问了下一项")
-			}
 			history, err := svc.DownloadHistory()
 			if err != nil || len(history) != test.count {
 				t.Fatalf("独立历史记录数量不符: %+v, %v", history, err)
+			}
+			if history[0].ID != taskID+"-200" {
+				t.Fatal("下载历史未保持媒体次序")
 			}
 			sawAnimated := false
 			for _, rec := range history {

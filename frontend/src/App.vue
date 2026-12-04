@@ -42,7 +42,9 @@ const {
   isDownloading,
   cards,
   error: downloadError,
-  doCancel,
+  submitError,
+  submitting,
+  globalSpeed,
   act,
   removeMultiple,
   recycleMultiple,
@@ -233,7 +235,7 @@ const logoutTarget = ref<SafeAccount>();
 const logoutBusy = ref(false);
 const logoutError = ref("");
 const accountBusy = computed(
-  () => isParsing.value || isPreparing.value || isDownloading.value || logoutBusy.value,
+  () => isParsing.value || isPreparing.value || logoutBusy.value,
 );
 const requestLogout = (account: SafeAccount) => {
   if (accountBusy.value) return;
@@ -336,14 +338,13 @@ const openCredentials = () => {
       :theme="resolvedTheme"
       :credentialError="credentialError"
       :cards="cards"
-      :busy="isDownloading || isRemoving"
+      :busy="isRemoving"
       :downloadError="drawerOpen ? '' : galleryError"
       @openCredentials="openCredentials"
       @openSettings="settingsOpen = true"
       @openDrawer="openDrawer"
       @openDownloads="openDownloads()"
       @action="handleDownloadAction"
-      @cancel="doCancel"
     />
 
     <Transition name="fade-view">
@@ -351,12 +352,12 @@ const openCredentials = () => {
         v-if="currentView === 'downloads'"
         v-show="!viewerCard"
         :cards="cards"
-        :busy="isDownloading || isRemoving"
+        :busy="isRemoving"
         :error="galleryError"
+        :globalSpeed="globalSpeed"
         :highlightRecordId="highlightedRecordId"
         @action="handleDownloadAction"
-        @cancel="doCancel"
-        @back="openHome"
+          @back="openHome"
         @removeSelected="removeMultiple"
         @recycleSelected="recycleMultiple"
       />
@@ -374,10 +375,9 @@ const openCredentials = () => {
     <DownloadGalleryDrawer
       :open="drawerOpen && !viewerCard"
       :cards="cards"
-      :busy="isDownloading || isRemoving"
+      :busy="isRemoving"
       :error="galleryError"
       @action="handleDownloadAction"
-      @cancel="doCancel"
       @close="drawerOpen = false"
       @removeSelected="removeMultiple"
       @recycleSelected="recycleMultiple"
@@ -411,8 +411,8 @@ const openCredentials = () => {
       :items="pickerMedia.mediaItems"
       :unavailable="pickerMedia.unavailableMedia"
       :previewMap="previewMap"
-      :busy="isDownloading"
-      :error="downloadError"
+      :busy="submitting"
+      :error="submitError"
       @close="closeResourcePicker"
       @download="handleCollectionDownload"
     />
@@ -422,9 +422,9 @@ const openCredentials = () => {
       :media="pickerMedia"
       :previewMap="previewMap"
       :selectedImages="selectedImages"
-      :busy="isDownloading"
+      :busy="submitting"
       :parsing="isParsing"
-      :error="parseError || downloadError"
+      :error="parseError || submitError"
       @close="closeResourcePicker"
       @openCollection="handleLofterCollection"
       @toggleImage="toggleImage"
@@ -442,8 +442,8 @@ const openCredentials = () => {
       @selectEpisode="handleEpisode"
       v-else-if="pickerMedia"
       :mediaInfo="pickerMedia"
-      :parseError="episodeError || parseError || credentialError || downloadError"
-      :downloadBusy="isDownloading"
+      :parseError="episodeError || parseError || credentialError || submitError"
+      :downloadBusy="submitting"
       :previewMap="previewMap"
       :selectedVideoID="selectedVideoID"
       :selectedVideoCodec="selectedVideoCodec"

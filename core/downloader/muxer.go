@@ -109,7 +109,13 @@ func MuxVideoAudio(ctx context.Context, ffmpegPath, videoPath, audioPath, output
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 
-	if err := cmd.Run(); err != nil {
+	release, err := LimitProcessing(ctx)
+	if err != nil {
+		return err
+	}
+	err = cmd.Run()
+	release()
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

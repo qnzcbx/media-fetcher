@@ -104,10 +104,18 @@ func TestCLIOfflineDownload(t *testing.T) {
 		case "/audio":
 			_, _ = w.Write(audio)
 		case "/remove-output-dir":
-			if err := os.Remove(<-removeOutput); err != nil {
-				t.Error(err)
-				http.Error(w, "夹具无法移除空目录", http.StatusInternalServerError)
-				return
+			// 此服务器忽略 Range，只在完整 GET 时模拟下载目录失效。
+			if r.Header.Get("Range") == "" {
+				select {
+				case dir := <-removeOutput:
+					if err := os.Remove(dir); err != nil {
+						t.Error(err)
+						http.Error(w, "夹具无法移除空目录", http.StatusInternalServerError)
+						return
+					}
+				case <-r.Context().Done():
+					return
+				}
 			}
 			_, _ = w.Write(audio)
 		case "/image":

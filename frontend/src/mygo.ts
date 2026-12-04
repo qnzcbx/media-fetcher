@@ -77,6 +77,9 @@ export interface DownloadParams {
   PreviewURLs: string[];
   CoverPreview: string;
   TaskID: string;
+  Title: string;
+  MediaID: string;
+  SpeedLimit: number;
   URL: string;
   AccountID: string;
   OutputDir: string;
@@ -86,6 +89,7 @@ export interface DownloadParams {
   AudioID: number;
   AudioKey: string;
   SelectedImage: number[];
+  ImageKeys?: Record<number, string>;
 }
 
 export interface DownloadRecord {
@@ -108,6 +112,25 @@ export interface DownloadRecord {
   resourceId: number;
   codec: string;
   fileSize?: number;
+}
+
+export interface DownloadSettings {
+  parallelTasks: number;
+  connections: number;
+  adaptive: boolean;
+  speedLimit: number;
+  autoResume: boolean;
+}
+
+export interface DownloadTask {
+  taskId: string;
+  siteId: string;
+  title: string;
+  sourceUrl: string;
+  kind: string;
+  createdAt: string;
+  stage: string;
+  progress: ProgressInfo;
 }
 
 export interface Episode {
@@ -240,6 +263,9 @@ export interface PollResult {
 }
 
 export interface ProgressInfo {
+  bytesPerSecond: number;
+  networkBytes: number;
+  completedItems: number;
   overallDownloaded: number;
   overallTotal: number;
   taskId: string;
@@ -325,7 +351,7 @@ export interface Window {}
 // ---- Services ----
 
 export const DesktopService = {
-  cancelDownload: bind<[], void>("DesktopService.CancelDownload", () => []),
+  cancelDownload: bind<[string], void>("DesktopService.CancelDownload", (taskID: string) => [taskID]),
   cancelLofterCollectionImages: bind<[string], void>("DesktopService.CancelLofterCollectionImages", (requestID: string) => [requestID]),
   /** ClearExtractSnapshot 主动清除当前内存解析快照（关闭资源选择弹窗或切换资源时调用）。 */
   clearExtractSnapshot: bind<[], void>("DesktopService.ClearExtractSnapshot", () => []),
@@ -346,6 +372,8 @@ export const DesktopService = {
   getClipboardSignalState: bind<[], ClipboardSignalState>("DesktopService.GetClipboardSignalState", () => []),
   getDefaultDownloadDirectory: bind<[], string>("DesktopService.GetDefaultDownloadDirectory", () => []),
   getDownloadFileStates: bind<[string[]], DownloadFileState[]>("DesktopService.GetDownloadFileStates", (ids: string[]) => [ids]),
+  getDownloadSettings: bind<[], DownloadSettings>("DesktopService.GetDownloadSettings", () => []),
+  getDownloadTasks: bind<[], DownloadTask[]>("DesktopService.GetDownloadTasks", () => []),
   /** GetLifecycleState 返回当前托盘可用性、通知能力及生命周期设置，供设置页与关闭逻辑使用。 */
   getLifecycleState: bind<[], LifecycleState>("DesktopService.GetLifecycleState", () => []),
   /** GetRuntimeStatus 返回下载引擎（yt-dlp）、JS 运行时与媒体处理（FFmpeg / ffprobe）的可用状态与来源。 */
@@ -361,6 +389,7 @@ export const DesktopService = {
   openLocalDocumentLink: bind<[string], void>("DesktopService.OpenLocalDocumentLink", (raw: string) => [raw]),
   openLocalImageFile: bind<[string, number], void>("DesktopService.OpenLocalImageFile", (token: string, index: number) => [token, index]),
   openLocalView: bind<[string], LocalView>("DesktopService.OpenLocalView", (id: string) => [id]),
+  pauseDownload: bind<[string], void>("DesktopService.PauseDownload", (taskID: string) => [taskID]),
   pollBiliQRCode: bind<[string], PollResult>("DesktopService.PollBiliQRCode", (qrcodeKey: string) => [qrcodeKey]),
   prepareDownloadDeletion: bind<[string[]], DeletePlan>("DesktopService.PrepareDownloadDeletion", (ids: string[]) => [ids]),
   /**
@@ -376,7 +405,10 @@ export const DesktopService = {
   renewLocalView: bind<[string], boolean>("DesktopService.RenewLocalView", (token: string) => [token]),
   /** RequestQuit 由托盘「退出」或前端「退出应用」触发；有活跃下载时先弹出确认，否则安全退出。 */
   requestQuit: bind<[], void>("DesktopService.RequestQuit", () => []),
+  resumeDownload: bind<[string], void>("DesktopService.ResumeDownload", (taskID: string) => [taskID]),
+  retryDownload: bind<[string], void>("DesktopService.RetryDownload", (taskID: string) => [taskID]),
   selectDownloadDirectory: bind<[string], string>("DesktopService.SelectDownloadDirectory", (current: string) => [current]),
+  setDownloadSettings: bind<[DownloadSettings], void>("DesktopService.SetDownloadSettings", (v: DownloadSettings) => [v]),
   /** SetViewContext 同步前端当前所在视图与抽屉状态，用于判断用户是否正停留在下载页。 */
   setViewContext: bind<[string, boolean], void>("DesktopService.SetViewContext", (view: string, drawerOpen: boolean) => [view, drawerOpen]),
   setWindow: bind<[Window | null], void>("DesktopService.SetWindow", (w: Window | null) => [w]),

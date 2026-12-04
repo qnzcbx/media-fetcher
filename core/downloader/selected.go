@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 
 	"media-fetcher/core/extractor"
 )
@@ -15,7 +16,7 @@ var ErrOutputFailed = errors.New("文件输出失败")
 func (d *Downloader) DownloadWithBackup(ctx context.Context, url string, backups []string, opts DownloadOptions) (string, error) {
 	path, err := d.Download(ctx, nil, url, opts)
 	for _, backup := range backups {
-		if err == nil || ctx.Err() != nil {
+		if err == nil || ctx.Err() != nil || IsRateLimited(err) {
 			break
 		}
 		path, err = d.Download(ctx, nil, backup, opts)
@@ -35,33 +36,63 @@ func (d *Downloader) DownloadImage(ctx context.Context, postID string, item extr
 	return d.DownloadWithBackup(ctx, item.URL, item.BackupURLs, opts)
 }
 
-// DownloadTracks 顺序传输实际选中的轨道，所有中间文件留在同一任务目录。
+// DownloadTracks 并行传输实际选中的轨道，所有中间文件留在同一任务目录。
 func (d *Downloader) DownloadTracks(ctx context.Context, work string, video *extractor.VideoStream, audio *extractor.AudioStream, progress func(stage string, n, total int64)) (TrackFiles, error) {
 	var files TrackFiles
 	fetch := func(stage, url string, backups []string, headers map[string]string, size, chunkSize int64) (string, error) {
+		if chunkSize == 0 && taskNetwork(ctx) != nil && (size <= 0 || size >= 8<<20) {
+			chunkSize = 8 << 20
+		}
 		opts := DownloadOptions{
 			OutputDir: work, Filename: stage + ".tmp", Headers: headers,
-			ExpectedSize: size, ChunkSize: chunkSize,
+			ExpectedSize: size, ChunkSize: chunkSize, Resume: PersistentWorkspace(ctx),
 		}
 		if progress != nil {
 			opts.OnProgress = func(n, total int64) { progress(stage, n, total) }
 		}
 		return d.DownloadWithBackup(ctx, url, backups, opts)
 	}
-	var err error
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	report := progress
+	if report != nil {
+		progress = func(stage string, n, total int64) {
+			mu.Lock()
+			defer mu.Unlock()
+			report(stage, n, total)
+		}
+	}
+	errs := make(chan error, 2)
+	run := func(stage string, read func() error) {
+		wg.Go(func() {
+			if err := read(); err != nil {
+				errs <- fmt.Errorf("%s下载失败: %w", stage, err)
+				cancel()
+			}
+		})
+	}
 	if video != nil {
 		files.VideoCodec = video.Codec
-		files.Video, err = fetch("video", video.URL, video.BackupURLs, video.Headers, video.Size, video.ChunkSize)
-		if err != nil {
-			return files, fmt.Errorf("视频下载失败: %w", err)
-		}
+		run("视频", func() error {
+			var err error
+			files.Video, err = fetch("video", video.URL, video.BackupURLs, video.Headers, video.Size, video.ChunkSize)
+			return err
+		})
 	}
 	if audio != nil {
 		files.AudioCodec = audio.Codec
-		files.Audio, err = fetch("audio", audio.URL, audio.BackupURLs, audio.Headers, audio.Size, audio.ChunkSize)
-		if err != nil {
-			return files, fmt.Errorf("音频下载失败: %w", err)
-		}
+		run("音频", func() error {
+			var err error
+			files.Audio, err = fetch("audio", audio.URL, audio.BackupURLs, audio.Headers, audio.Size, audio.ChunkSize)
+			return err
+		})
+	}
+	wg.Wait()
+	close(errs)
+	if err := <-errs; err != nil {
+		return files, err
 	}
 	return files, nil
 }

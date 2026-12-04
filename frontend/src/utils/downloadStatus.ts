@@ -8,17 +8,22 @@ const STAGE_LABELS: Record<string, string> = {
   muxing: "合并中",
   remuxing: "封装中",
   transcoding: "转码中",
+  processing: "处理文件中",
+  paused: "已暂停",
+  pausing: "暂停中",
+  queued: "等待下载",
+  cancelling: "取消中",
 };
 
 // 这些阶段没有可靠的整体进度，不能虚构百分比。
 export const isProcessingStage = (stage?: string) =>
-  ["muxing", "remuxing", "transcoding", "publishing"].includes(stage ?? "");
+  ["processing", "muxing", "remuxing", "transcoding", "publishing"].includes(stage ?? "");
 
 export const stageLabel = (stage?: string) => STAGE_LABELS[stage ?? ""] ?? "下载中";
 
 // 活动任务不可加入移除选择。
 export const isActiveStatus = (status?: string) =>
-  ["queued", "running", "cancelling"].includes(status ?? "");
+  ["queued", "running", "processing", "paused", "pausing", "cancelling"].includes(status ?? "");
 
 export const formatMegabytes = (bytes: number) =>
   `${Math.floor((bytes / 1048576) * 10) / 10} MB`;
@@ -29,4 +34,19 @@ export const progressText = (progress?: ProgressInfo) => {
   const total = progress.stage === "images" ? progress.total : progress.overallTotal;
   const downloaded = progress.stage === "images" ? progress.downloaded : progress.overallDownloaded;
   return total > 0 && downloaded < total ? Math.floor(downloaded / total * 100) + "%" : "";
+};
+
+export const formatRate = (bytes: number) =>
+  bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MiB/s" : Math.round(bytes / 1024) + " KiB/s";
+
+export const taskTransferText = (progress?: ProgressInfo) => {
+  if (!progress || !progress.bytesPerSecond) return "";
+  const { overallDownloaded, overallTotal, bytesPerSecond, completedItems } = progress;
+  const parts = [formatRate(bytesPerSecond)];
+  if (completedItems > 0) parts.push("已完成 " + completedItems + " 项");
+  if (overallTotal > overallDownloaded) {
+    const seconds = Math.ceil((overallTotal - overallDownloaded) / bytesPerSecond);
+    parts.push(seconds < 60 ? "约 " + seconds + " 秒" : "约 " + Math.ceil(seconds / 60) + " 分钟");
+  }
+  return parts.join(" · ");
 };

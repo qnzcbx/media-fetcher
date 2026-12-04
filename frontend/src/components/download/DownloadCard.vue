@@ -15,7 +15,7 @@ const props = defineProps<{
   hideMore?: boolean;
   selecting?: boolean;
 }>();
-const emit = defineEmits<{ action: [card: GalleryCard, action: string]; cancel: [] }>();
+const emit = defineEmits<{ action: [card: GalleryCard, action: string] }>();
 const sourceBrand = computed(() => resolveSourceBrand(props.card));
 const rootRef = ref<HTMLElement | null>(null);
 const coverRef = ref<HTMLElement | null>(null);
@@ -39,8 +39,7 @@ watch(() => props.selecting, (selecting) => { if (selecting) closeMenu(); });
 
 const pick = (action: string) => {
   closeMenu();
-  if (action === "cancel") emit("cancel");
-  else emit("action", props.card, action);
+  emit("action", props.card, action);
 };
 </script>
 

@@ -39,6 +39,11 @@ func ProbeMedia(ctx context.Context, path string) (MediaProbe, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, tool, "-v", "error", "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,avg_frame_rate", "-of", "json", "-i", path)
 	coreruntime.HideWindow(cmd)
+	release, err := LimitProcessing(ctx)
+	if err != nil {
+		return p, err
+	}
+	defer release()
 	data, err := cmd.Output()
 	if err != nil {
 		return p, err
@@ -249,7 +254,12 @@ func prepareTrack(ctx context.Context, path, output, format string, mixed bool, 
 	}
 	cmd := exec.CommandContext(ctx, ffmpeg, append(args, output)...)
 	coreruntime.HideWindow(cmd)
+	release, err := LimitProcessing(ctx)
+	if err != nil {
+		return "", err
+	}
 	data, err := cmd.CombinedOutput()
+	release()
 	if err != nil {
 		_ = os.Remove(output)
 		if ctx.Err() != nil {

@@ -2,11 +2,10 @@ package media
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
+	"sync"
 
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
@@ -26,7 +25,7 @@ func CollectionFetcher(site string, client *http.Client, batch downloader.MediaP
 		return batch
 	}
 	return func(ctx context.Context, item extractor.MediaItem, stream extractor.VideoStream, work string, progress downloader.MediaPlanProgress) (string, string, error) {
-		opts := downloader.DownloadOptions{OutputDir: work, Filename: "source", Headers: stream.Headers, ExpectedSize: stream.Size, ChunkSize: stream.ChunkSize}
+		opts := downloader.DownloadOptions{OutputDir: work, Filename: "source", Headers: stream.Headers, ExpectedSize: stream.Size, ChunkSize: stream.ChunkSize, Resume: downloader.PersistentWorkspace(ctx)}
 		stage := "video"
 		if CollectionKind(item, stream) == "image" {
 			stage = "images"
@@ -95,11 +94,11 @@ func DownloadCollectionItem(ctx context.Context, item extractor.MediaItem, strea
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	work, err := os.MkdirTemp("", "mfetch-media-*")
+	work, cleanup, err := downloader.ResourceWorkspace(ctx, item.ID)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", downloader.ErrOutputFailed, err)
 	}
-	defer os.RemoveAll(work)
+	defer cleanup()
 	path, format, err := fetch(ctx, item, stream, work, progress)
 	if err != nil {
 		return "", err
@@ -124,23 +123,43 @@ type BatchResult struct {
 
 // RunItems 顺序执行选择项，取消后保留未处理计数及已完成文件。
 func RunItems(ctx context.Context, total int, work func(int) error) (BatchResult, error) {
+	return RunItemsParallel(ctx, total, 1, work)
+}
+
+// RunItemsParallel 限定资源并发，并按所选次序汇总结果。
+func RunItemsParallel(ctx context.Context, total, workers int, work func(int) error) (BatchResult, error) {
 	result := BatchResult{Pending: total}
+	type outcome struct {
+		done bool
+		err  error
+	}
+	outcomes := make([]outcome, total)
+	workers = min(workers, total)
+	var wg sync.WaitGroup
+	for worker := range workers {
+		wg.Go(func() {
+			for i := worker; i < total && ctx.Err() == nil; i += workers {
+				err := work(i)
+				if err != nil && ctx.Err() != nil {
+					return
+				}
+				outcomes[i] = outcome{true, err}
+			}
+		})
+	}
+	wg.Wait()
 	var firstError error
-	for i := range total {
-		if err := ctx.Err(); err != nil {
-			return result, err
-		}
-		err := work(i)
-		if errors.Is(err, context.Canceled) || err != nil && ctx.Err() != nil {
-			return result, context.Canceled
+	for _, item := range outcomes {
+		if !item.done {
+			continue
 		}
 		result.Pending--
-		if err == nil {
+		if item.err == nil {
 			result.Succeeded++
 		} else {
 			result.Failed++
 			if firstError == nil {
-				firstError = err
+				firstError = item.err
 			}
 		}
 	}

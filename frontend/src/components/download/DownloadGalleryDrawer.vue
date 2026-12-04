@@ -14,7 +14,6 @@ import BaseSheet from "../common/BaseSheet.vue";
 const props = defineProps<{ cards: GalleryCard[]; busy: boolean; error: string; open: boolean }>();
 const emit = defineEmits<{
   action: [card: GalleryCard, action: string];
-  cancel: [];
   close: [];
   removeSelected: [ids: string[]];
   recycleSelected: [ids: string[]];
@@ -128,7 +127,6 @@ const handleRemove = () => {
             :card="card"
             :busy="busy"
             @action="(item, action) => selectedCount === 0 && emit('action', item, action)"
-            @cancel="selectedCount === 0 && emit('cancel')"
             :style="selectedCount > 0 ? 'pointer-events: none;' : 'pointer-events: auto;'"
           />
           <div

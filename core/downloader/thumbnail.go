@@ -27,6 +27,11 @@ func ExtractVideoFrame(ctx context.Context, path string, edge int) ([]byte, erro
 			"-map", "0:V:0", "-filter_threads", "1", "-vf", filter,
 			"-frames:v", "1", "-threads", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1")
 		coreruntime.HideWindow(cmd)
+		release, err := LimitProcessing(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 		return cmd.Output()
 	}
 

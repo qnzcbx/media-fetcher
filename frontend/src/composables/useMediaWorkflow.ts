@@ -10,7 +10,7 @@ import { useMediaSelection } from "./useMediaSelection";
 
 interface WorkflowOptions {
   credentials: Pick<ReturnType<typeof useCredentials>, "ensureInitialized" | "isInitialized" | "credentialError" | "getActiveAccountId" | "loginBilibili">;
-  downloads: Pick<ReturnType<typeof useDownloads>, "isDownloading" | "doDownload">;
+  downloads: Pick<ReturnType<typeof useDownloads>, "submitting" | "doDownload">;
   downloadDirectory: Readonly<Ref<string>>;
   isHome: () => boolean;
   onCapture: (cardId: string, preview?: string) => void;
@@ -38,7 +38,7 @@ const quickGifSelection = (media: MediaInfoResponse): MediaSelection | undefined
 
 export function useMediaWorkflow(options: WorkflowOptions) {
   const { ensureInitialized, isInitialized, credentialError, getActiveAccountId, loginBilibili } = options.credentials;
-  const { isDownloading, doDownload } = options.downloads;
+  const { submitting, doDownload } = options.downloads;
   const {
     isParsing,
     parseError,
@@ -112,7 +112,7 @@ export function useMediaWorkflow(options: WorkflowOptions) {
         episodeOptions.value = res.episodes?.length && !res.videoStreams?.length ? res.episodes : [];
         applyResult(target.url, res);
         const selection =
-          !isDownloading.value && options.isHome() && quickGifSelection(res);
+          !submitting.value && options.isHome() && quickGifSelection(res);
         if (selection) {
           await handleCollectionDownload([selection], (card) => {
             captured = { cardId: card.id, preview: previewMap.value[res.mediaItems[0].coverUrl] };
@@ -158,6 +158,9 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     const { url, media } = original;
 
     const params = {
+      Title: media.title,
+      MediaID: media.id,
+      SpeedLimit: 0,
       URL: url,
       MediaSelections: [],
       LofterArchive: archive,
@@ -202,6 +205,9 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     const params = {
       MediaSelections: selection,
       LofterArchive: undefined,
+      Title: media.title,
+      MediaID: media.id,
+      SpeedLimit: 0,
       URL: url,
       Mode: "complete",
       AudioFormat: "",

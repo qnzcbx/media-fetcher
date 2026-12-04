@@ -257,7 +257,7 @@ func (s *DesktopService) handleBeforeQuit(sessionEnding bool) {
 	// 系统关机/注销或外部终止信号：同步取消活跃下载并给短暂清理窗口，绝不弹窗阻塞关机。
 	if sessionEnding || !alreadyAllowed {
 		if s.hasActiveDownload() {
-			s.CancelDownload()
+			s.stopDownloads()
 			s.waitDownloadStopped(1500 * time.Millisecond)
 		}
 		s.destroyTray()
@@ -560,7 +560,7 @@ func (s *DesktopService) handleWindowClose() bool {
 		return true
 	}
 
-	s.beginGracefulQuit(false)
+	s.beginGracefulQuit()
 	return true
 }
 
@@ -579,15 +579,15 @@ func (s *DesktopService) RequestQuit() {
 		})
 		return
 	}
-	s.beginGracefulQuit(false)
+	s.beginGracefulQuit()
 }
 
 // ConfirmForceQuit 在用户明确确认退出活跃下载后取消任务、等待清理并退出应用。
 func (s *DesktopService) ConfirmForceQuit() {
-	go s.beginGracefulQuit(true)
+	go s.beginGracefulQuit()
 }
 
-func (s *DesktopService) beginGracefulQuit(cancelActive bool) {
+func (s *DesktopService) beginGracefulQuit() {
 	s.lifecycleMu.Lock()
 	if s.quittingNow {
 		s.lifecycleMu.Unlock()
@@ -596,10 +596,8 @@ func (s *DesktopService) beginGracefulQuit(cancelActive bool) {
 	s.quittingNow = true
 	s.lifecycleMu.Unlock()
 
-	if cancelActive && s.hasActiveDownload() {
-		s.CancelDownload()
-		s.waitDownloadStopped(5 * time.Second)
-	}
+	s.stopDownloads()
+	s.waitDownloadStopped(5 * time.Second)
 
 	s.lifecycleMu.Lock()
 	s.allowQuit = true
@@ -612,23 +610,49 @@ func (s *DesktopService) beginGracefulQuit(cancelActive bool) {
 func (s *DesktopService) hasActiveDownload() bool {
 	s.downloadMu.Lock()
 	defer s.downloadMu.Unlock()
-	return s.activeDownload
+	for _, t := range s.downloadTasks {
+		if t.done != nil || t.Task.Stage == "queued" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *DesktopService) waitDownloadStopped(timeout time.Duration) {
 	s.downloadMu.Lock()
-	done := s.downloadDone
-	active := s.activeDownload
-	s.downloadMu.Unlock()
-	if !active || done == nil {
-		return
+	var pending []chan struct{}
+	for _, t := range s.downloadTasks {
+		if t.done != nil {
+			pending = append(pending, t.done)
+		}
 	}
+	s.downloadMu.Unlock()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	select {
-	case <-done:
-	case <-timer.C:
+	for _, done := range pending {
+		select {
+		case <-done:
+		case <-timer.C:
+			return
+		}
 	}
+}
+
+// 下载工作线程异步通知托盘，避免窗口关闭等待下载时发生主线程锁反转。
+func (s *DesktopService) postDownloadTray(info ProgressInfo) {
+	if s.win == nil {
+		return
+	}
+	mygo.App.WhenReady(func() {
+		s.downloadMu.Lock()
+		active := s.downloadWorkersLocked()
+		s.downloadMu.Unlock()
+		if !active {
+			s.resetTrayTooltip()
+		} else {
+			s.updateTrayDownloadProgress(info)
+		}
+	})
 }
 
 func formatTrayDownloadTooltip(info ProgressInfo) string {
@@ -704,41 +728,31 @@ func (s *DesktopService) resetTrayTooltip() {
 	}
 }
 
-func (s *DesktopService) resetTaskCompletion(taskID string) {
-	s.lifecycleMu.Lock()
-	s.currentTaskSummary = taskCompletionSummary{TaskID: taskID}
-	s.lifecycleMu.Unlock()
-}
-
 func (s *DesktopService) recordTaskCompletion(taskID, recordID, title, kind string) {
 	s.lifecycleMu.Lock()
-	if s.currentTaskSummary.TaskID != taskID {
-		s.currentTaskSummary = taskCompletionSummary{TaskID: taskID}
+	defer s.lifecycleMu.Unlock()
+	if s.taskSummaries == nil {
+		s.taskSummaries = make(map[string]taskCompletionSummary)
 	}
-	s.currentTaskSummary.Count++
-	if s.currentTaskSummary.LastRecordID == "" || kind != "image" {
-		s.currentTaskSummary.LastRecordID = recordID
+	summary := s.taskSummaries[taskID]
+	summary.TaskID = taskID
+	summary.Count++
+	if summary.LastRecordID == "" || kind != "image" {
+		summary.LastRecordID = recordID
 	}
 	if title != "" {
-		s.currentTaskSummary.Title = title
+		summary.Title = title
 	}
-	if s.currentTaskSummary.Count == 1 {
-		s.currentTaskSummary.ImagesOnly = kind == "image"
-	} else {
-		s.currentTaskSummary.ImagesOnly = s.currentTaskSummary.ImagesOnly && kind == "image"
-	}
-	s.lifecycleMu.Unlock()
+	summary.ImagesOnly = kind == "image" && (summary.Count == 1 || summary.ImagesOnly)
+	s.taskSummaries[taskID] = summary
 }
 
 func (s *DesktopService) takeTaskCompletion(taskID string) taskCompletionSummary {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
-	if s.currentTaskSummary.TaskID != taskID {
-		return taskCompletionSummary{}
-	}
-	res := s.currentTaskSummary
-	s.currentTaskSummary = taskCompletionSummary{}
-	return res
+	summary := s.taskSummaries[taskID]
+	delete(s.taskSummaries, taskID)
+	return summary
 }
 
 func (s *DesktopService) shouldSendDownloadNotification() bool {

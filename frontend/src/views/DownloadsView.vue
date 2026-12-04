@@ -4,6 +4,7 @@ import { ChevronLeft } from "@lucide/vue";
 import type { GalleryCard } from "../composables/useDownloads";
 import DownloadListItem from "../components/download/DownloadListItem.vue";
 import GallerySelectionBar from "../components/download/GallerySelectionBar.vue";
+import { formatRate, isActiveStatus } from "../utils/downloadStatus";
 import { closeActiveActionMenu } from "../composables/useActionMenu";
 import { selectableCount, useGallerySelection } from "../composables/useGallerySelection";
 
@@ -12,10 +13,10 @@ const props = defineProps<{
   busy: boolean;
   error: string;
   highlightRecordId?: string;
+  globalSpeed?: number;
 }>();
 const emit = defineEmits<{
   action: [card: GalleryCard, action: string];
-  cancel: [];
   back: [];
   removeSelected: [ids: string[]];
   recycleSelected: [ids: string[]];
@@ -24,13 +25,14 @@ const emit = defineEmits<{
 const filter = ref("");
 const filters = computed(() => [
   { id: "", name: "全部" },
+  { id: "active", name: "队列" },
   { id: "video", name: "视频" },
   { id: "image", name: "图片" },
   ...(props.cards.some((item) => item.kind === "audio") ? [{ id: "audio", name: "音频" }] : []),
   { id: "document", name: "文章" },
 ]);
 const filtered = computed(() =>
-  props.cards.filter((item) => !filter.value || item.kind === filter.value),
+  props.cards.filter((item) => !filter.value || (filter.value === "active" ? isActiveStatus(item.status) : item.kind === filter.value)),
 );
 
 const {
@@ -99,6 +101,7 @@ const handleRemove = () => {
           <h1>我的下载</h1>
         </div>
         <div class="right">
+          <span v-if="globalSpeed" class="queue-speed">{{ formatRate(globalSpeed) }}</span>
           <button
             class="btn-text"
             @click="isSelectionMode ? exitSelectionMode() : enterSelectionMode()"
@@ -136,7 +139,6 @@ const handleRemove = () => {
             :isSelected="selectedIds.has(card.id)"
             :highlighted="highlightRecordId === card.id"
             @action="(item: GalleryCard, action: string) => emit('action', item, action)"
-            @cancel="emit('cancel')"
             @toggleSelect="toggleSelection(card)"
           />
           <div v-if="filtered.length === 0" class="empty-state">没有记录</div>
@@ -158,6 +160,7 @@ const handleRemove = () => {
 </template>
 
 <style scoped>
+.queue-speed { color: var(--text-sub); font-size: 13px; margin-right: 12px; font-variant-numeric: tabular-nums; }
 .downloads-view {
   flex: 1;
   display: flex;
