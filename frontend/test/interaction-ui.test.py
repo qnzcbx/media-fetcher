@@ -129,34 +129,34 @@ def run():
 
             # 1) 点击卡片 1 更多按钮展开，再次点击关闭
             tiles.nth(0).locator(".more").click(force=True)
-            expect(page.locator(".gallery .tile .actions")).to_have_count(1)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(1)
             tiles.nth(0).locator(".more").click(force=True)
-            expect(page.locator(".gallery .tile .actions")).to_have_count(0)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(0)
 
             # 2) 展开卡片 1，再点击卡片 2 更多按钮 -> 互斥（关闭卡片 1 并展开卡片 2）
             tiles.nth(0).locator(".more").click(force=True)
-            expect(tiles.nth(0).locator(".actions")).to_be_visible()
+            expect(tiles.nth(0).get_by_role("group", name="资源操作")).to_be_visible()
             tiles.nth(1).locator(".more").click(force=True)
-            expect(tiles.nth(0).locator(".actions")).to_have_count(0)
-            expect(tiles.nth(1).locator(".actions")).to_be_visible()
-            expect(page.locator(".gallery .tile .actions")).to_have_count(1)
+            expect(tiles.nth(0).get_by_role("group", name="资源操作")).to_have_count(0)
+            expect(tiles.nth(1).get_by_role("group", name="资源操作")).to_be_visible()
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(1)
             page.screenshot(path=str(OUTPUT / f"{theme}-01-home-more-menu.png"))
 
             # 3) 点击菜单外部任意区域（例如标题空白区域）立即关闭
             page.locator(".brand-wordmark, h1, header").first.click(position={"x": 10, "y": 10})
-            expect(page.locator(".gallery .tile .actions")).to_have_count(0)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(0)
 
             # 4) Escape 关闭
             tiles.nth(0).locator(".more").click(force=True)
-            expect(page.locator(".gallery .tile .actions")).to_have_count(1)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(1)
             page.keyboard.press("Escape")
-            expect(page.locator(".gallery .tile .actions")).to_have_count(0)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(0)
 
             # 5) 外部点击关闭不阻止其他正常操作（展开菜单后直接点“打开设置”按钮，菜单关闭且设置抽屉打开）
             tiles.nth(0).locator(".more").click(force=True)
-            expect(page.locator(".gallery .tile .actions")).to_have_count(1)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(1)
             page.get_by_role("button", name="设置").click()
-            expect(page.locator(".gallery .tile .actions")).to_have_count(0)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(0)
             expect(page.locator(".settings-header h2")).to_be_visible()
             page.locator(".settings-header").get_by_role("button", name="关闭").click()
             expect(page.locator(".settings-header h2")).to_have_count(0)
@@ -184,24 +184,24 @@ def run():
 
             # 展开第 1 行菜单 -> 切到第 4 行菜单（非重叠区域，纯点击互斥）
             items.nth(0).locator(".more-btn").click()
-            expect(items.nth(0).locator(".dropdown-menu")).to_be_visible()
-            expect(page.locator(".dropdown-menu")).to_have_count(1)
+            expect(items.nth(0).get_by_role("group", name="资源操作")).to_be_visible()
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(1)
             items.nth(3).locator(".more-btn").click()
-            expect(items.nth(0).locator(".dropdown-menu")).to_have_count(0)
-            expect(items.nth(3).locator(".dropdown-menu")).to_be_visible()
-            expect(page.locator(".dropdown-menu")).to_have_count(1)
+            expect(items.nth(0).get_by_role("group", name="资源操作")).to_have_count(0)
+            expect(items.nth(3).get_by_role("group", name="资源操作")).to_be_visible()
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(1)
             page.screenshot(path=str(OUTPUT / f"{theme}-02-downloads-list-menu-scrollbar.png"))
 
             # 点击外部区域立即关闭
             page.locator(".downloads-view h1").click()
-            expect(page.locator(".dropdown-menu")).to_have_count(0)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(0)
 
             # 再次展开 -> 滚动列表立即关闭（同时验证滚动能力正常）
             items.nth(0).locator(".more-btn").click()
-            expect(page.locator(".dropdown-menu")).to_have_count(1)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(1)
             list_container.evaluate("(el) => { el.scrollTop = 260; }")
             page.wait_for_timeout(120)
-            expect(page.locator(".dropdown-menu")).to_have_count(0)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(0)
             assert list_container.evaluate("(el) => el.scrollTop") > 0
 
             # 滚回顶部 -> 执行菜单操作关闭菜单并触发对应动作
@@ -209,15 +209,15 @@ def run():
             page.wait_for_timeout(80)
             items.nth(0).locator(".more-btn").click()
             items.nth(0).get_by_role("button", name="打开目录").click()
-            expect(page.locator(".dropdown-menu")).to_have_count(0)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(0)
             calls = page.evaluate("() => window.__openRecordCalls")
             assert any(c["id"] == "rec-1" and c["action"] == "folder" for c in calls), calls
 
             # 展开菜单后点击“图片”筛选标签 -> 不阻止切换且菜单关闭，且短列表宽度不抖动
             items.nth(0).locator(".more-btn").click()
-            expect(page.locator(".dropdown-menu")).to_have_count(1)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(1)
             page.get_by_role("button", name="图片", exact=True).click()
-            expect(page.locator(".dropdown-menu")).to_have_count(0)
+            expect(page.get_by_role("group", name="资源操作")).to_have_count(0)
             page.wait_for_timeout(100)
             short_list_width = page.locator(".list").bounding_box()["width"]
             assert abs(long_list_width - short_list_width) < 1.5, (long_list_width, short_list_width)

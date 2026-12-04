@@ -2,7 +2,6 @@
 import { ref, watch, computed } from "vue";
 import { formatFileSize, formatDuration, resolveSourceBrand } from "../../utils/fileMetadata";
 import { progressText } from "../../utils/downloadStatus";
-import { viewableSource } from "../../utils/url";
 import { isSelectableCard } from "../../composables/useGallerySelection";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
@@ -10,6 +9,7 @@ import { Image, FileText, Play, Music, Ellipsis, Check } from "@lucide/vue";
 import { downloadAPI } from "../../api/download";
 import type { GalleryCard } from "../../composables/useDownloads";
 import BrandIcon from "../icons/BrandIcon.vue";
+import DownloadActionMenu from "./DownloadActionMenu.vue";
 import DownloadProgressOverlay from "./DownloadProgressOverlay.vue";
 
 const props = defineProps<{
@@ -28,10 +28,10 @@ const emit = defineEmits<{
 
 const rowRef = ref<HTMLElement | null>(null);
 const moreBtnRef = ref<HTMLElement | null>(null);
-const menuRef = ref<HTMLElement | null>(null);
+const menuPanel = ref<InstanceType<typeof DownloadActionMenu> | null>(null);
 
 const { isOpen: menu, close: closeMenu, toggle: toggleMenu } = useActionMenu({
-  menuRef,
+  menuRef: computed(() => menuPanel.value?.element ?? null),
   triggerRef: moreBtnRef,
   contextRootRef: rowRef,
 });
@@ -46,7 +46,8 @@ const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, rowRe
 
 const pick = (action: string) => {
   closeMenu();
-  emit("action", props.card, action);
+  if (action === "cancel") emit("cancel");
+  else emit("action", props.card, action);
 };
 
 const handleItemClick = () => {
@@ -174,37 +175,12 @@ const joinBrandMeta = (text: string) =>
       </div>
     </div>
 
-    <div class="actions-area" v-if="!isSelectionMode">
+    <div v-if="!isSelectionMode">
       <button ref="moreBtnRef" class="more-btn" aria-label="操作" :aria-expanded="menu" @click.stop="toggleMenu">
         <Ellipsis :size="18" />
       </button>
-      <div v-if="menu" ref="menuRef" class="dropdown-menu">
-        <template v-if="card.status === 'done'">
-          <button :disabled="card.fileState === 'missing' || card.fileState === 'unavailable'" @click.stop="pick('file')">打开文件</button>
-          <button @click.stop="pick('folder')">打开目录</button>
-          <button v-if="viewableSource(card.sourceUrl)" @click.stop="pick('source')">打开原网页</button>
-          <button @click.stop="pick('copy')">复制原链接</button>
-        </template>
-        <template v-if="card.status === 'failed' || card.status === 'cancelled'">
-          <button v-if="card.retry" :disabled="busy" @click.stop="pick('retry')">重试</button>
-        </template>
-        <button
-          v-if="['done', 'failed', 'cancelled'].includes(card.status)"
-          @click.stop="pick('recycle')"
-        >
-          删除
-        </button>
-        <button
-          v-else
-          :disabled="card.status === 'cancelling'"
-          @click.stop="
-            closeMenu();
-            emit('cancel');
-          "
-        >
-          取消下载
-        </button>
-      </div>
+      <DownloadActionMenu v-if="menu" ref="menuPanel" :card="card"
+        :anchor="moreBtnRef" :busy="busy" @action="pick" />
     </div>
   </div>
 </template>
@@ -213,7 +189,6 @@ const joinBrandMeta = (text: string) =>
 .loading-feedback {display:inline-block; animation:rotate-feedback 1s linear infinite;}
 @keyframes rotate-feedback {to {transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.loading-feedback{animation:none}}
-.recycle { color:var(--danger) !important; }
 .file-warning { position:absolute; bottom:5px; z-index:3; color:white; background:#202427bb; padding:3px 6px; border-radius:5px; font-size:12px; }
 .list-item {
   display: flex;
@@ -347,9 +322,6 @@ img {
   text-overflow: ellipsis;
 }
 
-.actions-area {
-  position: relative;
-}
 .more-btn {
   background: transparent;
   border: 0;
@@ -362,34 +334,6 @@ img {
 .more-btn[aria-expanded="true"] {
   background: var(--border);
   color: var(--text-main);
-}
-.dropdown-menu {
-  position: absolute;
-  right: 0;
-  top: 36px;
-  z-index: 10;
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 4px 12px var(--shadow-color);
-  padding: 4px;
-  min-width: 110px;
-  display: flex;
-  flex-direction: column;
-}
-.dropdown-menu button {
-  background: none;
-  border: none;
-  padding: 8px 12px;
-  text-align: left;
-  font-size: 13px;
-  color: var(--text-main);
-  cursor: pointer;
-  border-radius: 4px;
-  white-space: nowrap;
-}
-.dropdown-menu button:hover {
-  background: var(--hover-bg);
 }
 
 .fade-leave-active {

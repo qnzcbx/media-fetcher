@@ -1,19 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import {
-  ChevronLeft,
-  Ellipsis,
-  ExternalLink,
-  File,
-  FolderOpen,
-  LoaderCircle,
-  Trash2,
-} from "@lucide/vue";
+import { ChevronLeft, Ellipsis, ExternalLink, LoaderCircle } from "@lucide/vue";
 import { DesktopService, type LocalView } from "../mygo";
 import { useActionMenu } from "../composables/useActionMenu";
 import type { GalleryCard } from "../composables/useDownloads";
 import { resolveSourceBrand } from "../utils/fileMetadata";
 import { viewableSource } from "../utils/url";
+import DownloadActionMenu from "../components/download/DownloadActionMenu.vue";
 import BrandIcon from "../components/icons/BrandIcon.vue";
 import LocalMediaPlayer from "../components/viewer/LocalMediaPlayer.vue";
 import LocalImageViewer from "../components/viewer/LocalImageViewer.vue";
@@ -24,12 +17,15 @@ const props = defineProps<{ card: GalleryCard; actionError?: string }>();
 const emit = defineEmits<{ back: []; action: [card: GalleryCard, action: string] }>();
 const back = ref<HTMLButtonElement>();
 const menuButton = ref<HTMLButtonElement | null>(null);
-const menuPanel = ref<HTMLElement | null>(null);
+const menuPanel = ref<InstanceType<typeof DownloadActionMenu> | null>(null);
 const {
   isOpen: menu,
   toggle,
   close,
-} = useActionMenu({ menuRef: menuPanel, triggerRef: menuButton });
+} = useActionMenu({
+  menuRef: computed(() => menuPanel.value?.element ?? null),
+  triggerRef: menuButton,
+});
 const view = ref<LocalView>();
 const error = ref("");
 const imageIndex = ref(0);
@@ -177,26 +173,12 @@ watch(
           aria-label="更多操作"
           :aria-expanded="menu"
           @click="toggle"
+          @contextmenu.prevent="toggle"
         >
           <Ellipsis :size="19" />
         </button>
-        <div v-if="menu" ref="menuPanel" class="viewer-menu">
-          <button type="button" @click="action('file')">
-            <File :size="16" /> 使用系统程序打开
-          </button>
-          <button type="button" @click="action('folder')">
-            <FolderOpen :size="16" /> 打开目录
-          </button>
-          <template v-if="source">
-            <button type="button" @click="action('source')">
-              <ExternalLink :size="16" /> 打开原网页
-            </button>
-            <button type="button" @click="action('copy')">复制原链接</button>
-          </template>
-          <button type="button" class="viewer-danger" @click="action('recycle')">
-            <Trash2 :size="16" /> 删除
-          </button>
-        </div>
+        <DownloadActionMenu v-if="menu" ref="menuPanel" :card="card"
+          :anchor="menuButton" @action="action" />
       </div>
     </header>
     <p v-if="imageActionError || actionError" role="alert" class="viewer-action-error">

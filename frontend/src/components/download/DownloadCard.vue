@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { Image, Play, Music, Ellipsis } from "@lucide/vue";
 import type { GalleryCard } from "../../composables/useDownloads";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
 import { resolveSourceBrand } from "../../utils/fileMetadata";
-import { viewableSource } from "../../utils/url";
 import BrandIcon from "../icons/BrandIcon.vue";
+import DownloadActionMenu from "./DownloadActionMenu.vue";
 import DownloadProgressOverlay from "./DownloadProgressOverlay.vue";
 
 const props = defineProps<{
@@ -20,7 +20,7 @@ const sourceBrand = computed(() => resolveSourceBrand(props.card));
 const rootRef = ref<HTMLElement | null>(null);
 const coverRef = ref<HTMLElement | null>(null);
 const moreBtnRef = ref<HTMLElement | null>(null);
-const menuRef = ref<HTMLElement | null>(null);
+const menuPanel = ref<InstanceType<typeof DownloadActionMenu> | null>(null);
 const coverTriggerRef = computed(() => (props.card.status === "done" ? null : coverRef.value));
 
 const {
@@ -28,17 +28,19 @@ const {
   close: closeMenu,
   toggle: toggleMenu,
 } = useActionMenu({
-  menuRef,
+  menuRef: computed(() => menuPanel.value?.element ?? null),
   triggerRef: moreBtnRef,
   extraTriggerRef: coverTriggerRef,
   contextRootRef: rootRef,
 });
 const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, rootRef);
 const hasCover = computed(() => !!coverSource.value && !imageFailed.value);
+watch(() => props.selecting, (selecting) => { if (selecting) closeMenu(); });
 
 const pick = (action: string) => {
   closeMenu();
-  emit("action", props.card, action);
+  if (action === "cancel") emit("cancel");
+  else emit("action", props.card, action);
 };
 </script>
 
@@ -47,7 +49,7 @@ const pick = (action: string) => {
     ref="rootRef"
     class="tile"
     :data-download-card-id="card.id"
-    @contextmenu.prevent="toggleMenu"
+    @contextmenu.prevent="!selecting && toggleMenu()"
     @keydown.esc="closeMenu"
   >
     <button
@@ -55,7 +57,7 @@ const pick = (action: string) => {
       class="cover"
       :title="card.title"
       :aria-label="card.title || '下载资源'"
-      @click="card.status === 'done' ? pick('view') : toggleMenu()"
+      @click="!selecting && (card.status === 'done' ? pick('view') : toggleMenu())"
     >
       <img v-if="hasCover" :src="coverSource" alt="" @error="imageFailed = true" />
       <span
@@ -109,42 +111,12 @@ const pick = (action: string) => {
     >
       <Ellipsis :size="16" />
     </button>
-    <div v-if="menu" ref="menuRef" class="actions">
-      <template v-if="card.status === 'done'">
-        <button
-          :disabled="card.fileState === 'missing' || card.fileState === 'unavailable'"
-          @click="pick('file')"
-        >
-          打开文件
-        </button>
-        <button @click="pick('folder')">打开目录</button>
-        <button v-if="viewableSource(card.sourceUrl)" @click="pick('source')">打开原网页</button>
-        <button @click="pick('copy')">复制原链接</button>
-      </template>
-      <template v-if="card.status === 'failed' || card.status === 'cancelled'">
-        <button v-if="card.retry" :disabled="busy" @click="pick('retry')">重试</button>
-      </template>
-      <button v-if="['done', 'failed', 'cancelled'].includes(card.status)" @click="pick('recycle')">
-        删除
-      </button>
-      <button
-        v-else
-        :disabled="card.status === 'cancelling'"
-        @click="
-          closeMenu();
-          emit('cancel');
-        "
-      >
-        取消下载
-      </button>
-    </div>
+    <DownloadActionMenu v-if="menu && !selecting" ref="menuPanel" :card="card"
+      :anchor="moreBtnRef ?? coverRef" :busy="busy" @action="pick" />
   </article>
 </template>
 
 <style scoped>
-.recycle {
-  color: var(--danger) !important;
-}
 .file-warning {
   position: absolute;
   bottom: 5px;
@@ -298,33 +270,6 @@ img {
 .more:focus-visible,
 .more[aria-expanded="true"] {
   opacity: 1;
-}
-.actions {
-  position: absolute;
-  z-index: 5;
-  right: 0;
-  top: 30px;
-  display: grid;
-  min-width: 106px;
-  background: var(--card-bg);
-  color: var(--text-main);
-  border: 1px solid var(--border, #dce2e5);
-  border-radius: 8px;
-  padding: 4px;
-  box-shadow: 0 4px 12px var(--shadow-color);
-}
-.actions button {
-  border: 0;
-  background: none;
-  color: inherit;
-  text-align: left;
-  padding: 6px 8px;
-  font-size: 12px;
-  white-space: nowrap;
-  border-radius: 4px;
-}
-.actions button:hover {
-  background: var(--input-bg);
 }
 .fade-leave-active {
   transition: opacity 0.22s ease;

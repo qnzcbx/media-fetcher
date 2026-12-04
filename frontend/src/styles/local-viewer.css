@@ -61,39 +61,10 @@
 .viewer-command:hover:not(:disabled),
 .viewer-command[aria-expanded="true"] { background: var(--hover-bg); color: var(--text-main); }
 .viewer-command:disabled { opacity: .42; cursor: default; }
-.viewer-command:focus-visible,
-.viewer-menu button:focus-visible {
+.viewer-command:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
-.viewer-menu {
-  position: absolute;
-  z-index: 8;
-  inset: calc(100% + 5px) 0 auto auto;
-  min-width: 164px;
-  padding: 4px;
-  display: grid;
-  background: var(--card-bg);
-  color: var(--text-main);
-  border: 1px solid var(--border);
-  box-shadow: 0 8px 24px var(--shadow-color);
-  border-radius: 10px;
-}
-.viewer-menu button {
-  display: inline-flex;
-  align-items: center;
-  text-align: left;
-  gap: 8px;
-  min-height: 34px;
-  padding: 6px 9px;
-  border: 0;
-  border-radius: 6px;
-  color: inherit;
-  background: transparent;
-  cursor: pointer;
-}
-.viewer-menu button:hover { background: var(--hover-bg); }
-.viewer-menu .viewer-danger { color: var(--danger); }
 .viewer-empty {
   flex: 1;
   display: grid;
