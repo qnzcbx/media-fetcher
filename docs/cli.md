@@ -4,7 +4,7 @@ CLI 与桌面端共用七站装配、媒体下载、封装和不可覆盖发布�
 
 Bilibili 和 YouTube 单视频可加上 `-resume` 保留可验证的轨道断点。中断后在相同输出位置重跑同一命令。指定轨道键可以固定已选规格。
 
-LOFTER 专用参数为 `-format txt|md|html|docx|images`、`-save separate|merge` 和 `-works 1,3,5`。参数放在链接前，作品序号从 1 开始，输出保持合集原序。普通图片帖省略格式时下载原图，文章和合集默认导出 Markdown。图片合集按作品分别保存。
+LOFTER 专用参数为 `-format txt|md|docx|epub|images`、`-save separate|merge` 和 `-works 1,3,5`。参数放在链接前，作品序号从 1 开始，输出保持合集原序。普通图片帖省略格式时下载原图，文章和分别保存的合集默认导出 Markdown，合并合集默认导出 EPUB。图片合集按作品分别保存。合并 EPUB 可加 `-resume`，在同一输出位置重跑相同命令时沿用首次选择的作品并复用完整章节。
 
 ```bash
 # 查看版本、运行组件状态与已保存的脱敏账号列表

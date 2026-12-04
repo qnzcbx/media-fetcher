@@ -11,9 +11,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"media-fetcher/core/downloader"
+	"media-fetcher/core/ebook"
 	"media-fetcher/core/extractor"
+	"media-fetcher/core/extractor/lofter"
 )
 
 func syntheticLofterWork(id, title string) *extractor.MediaInfo {
@@ -37,7 +40,7 @@ func syntheticLofterImage(ctx context.Context, id string, item extractor.ImageIt
 }
 
 func TestLofterArchiveFormatsAndLocalAssets(t *testing.T) {
-	for _, format := range []string{"txt", "md", "html", "docx"} {
+	for _, format := range []string{"txt", "md", "docx", "epub"} {
 		t.Run(format, func(t *testing.T) {
 			dir := t.TempDir()
 			var first, second LofterArchiveOutput
@@ -64,6 +67,17 @@ func TestLofterArchiveFormatsAndLocalAssets(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if format == "epub" {
+				book, err := ebook.Open(strings.NewReader(string(got)), int64(len(got)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := book.Chapter(0)
+				if err != nil || book.Title != "测试作品" || !strings.Contains(body, "images/image-1.png") || len(first.Related) != 0 {
+					t.Fatalf("EPUB 输出不完整: %s %v", body, err)
+				}
+				return
+			}
 			if format == "docx" {
 				checkDOCX(t, first.Path)
 				return
@@ -77,7 +91,7 @@ func TestLofterArchiveFormatsAndLocalAssets(t *testing.T) {
 				if strings.Contains(content, "<") || !strings.Contains(content, "\n\n") {
 					t.Fatalf("TXT 输出不正确：%s", content)
 				}
-			case "md", "html":
+			case "md":
 				if len(first.Related) != 1 {
 					t.Fatalf("本地资源数量: %v", first.Related)
 				}
@@ -174,7 +188,7 @@ func TestLofterImageFailureAndCancellationDoNotPublish(t *testing.T) {
 		dir := t.TempDir()
 		ctx, cancel := context.WithCancel(t.Context())
 		var staged string
-		_, err := ArchiveLofter(ctx, nil, syntheticLofterWork("1", "测试"), dir, LofterArchiveOptions{Format: "html"},
+		_, err := ArchiveLofter(ctx, nil, syntheticLofterWork("1", "测试"), dir, LofterArchiveOptions{Format: "epub"},
 			func(_ context.Context, _ string, _ extractor.ImageItem, opts downloader.DownloadOptions) (string, error) {
 				staged = opts.OutputDir
 				if abort {
@@ -226,5 +240,97 @@ func TestLofterSeparatePicturesKeepSuccessfulWorkAndExistingDirectory(t *testing
 	got, err := os.ReadFile(sentinel)
 	if err != nil || string(got) != "user file" {
 		t.Fatalf("已有目录内容有变：%v", err)
+	}
+}
+
+func TestLofterMergedEPUBMarksMissingChapterAndCover(t *testing.T) {
+	rows := []extractor.LofterCollectionItem{{ID: "1", Title: "第一篇", SourceURL: "one"}, {ID: "3", Title: "第三篇", SourceURL: "three"}}
+	c := &extractor.MediaInfo{ID: "collection", Title: "合集", SiteID: "lofter", LofterCollection: &extractor.LofterCollection{
+		Works: rows, Total: 3, CoverURL: "https://fixture.example/cover.jpg",
+	}}
+	f := lofterArchiveFixture{works: map[string]*extractor.MediaInfo{
+		"one": syntheticLofterWork("1", "第一篇"), "three": syntheticLofterWork("3", "第三篇"),
+	}}
+	fetch := func(ctx context.Context, id string, img extractor.ImageItem, opt downloader.DownloadOptions) (string, error) {
+		if id == "epub-cover" {
+			return "", extractor.ErrNetworkFailed
+		}
+		return syntheticLofterImage(ctx, id, img, opt)
+	}
+	var output LofterArchiveOutput
+	result, err := ArchiveLofter(t.Context(), f, c, t.TempDir(), LofterArchiveOptions{Format: "epub", Merge: true, WorkIDs: []string{"1", "2", "3"}}, fetch,
+		func(out LofterArchiveOutput) { output = out }, nil, nil)
+	if !errors.Is(err, extractor.ErrAPIDenied) || result.Succeeded != 2 || result.Failed != 1 || !result.CoverUnavailable ||
+		!strings.Contains(output.Path, "部分") {
+		t.Fatalf("缺失作品或封面未报告: %+v %+v %v", result, output, err)
+	}
+	raw, err := os.ReadFile(output.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := ebook.Open(strings.NewReader(string(raw)), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if book.Cover != "" || book.Outline[0].Title != "第一篇" || book.Outline[2].Title != "第三篇" {
+		t.Fatalf("部分输出顺序或封面错误: %+v", book.Outline)
+	}
+	missing, err := book.Chapter(1)
+	if err != nil || !strings.Contains(missing, "此篇未能导出") {
+		t.Fatalf("未在缺失的位置标明失败: %s %v", missing, err)
+	}
+}
+
+type limitLofterFixture struct {
+	lofterArchiveFixture
+	requests map[string]int
+	limited  bool
+}
+
+func (f *limitLofterFixture) Extract(ctx context.Context, url string, opt extractor.ExtractOptions) (*extractor.MediaInfo, error) {
+	f.requests[url]++
+	if url == "two" && f.limited {
+		return nil, lofter.ErrRateLimited
+	}
+	return f.lofterArchiveFixture.Extract(ctx, url, opt)
+}
+
+func TestLofterMergedEPUBRetainsCacheAfterRateLimit(t *testing.T) {
+	resetCooldown := func() {
+		lofterEPUBRequestGate <- struct{}{}
+		lofterEPUBBlockedUntil = time.Time{}
+		<-lofterEPUBRequestGate
+	}
+	t.Cleanup(resetCooldown)
+	rows := []extractor.LofterCollectionItem{
+		{ID: "1", Title: "第一篇", SourceURL: "one"},
+		{ID: "2", Title: "第二篇", SourceURL: "two"},
+		{ID: "3", Title: "第三篇", SourceURL: "three"},
+	}
+	collection := &extractor.MediaInfo{ID: "c", SiteID: "lofter", Title: "合集", LofterCollection: &extractor.LofterCollection{Works: rows, Total: 3}}
+	ext := &limitLofterFixture{limited: true,
+		lofterArchiveFixture: lofterArchiveFixture{works: map[string]*extractor.MediaInfo{
+			"one": syntheticLofterWork("1", "第一篇"), "two": syntheticLofterWork("2", "第二篇"), "three": syntheticLofterWork("3", "第三篇"),
+		}}, requests: make(map[string]int),
+	}
+	workspace, dir := t.TempDir(), t.TempDir()
+	opt := LofterArchiveOptions{Format: "epub", Merge: true, WorkIDs: []string{"1", "2", "3"}}
+	var outputs int
+	onOutput := func(LofterArchiveOutput) { outputs++ }
+	result, err := ArchiveLofter(downloader.WithWorkspace(t.Context(), workspace), ext, collection, dir, opt, syntheticLofterImage, onOutput, nil, nil)
+	if !errors.Is(err, ErrLofterArchivePending) || result.Succeeded != 1 || result.Pending != 2 || outputs != 0 || ext.requests["three"] != 0 {
+		t.Fatalf("限流后仍获新章或发布半成品: %+v %v %v", result, err, ext.requests)
+	}
+	if release, err := beginLofterEPUBRequest(t.Context()); !errors.Is(err, lofter.ErrRateLimited) {
+		if release != nil {
+			release(nil)
+		}
+		t.Fatalf("并行任务未获得共享退避: %v", err)
+	}
+	resetCooldown()
+	ext.limited = false
+	result, err = ArchiveLofter(downloader.WithWorkspace(t.Context(), workspace), ext, collection, dir, opt, syntheticLofterImage, onOutput, nil, nil)
+	if err != nil || result.Succeeded != 3 || outputs != 1 || ext.requests["one"] != 1 || ext.requests["two"] != 2 || ext.requests["three"] != 1 {
+		t.Fatalf("继续时未复用已完成章节: %+v %v %v", result, err, ext.requests)
 	}
 }

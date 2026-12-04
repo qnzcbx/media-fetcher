@@ -40,11 +40,13 @@ export const formatRate = (bytes: number) =>
   bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MiB/s" : Math.round(bytes / 1024) + " KiB/s";
 
 export const taskTransferText = (progress?: ProgressInfo) => {
-  if (!progress || !progress.bytesPerSecond) return "";
-  const { overallDownloaded, overallTotal, bytesPerSecond, completedItems } = progress;
-  const parts = [formatRate(bytesPerSecond)];
-  if (completedItems > 0) parts.push("已完成 " + completedItems + " 项");
-  if (overallTotal > overallDownloaded) {
+  if (!progress) return "";
+  const { overallDownloaded, overallTotal, bytesPerSecond, completedItems, archiveReady, archiveTotal } = progress;
+  const parts: string[] = [];
+  if (bytesPerSecond > 0) parts.push(formatRate(bytesPerSecond));
+  if (archiveTotal > 0) parts.push(`已收录 ${archiveReady} / ${archiveTotal} 篇`);
+  else if (completedItems > 0) parts.push("已完成 " + completedItems + " 项");
+  if (bytesPerSecond > 0 && overallTotal > overallDownloaded) {
     const seconds = Math.ceil((overallTotal - overallDownloaded) / bytesPerSecond);
     parts.push(seconds < 60 ? "约 " + seconds + " 秒" : "约 " + Math.ceil(seconds / 60) + " 分钟");
   }

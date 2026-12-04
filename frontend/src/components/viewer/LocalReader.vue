@@ -2,11 +2,136 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { PanelLeft, PanelLeftClose, SlidersHorizontal } from "@lucide/vue";
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from "reka-ui";
-import { DesktopService, type LocalDocument } from "../../mygo";
+import { DesktopService, type LocalDocument, type LocalBook } from "../../mygo";
 
-const props = defineProps<{ token: string }>();
+const props = defineProps<{ token: string; epub: boolean }>();
 const emit = defineEmits<{ external: [] }>();
 const work = ref<LocalDocument>();
+const book = ref<LocalBook>();
+const bookChapter = ref(0);
+const bookLoading = ref(false);
+const bookError = ref("");
+const bookProgress = ref(0);
+let bookRequest = 0;
+let positionTimer: ReturnType<typeof setTimeout> | undefined;
+let restoreLayout: ResizeObserver | undefined;
+let readingBlocks: HTMLElement[] = [];
+const linearChapter = computed(() => {
+  const order = book.value?.readingOrder ?? [];
+  let position = 0;
+  while (position + 1 < order.length && order[position + 1] <= bookChapter.value) position++;
+  return position;
+});
+const previousChapter = computed(() => {
+  const order = book.value?.readingOrder;
+  if (!order || bookChapter.value <= order[0]) return undefined;
+  return order[order[linearChapter.value] === bookChapter.value ? linearChapter.value - 1 : linearChapter.value];
+});
+const nextBookChapter = computed(() => book.value?.readingOrder.find((index) => index > bookChapter.value));
+const blockSelector = "h1,h2,h3,h4,h5,h6,p,li,pre,figure,table,hr";
+const positionsKey = "media-fetcher.reader-positions.v1";
+
+type ReadingPosition = { chapter: number; fraction: number; updated: number; block?: number; offset?: number };
+
+function positions(): Record<string, ReadingPosition> {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(positionsKey) ?? "{}");
+    return data && typeof data === "object" && !Array.isArray(data)
+      ? data as Record<string, ReadingPosition> : {};
+  } catch {
+    return {};
+  }
+}
+
+function recordBookPosition(persist = true) {
+  const current = book.value;
+  const scroll = readerScroll.value;
+  if (!current || !scroll || bookLoading.value || !work.value) return;
+  const distance = scroll.scrollHeight - scroll.clientHeight;
+  const fraction = distance > 0 ? Math.max(0, Math.min(1, scroll.scrollTop / distance)) : 0;
+  const awaitingImage = distance <= 0 && Array.from(contents.value?.querySelectorAll("img") ?? []).some((img) => !img.complete);
+  bookProgress.value = Math.round((linearChapter.value + (distance <= 0 && !awaitingImage ? 1 : fraction)) * 100 / current.readingOrder.length);
+  if (!persist) return;
+  try {
+    const position: ReadingPosition = { chapter: bookChapter.value, fraction, updated: Date.now() };
+    if (scroll.scrollTop > 0) {
+      const line = scroll.getBoundingClientRect().top + readingInset;
+      const index = readingBlocks.findIndex((block) => block.getBoundingClientRect().bottom > line);
+      const rect = readingBlocks[index]?.getBoundingClientRect();
+      if (rect?.height) {
+        position.block = index;
+        position.offset = (line - rect.top) / rect.height;
+      }
+    }
+    const entries = positions();
+    entries[current.positionKey] = position;
+    const recent = Object.entries(entries).filter(([, entry]) => Number.isFinite(entry?.updated))
+      .sort((a, b) => b[1].updated - a[1].updated).slice(0, 100);
+    localStorage.setItem(positionsKey, JSON.stringify(Object.fromEntries(recent)));
+  } catch {
+    // 本地存储不可用时仍允许阅读。
+  }
+}
+
+function stopBookRestore() {
+  restoreLayout?.disconnect();
+  restoreLayout = undefined;
+}
+
+async function loadBookChapter(index: number, anchor = "", saved?: ReadingPosition, outlineID = "") {
+  if (!book.value || index < 0 || index >= book.value.chapterCount) return;
+  recordBookPosition();
+  stopBookRestore();
+  clearTimeout(positionTimer);
+  const request = ++bookRequest;
+  const token = props.token;
+  bookLoading.value = true;
+  bookError.value = "";
+  linkError.value = false;
+  try {
+    const doc = work.value && index === bookChapter.value
+      ? work.value : await DesktopService.readLocalBookChapter(token, index);
+    if (request !== bookRequest || token !== props.token) return;
+    work.value = doc;
+    bookChapter.value = index;
+    await nextTick();
+    if (request !== bookRequest || token !== props.token) return;
+    const scroll = readerScroll.value;
+    readingBlocks = Array.from(contents.value?.querySelectorAll<HTMLElement>(blockSelector) ?? []);
+    if (scroll) {
+      const fraction = saved && Number.isFinite(saved.fraction) ? Math.max(0, Math.min(1, saved.fraction)) : 0;
+      scroll.scrollTop = Math.max(0, scroll.scrollHeight - scroll.clientHeight) * fraction;
+      const target = anchor ? contents.value?.querySelector<HTMLElement>("#" + CSS.escape(anchor))
+        : Number.isInteger(saved?.block) ? readingBlocks[saved?.block ?? -1] : undefined;
+      if (target) {
+        const offset = saved && Number.isFinite(saved.offset) ? Math.max(-1, Math.min(1, saved.offset ?? 0)) : 0;
+        const restore = () => {
+          if (request !== bookRequest || token !== props.token) return;
+          const rect = target.getBoundingClientRect();
+          scroll.scrollTop += rect.top + rect.height * offset - scroll.getBoundingClientRect().top - readingInset;
+        };
+        restore();
+        if (contents.value) {
+          restoreLayout = new ResizeObserver(restore);
+          restoreLayout.observe(contents.value);
+        }
+      }
+    }
+    activeChapter.value = outlineID || book.value?.contents.find((item) => item.chapter === index && (!anchor || item.anchor === anchor))?.id
+      || book.value?.contents.find((item) => item.chapter === index)?.id || "";
+    keepChapterVisible();
+  } catch (reason) {
+    if (request !== bookRequest || token !== props.token) return;
+    const message = reason instanceof Error ? reason.message : String(reason || "无法读取此章节");
+    if (work.value) bookError.value = message;
+    else error.value = message;
+  } finally {
+    if (request === bookRequest && token === props.token) {
+      bookLoading.value = false;
+      recordBookPosition();
+    }
+  }
+}
 const error = ref("");
 const linkError = ref(false);
 const contents = ref<HTMLElement>();
@@ -18,7 +143,8 @@ const activeChapter = ref("");
 const font = ref(17);
 const leading = ref(1.8);
 const width = ref(680);
-const chapters = computed(() => (work.value?.sections.length ?? 0) > 1 ? work.value?.sections ?? [] : []);
+const chapters = computed(() => book.value?.contents
+  ?? ((work.value?.sections.length ?? 0) > 1 ? work.value?.sections ?? [] : []));
 let headings: HTMLElement[] = [];
 let scrollFrame = 0;
 let outlineManualUntil = 0;
@@ -28,11 +154,25 @@ const readingInset = 18;
 
 watch(() => props.token, async (token, _, onCleanup) => {
   let current = true;
-  onCleanup(() => { current = false; });
+  onCleanup(() => { current = false; bookRequest++; stopBookRestore(); clearTimeout(positionTimer); });
   error.value = "";
   work.value = undefined;
+  book.value = undefined;
+  bookChapter.value = 0;
+  bookProgress.value = 0;
+  bookError.value = "";
+  bookLoading.value = false;
   outlineOpen.value = false;
   try {
+    if (props.epub) {
+      const metadata = await DesktopService.openLocalBook(token);
+      if (!current) return;
+      book.value = metadata;
+      const saved = positions()[metadata.positionKey];
+      const restored = Number.isInteger(saved?.chapter) && saved.chapter >= 0 && saved.chapter < metadata.chapterCount;
+      await loadBookChapter(restored ? saved.chapter : metadata.readingOrder[0], "", restored ? saved : undefined);
+      return;
+    }
     const doc = await DesktopService.readLocalDocument(token);
     if (current) work.value = doc;
   } catch (reason) {
@@ -41,6 +181,7 @@ watch(() => props.token, async (token, _, onCleanup) => {
 }, { immediate: true });
 
 watch([chapters, contents, readerScroll], ([sections, body, scroll], _, onCleanup) => {
+  if (book.value) return;
   const ids = new Set(sections.map((section) => section.id));
   headings = Array.from(body?.querySelectorAll<HTMLElement>("[id]") ?? []).filter((node) => ids.has(node.id));
   activeChapter.value = headings[0]?.id ?? "";
@@ -52,7 +193,13 @@ watch([chapters, contents, readerScroll], ([sections, body, scroll], _, onCleanu
   onCleanup(() => resize.disconnect());
 }, { flush: "post" });
 
-onBeforeUnmount(() => cancelAnimationFrame(scrollFrame));
+onBeforeUnmount(() => {
+  recordBookPosition();
+  bookRequest++;
+  stopBookRestore();
+  clearTimeout(positionTimer);
+  cancelAnimationFrame(scrollFrame);
+});
 
 function keepChapterVisible() {
   const list = outlineScroll.value;
@@ -83,6 +230,12 @@ function queueChapterSync() {
   if (scrollFrame) return;
   scrollFrame = requestAnimationFrame(() => {
     scrollFrame = 0;
+    if (book.value) {
+      recordBookPosition(false);
+      clearTimeout(positionTimer);
+      positionTimer = setTimeout(recordBookPosition, 200);
+      return;
+    }
     const scroll = readerScroll.value;
     if (!scroll || !headings.length) return;
     if (chapterJump && Math.abs(scroll.scrollTop - chapterJump.top) <= 1) {
@@ -105,6 +258,11 @@ function queueChapterSync() {
 }
 
 function chapter(id: string) {
+  if (book.value) {
+    const item = book.value.contents.find((entry) => entry.id === id);
+    if (item) void loadBookChapter(item.chapter, item.anchor, undefined, id);
+    return;
+  }
   const scroll = readerScroll.value;
   const heading = headings.find((node) => node.id === id);
   if (!scroll || !heading) return;
@@ -127,7 +285,7 @@ function readingAnchor(scroll: HTMLElement) {
       return () => caret.getBoundingClientRect().top - rect.top;
     }
   }
-  const blocks = body.querySelectorAll("h1,h2,h3,h4,h5,h6,p,li,pre,img,hr,tr");
+  const blocks = body.querySelectorAll(blockSelector);
   const block = Array.from(blocks).find((node) => node.getBoundingClientRect().bottom > y);
   if (!block) return;
   const rect = block.getBoundingClientRect();
@@ -166,6 +324,10 @@ async function link(event: MouseEvent) {
   const anchor = event.target.closest("a");
   if (!anchor) return;
   event.preventDefault();
+  if (book.value && anchor.dataset.readerChapter !== undefined) {
+    await loadBookChapter(Number(anchor.dataset.readerChapter), anchor.dataset.readerAnchor);
+    return;
+  }
   const url = anchor.dataset.readerLink;
   if (!url) return;
   linkError.value = false;
@@ -221,17 +383,39 @@ async function link(event: MouseEvent) {
         </ol>
       </nav>
     </aside>
-    <section ref="readerScroll" class="reader-scroll themed-scrollbar" aria-label="作品正文" tabindex="0" @scroll.passive="queueChapterSync">
+    <div class="reader-main">
+    <section ref="readerScroll" class="reader-scroll themed-scrollbar" aria-label="作品正文" tabindex="0"
+      :aria-busy="bookLoading" @scroll.passive="queueChapterSync" @wheel.passive="stopBookRestore"
+      @touchstart.passive="stopBookRestore" @pointerdown="stopBookRestore" @keydown="stopBookRestore"
+      @load.capture="queueChapterSync">
+      <header v-if="book && bookChapter === book.readingOrder[0]" class="reader-book-heading">
+        <img v-if="book.cover" :src="book.cover" alt="" />
+        <div>
+          <h1>{{ book.title }}</h1>
+          <p v-if="book.author">{{ book.author }}</p>
+          <p v-if="book.description">{{ book.description }}</p>
+        </div>
+      </header>
+      <p v-if="bookError" class="viewer-action-error" role="alert">{{ bookError }}</p>
       <p v-if="linkError" class="viewer-action-error" role="alert">无法打开链接</p>
       <!-- HTML 由 Go 白名单清理。图片只有当前文档登记的本地资源。 -->
       <article ref="contents" class="reader-body" :style="{ '--reading-width': width + 'px', fontSize: font + 'px', lineHeight: leading }"
         @click="link" @auxclick.prevent v-html="work.html" />
     </section>
+    <nav v-if="book" class="reader-book-nav" aria-label="电子书阅读进度">
+      <button class="viewer-command" type="button" :disabled="previousChapter === undefined || bookLoading"
+        @click="previousChapter !== undefined && loadBookChapter(previousChapter)">上一章</button>
+      <span>{{ linearChapter + 1 }} / {{ book.readingOrder.length }} · {{ bookProgress }}%</span>
+      <button class="viewer-command" type="button" :disabled="nextBookChapter === undefined || bookLoading"
+        @click="nextBookChapter !== undefined && loadBookChapter(nextBookChapter)">下一章</button>
+    </nav>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .reader-layout { position: relative; display: flex; flex: 1; min-height: 0; }
+.reader-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .reader-scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
 .reader-outline-toggle[aria-expanded="true"] {
   background: var(--selection-soft);
@@ -310,13 +494,36 @@ async function link(event: MouseEvent) {
 .reader-body :deep(h3) { font-size: 1.16em; }
 .reader-body :deep(div > h1:first-child), .reader-body :deep(article > h1:first-child) { margin-top: 0; }
 .reader-body :deep(img) { display: block; max-width: 100%; height: auto; margin: 14px auto; border-radius: 6px; }
-.reader-body :deep(a[data-reader-link]) { color: inherit; text-decoration: underline; text-decoration-color: var(--primary-hover); text-underline-offset: .18em; }
+.reader-body :deep(a[data-reader-link]), .reader-body :deep(a[data-reader-chapter]) { color: inherit; text-decoration: underline; text-decoration-color: var(--primary-hover); text-underline-offset: .18em; }
 .reader-body :deep(blockquote) { border-left: 2px solid var(--border); margin: 1em 0; padding: .15em 0 .15em 1em; color: var(--text-assist); }
 .reader-body :deep(blockquote p:last-child) { margin-bottom: 0; }
 .reader-body :deep(ul), .reader-body :deep(ol) { margin: .7em 0 1.1em; padding-inline-start: 1.5em; }
 .reader-body :deep(hr) { border: 0; border-top: 1px solid var(--border); margin: 1.7em 0; }
 .reader-body :deep(pre) { white-space: pre-wrap; background: var(--input-bg); padding: 10px; border-radius: 7px; }
 .reader-body :deep(figure) { margin: 1em 0; }
+.reader-book-heading {
+  max-width: 680px;
+  margin: 28px auto 0;
+  padding: 0 24px;
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+.reader-book-heading img { width: min(22vw, 112px); max-height: 160px; object-fit: contain; }
+.reader-book-heading h1 { margin: 0; font-size: 1.45rem; }
+.reader-book-heading p { color: var(--text-assist); overflow-wrap: anywhere; }
+.reader-book-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 7px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--text-assist);
+  font-size: 13px;
+}
+.reader-body :deep(table) { display: block; overflow-x: auto; border-collapse: collapse; }
+.reader-body :deep(th), .reader-body :deep(td) { border: 1px solid var(--border); padding: 4px 8px; }
 .reader-body :deep(figcaption) { color: var(--text-assist); font-size: .9em; text-align: center; }
 </style>
 

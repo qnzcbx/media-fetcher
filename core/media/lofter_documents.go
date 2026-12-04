@@ -14,15 +14,24 @@ import (
 	"golang.org/x/net/html/atom"
 
 	"media-fetcher/core/downloader"
+	"media-fetcher/core/ebook"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/lofter"
 )
 
 type lofterDocument struct {
-	root   *html.Node
-	work   string
-	format string
-	images []string
+	epubChapters     []ebook.Chapter
+	scope            string
+	skipCoverNetwork bool
+	referencePrefix  string
+	epubImages       []ebook.Image
+	root             *html.Node
+	work             string
+	format           string
+	images           []string
+	partial          bool
+	coverUnavailable bool
+	coverFile        string
 }
 
 func newLofterDocument(work, format, title string) *lofterDocument {
@@ -56,13 +65,14 @@ func (d *lofterDocument) add(ctx context.Context, number int, work *extractor.Me
 	}
 	paths := make(map[int]string)
 	var assets []string
+	var pictures []ebook.Image
 	if d.format != "txt" {
 		for _, item := range work.Images {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			dir := filepath.Join(d.work, "assets")
-			if err := os.MkdirAll(dir, 0700); err != nil {
+			dir, err := downloader.WorkSubdirectory(d.work, "assets")
+			if err != nil {
 				return err
 			}
 			part, err := fetch(ctx, fmt.Sprintf("%03d", number), item, downloader.DownloadOptions{OutputDir: dir})
@@ -70,6 +80,14 @@ func (d *lofterDocument) add(ctx context.Context, number int, work *extractor.Me
 				return fmt.Errorf("图片 %d：%w", item.Index, err)
 			}
 			rel := "assets/" + filepath.Base(part)
+			if d.format == "epub" {
+				rel = "assets/" + d.referencePrefix + filepath.Base(part)
+				picture, err := epubImage(part, rel)
+				if err != nil {
+					return fmt.Errorf("图片 %d：%w", item.Index, err)
+				}
+				pictures = append(pictures, picture)
+			}
 			paths[item.Index] = rel
 			assets = append(assets, rel)
 		}
@@ -101,6 +119,10 @@ func (d *lofterDocument) add(ctx context.Context, number int, work *extractor.Me
 	}
 	d.root.AppendChild(section)
 	d.images = append(d.images, assets...)
+	if d.format == "epub" {
+		d.epubChapters = append(d.epubChapters, ebook.Chapter{ID: work.ID, Title: work.Title, Body: section})
+	}
+	d.epubImages = append(d.epubImages, pictures...)
 	return nil
 }
 
@@ -108,6 +130,9 @@ func (d *lofterDocument) missing(title, reason string) {
 	section := makeNode("article", atom.Article, "")
 	section.AppendChild(makeNode("h2", atom.H2, title))
 	section.AppendChild(makeNode("p", atom.P, "此篇未能导出："+reason))
+	if d.format == "epub" {
+		d.epubChapters = append(d.epubChapters, ebook.Chapter{Title: title, Unavailable: true, Body: section})
+	}
 	d.root.AppendChild(section)
 }
 
@@ -119,7 +144,7 @@ func makeNode(tag string, a atom.Atom, text string) *html.Node {
 	return n
 }
 
-func (d *lofterDocument) write(ctx context.Context, name string) (string, error) {
+func (d *lofterDocument) write(ctx context.Context, name string, work *extractor.MediaInfo, fetch LofterImageDownload) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -133,24 +158,8 @@ func (d *lofterDocument) write(ctx context.Context, name string) (string, error)
 			return "", err
 		}
 		return file, os.WriteFile(file, contents, 0600)
-	case "html":
-		out, err := os.Create(file)
-		if err != nil {
-			return "", err
-		}
-		const header = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' file:"><title>LOFTER 作品归档</title><style>body{max-width:46rem;margin:2rem auto;padding:0 1rem;font:16px/1.8 system-ui,sans-serif} img{max-width:100%;height:auto} article+article{border-top:1px solid #aaa;margin-top:2rem;padding-top:1rem} blockquote{border-inline-start:3px solid #aaa;padding-inline-start:1rem}</style><body>`
-		_, err = out.WriteString(header)
-		if err == nil {
-			err = html.Render(out, d.root)
-		}
-		if err == nil {
-			_, err = out.WriteString("</body></html>")
-		}
-		closeErr := out.Close()
-		if err != nil {
-			return "", err
-		}
-		return file, closeErr
+	case "epub":
+		return file, d.writeEPUB(ctx, file, work, fetch)
 	case "docx":
 		return file, d.writeDOCX(ctx, file)
 	default:

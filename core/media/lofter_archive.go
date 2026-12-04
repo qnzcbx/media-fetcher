@@ -6,15 +6,20 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"media-fetcher/core/downloader"
+	"media-fetcher/core/ebook"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/pkg/fsutil"
 )
+
+// ErrLofterArchivePending 保留可重试任务已校验的章节及原选章。
+var ErrLofterArchivePending = errors.New("归档暂缓，继续时复用已完成章节")
 
 type LofterArchiveOptions struct {
 	Format    string
@@ -25,7 +30,7 @@ type LofterArchiveOptions struct {
 
 func ValidateLofterArchive(opt LofterArchiveOptions) error {
 	switch opt.Format {
-	case "txt", "md", "html", "docx":
+	case "txt", "md", "docx", "epub":
 	case "images":
 		if opt.Merge {
 			return errors.New("图片下载只支持分别保存")
@@ -46,17 +51,24 @@ func ValidateLofterArchive(opt LofterArchiveOptions) error {
 	return nil
 }
 
+type LofterArchiveProgress struct {
+	ItemID       string
+	Ready, Total int
+	Publishing   bool
+}
+
 type LofterArchiveOutput struct {
-	Media   *extractor.MediaInfo
-	ItemID  string
-	Path    string
-	Related []string // 同一目录内的相对资源路径。
+	Media         *extractor.MediaInfo
+	ItemID        string
+	Path          string
+	Related       []string // 同一目录内的相对资源路径。
+	EmbeddedCover string   // 回调期间可读的已打包临时封面。
 }
 
 // ArchiveLofter 按平台次序解析所选作品，两个入口仅接收进度和已发布文件。
 // onUnpublished 的错误为空时表示该作品已确认无图，无需发布。
 func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extractor.MediaInfo, dir string, opt LofterArchiveOptions,
-	fetch LofterImageDownload, onOutput func(LofterArchiveOutput), onUnpublished func(string, error), onProgress func(string)) (BatchResult, error) {
+	fetch LofterImageDownload, onOutput func(LofterArchiveOutput), onUnpublished func(string, error), onProgress func(LofterArchiveProgress)) (BatchResult, error) {
 	if err := ValidateLofterArchive(opt); err != nil {
 		return BatchResult{}, err
 	}
@@ -72,7 +84,7 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 			return BatchResult{Succeeded: 1}, nil
 		}
 		if onProgress != nil {
-			onProgress("document")
+			onProgress(LofterArchiveProgress{ItemID: "document", Publishing: true})
 		}
 		out, err := archiveWork(ctx, parsed, dir, archiveName(parsed.Title), opt.Format, fetch)
 		result := BatchResult{}
@@ -104,17 +116,35 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 			selected = append(selected, orderedWork{item, i + 1})
 		}
 	}
-	// 解析期间消失的作品计为失败，不用其他篇目顶替。
-	for _, id := range opt.WorkIDs {
-		found := false
-		for _, row := range selected {
-			if row.item.ID == id {
-				found = true
-				break
-			}
+	if opt.Merge && opt.Format == "epub" && len(opt.WorkIDs) > 0 && downloader.PersistentWorkspace(ctx) {
+		// 桌面入队及 CLI 开始时已按原目录保存所选 ID。恢复时沿用顺序和范围。
+		byID := make(map[string]orderedWork, len(selected))
+		for _, entry := range selected {
+			byID[entry.item.ID] = entry
 		}
-		if !found {
-			selected = append(selected, orderedWork{extractor.LofterCollectionItem{ID: id, Title: "作品 " + id, Unavailable: true}, 0})
+		selected = selected[:0]
+		for _, id := range opt.WorkIDs {
+			entry, exists := byID[id]
+			if !exists {
+				entry = orderedWork{item: extractor.LofterCollectionItem{ID: id, Title: "作品 " + id, Unavailable: true}}
+			}
+			selected = append(selected, entry)
+		}
+	} else {
+		// 已消失的作品仍以入队时的顺序定位到下一篇仍存在的作品之前。
+		for i, id := range opt.WorkIDs {
+			if slices.ContainsFunc(selected, func(row orderedWork) bool { return row.item.ID == id }) {
+				continue
+			}
+			insert := len(selected)
+			for _, next := range opt.WorkIDs[i+1:] {
+				index := slices.IndexFunc(selected, func(row orderedWork) bool { return row.item.ID == next })
+				if index >= 0 {
+					insert = index
+					break
+				}
+			}
+			selected = slices.Insert(selected, insert, orderedWork{item: extractor.LofterCollectionItem{ID: id, Title: "作品 " + id, Unavailable: true}})
 		}
 	}
 	if len(selected) == 0 {
@@ -135,6 +165,9 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 		}
 		defer os.RemoveAll(work)
 		merged = newLofterDocument(work, opt.Format, parsed.Title)
+		if opt.Format == "epub" && len(opt.WorkIDs) > 0 && len(selected) < parsed.LofterCollection.Total {
+			merged.scope = fmt.Sprintf("按选择收录 %d / %d 篇作品。", len(selected), parsed.LofterCollection.Total)
+		}
 	}
 
 	collectionDir := ""
@@ -143,6 +176,12 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 		collectionDir = path
 		return path, err
 	})
+	ready := 0
+	var sitePause error
+	pendingChapters := 0
+	if opt.Merge && onProgress != nil {
+		onProgress(LofterArchiveProgress{ItemID: "document", Total: len(selected)})
+	}
 	var withoutImages atomic.Int32
 	workers := 1
 	if downloader.PersistentWorkspace(ctx) && !opt.Merge {
@@ -159,14 +198,21 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 		if opt.Published[item.ID] {
 			return nil
 		}
-		eventID := item.ID
-		if opt.Merge {
-			eventID = "document"
-		}
-		if onProgress != nil {
-			onProgress(eventID)
+		if !opt.Merge && onProgress != nil {
+			onProgress(LofterArchiveProgress{ItemID: item.ID, Publishing: true})
 		}
 		archiveErr := func() error {
+			if opt.Merge && opt.Format == "epub" {
+				err := mergeEPUBChapter(ctx, merged, ext, parsed, item, entry.position, fetch, sitePause)
+				if lofterEPUBTemporary(err) {
+					pendingChapters++
+				}
+				if lofterEPUBBackoff(err) {
+					sitePause = err
+					merged.skipCoverNetwork = true
+				}
+				return err
+			}
 			work, err := loadLofterCollectionWork(ctx, ext, item, parsed.UsedAccountID)
 			if err != nil {
 				return err
@@ -200,6 +246,12 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 			onOutput(out)
 			return nil
 		}()
+		if opt.Merge && archiveErr == nil {
+			ready++
+			if onProgress != nil {
+				onProgress(LofterArchiveProgress{ItemID: "document", Ready: ready, Total: len(selected)})
+			}
+		}
 		if archiveErr != nil && ctx.Err() == nil {
 			if opt.Merge {
 				merged.missing(item.Title, archiveReason(archiveErr))
@@ -210,14 +262,26 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 		return archiveErr
 	})
 	result.Succeeded -= int(withoutImages.Load())
+	if pendingChapters > 0 && ctx.Err() == nil && downloader.PersistentWorkspace(ctx) {
+		result.Failed -= pendingChapters
+		result.Pending += pendingChapters
+		return result, errors.Join(ErrLofterArchivePending, err)
+	}
 	if !opt.Merge || ctx.Err() != nil || result.Succeeded == 0 {
 		return result, err
 	}
 	name := archiveName(parsed.Title)
+	if merged.scope != "" {
+		name += "（选集）"
+	}
 	if result.Failed > 0 {
 		name += "（部分）"
+		merged.partial = true
 	}
-	out, writeErr := writeArchive(ctx, merged, parsed, dir, name)
+	if onProgress != nil {
+		onProgress(LofterArchiveProgress{ItemID: "document", Ready: result.Succeeded, Total: len(selected), Publishing: true})
+	}
+	out, writeErr := writeArchive(ctx, merged, parsed, dir, name, fetch)
 	if writeErr != nil {
 		if ctx.Err() != nil {
 			result.Pending += result.Succeeded
@@ -228,6 +292,7 @@ func ArchiveLofter(ctx context.Context, ext extractor.Extractor, parsed *extract
 		return result, writeErr
 	}
 	out.ItemID = "document"
+	result.CoverUnavailable = merged.coverUnavailable
 	onOutput(out)
 	return result, err
 }
@@ -279,16 +344,21 @@ func archiveWork(ctx context.Context, work *extractor.MediaInfo, dir, name, form
 	if err := doc.add(ctx, 1, work, fetch); err != nil {
 		return LofterArchiveOutput{}, err
 	}
-	return writeArchive(ctx, doc, work, dir, name)
+	return writeArchive(ctx, doc, work, dir, name, fetch)
 }
 
-func writeArchive(ctx context.Context, d *lofterDocument, work *extractor.MediaInfo, dir, name string) (LofterArchiveOutput, error) {
-	file, err := d.write(ctx, name)
+func writeArchive(ctx context.Context, d *lofterDocument, work *extractor.MediaInfo, dir, name string, fetch LofterImageDownload) (LofterArchiveOutput, error) {
+	file, err := d.write(ctx, name, work, fetch)
 	if err != nil {
 		return LofterArchiveOutput{}, fmt.Errorf("%w: %w", downloader.ErrOutputFailed, err)
 	}
-	out := LofterArchiveOutput{Media: work}
-	if len(d.images) > 0 && (d.format == "html" || d.format == "md") {
+	out := LofterArchiveOutput{Media: work, EmbeddedCover: d.coverFile}
+	if d.format == "epub" {
+		if err = checkExportedEPUB(file); err != nil {
+			return out, fmt.Errorf("%w: %w", downloader.ErrOutputFailed, err)
+		}
+	}
+	if len(d.images) > 0 && d.format == "md" {
 		out.Path, out.Related, err = publishBundle(ctx, d.work, dir, name, filepath.Base(file), d.images)
 	} else {
 		out.Path, err = fsutil.PublishUnique(ctx, file, filepath.Join(dir, filepath.Base(file)))
@@ -365,4 +435,18 @@ func publishBundle(ctx context.Context, work, dir, name, main string, related []
 	}
 	ok = true
 	return filepath.Join(bundle, main), related, nil
+}
+
+func checkExportedEPUB(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	_, err = ebook.Open(f, info.Size())
+	return err
 }

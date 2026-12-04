@@ -3,6 +3,7 @@ package lofter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -213,7 +214,17 @@ func fetchAPI(ctx context.Context, client *http.Client, endpoint string, form ur
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return apiStatus(resp.StatusCode)
+		err := apiStatus(resp.StatusCode)
+		if errors.Is(err, ErrRateLimited) {
+			retryAt, _ := http.ParseTime(resp.Header.Get("Retry-After"))
+			if seconds, parseErr := strconv.ParseInt(resp.Header.Get("Retry-After"), 10, 32); parseErr == nil && seconds >= 0 {
+				retryAt = time.Now().Add(time.Duration(seconds) * time.Second)
+			}
+			if !retryAt.IsZero() {
+				return errors.Join(err, &RateLimitError{RetryAt: retryAt})
+			}
+		}
+		return err
 	}
 	const limit = 8 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
@@ -238,9 +249,18 @@ func fetchAPI(ctx context.Context, client *http.Client, endpoint string, form ur
 	return nil
 }
 
+var ErrRateLimited = errors.New("LOFTER 要求降低访问频率或稍后再试")
+
+type RateLimitError struct{ RetryAt time.Time }
+
+func (*RateLimitError) Error() string { return ErrRateLimited.Error() }
+
 func apiStatus(status int) error {
+	if status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable {
+		return fmt.Errorf("%w: %w（状态 %d）", extractor.ErrNetworkFailed, ErrRateLimited, status)
+	}
 	cause := extractor.ErrAPIDenied
-	if status >= 500 && status <= 599 || status == http.StatusTooManyRequests {
+	if status >= 500 && status <= 599 {
 		cause = extractor.ErrNetworkFailed
 	} else if status == http.StatusGone {
 		cause = extractor.ErrResourceExpired

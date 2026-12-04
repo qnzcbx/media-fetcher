@@ -308,7 +308,7 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	ctx = downloader.NewBudget(0).Task(ctx, downloader.MaxTaskConnections, true, 0)
 	fs := flag.NewFlagSet("download", flag.ContinueOnError)
 	outputDir := fs.String("output", ".", "输出目录")
-	resume := fs.Bool("resume", false, "保留单视频轨道断点，使用同一命令继续")
+	resume := fs.Bool("resume", false, "保留单视频轨道断点或合并 EPUB 章节，使用同一命令继续")
 	accountID := fs.String("account", "", "指定登录账号ID")
 	mediaIndex := fs.Int("media", 0, "多媒体帖子列表序号（从 1 开始）")
 	videoIdx := fs.Int("video", -1, "选择视频流序号")
@@ -318,7 +318,7 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	audioFormat := fs.String("audio-format", "original", "音频输出 original/m4a/mp3")
 	audioOnly := fs.Bool("audio-only", false, "仅下载音频")
 	videoOnly := fs.Bool("video-only", false, "仅下载视频")
-	documentFormat := fs.String("format", "", "LOFTER 导出格式 txt/md/html/docx，或 images")
+	documentFormat := fs.String("format", "", "LOFTER 导出格式 txt/md/docx/epub，或 images")
 	saveMode := fs.String("save", "separate", "LOFTER 合集保存方式 separate/merge")
 	works := fs.String("works", "", "LOFTER 合集作品序号，从 1 开始并用逗号分隔")
 	requireAuth := fs.Bool("require-auth", false, "必须使用登录账号")
@@ -350,8 +350,9 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	}
 
 	if *resume {
-		if ext.SiteID() != "bilibili" && ext.SiteID() != "youtube" {
-			return errors.New("CLI 跨进程续传适用于 Bilibili 与 YouTube 单视频轨道")
+		mergedEPUB := ext.SiteID() == lofter.SiteID && *saveMode == "merge" && (*documentFormat == "" || *documentFormat == "epub")
+		if !mergedEPUB && ext.SiteID() != "bilibili" && ext.SiteID() != "youtube" {
+			return errors.New("CLI 恢复适用于 Bilibili、YouTube 单视频轨道及 LOFTER 合并 EPUB")
 		}
 		out, err := filepath.Abs(*outputDir)
 		if err != nil {
@@ -393,6 +394,9 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		}
 		if *documentFormat == "" && (media.LofterCollection != nil || media.Type == extractor.MediaTypeDocument) {
 			*documentFormat = "md"
+			if media.LofterCollection != nil && *saveMode == "merge" {
+				*documentFormat = "epub"
+			}
 		}
 		if *documentFormat == "images" && media.LofterCollection == nil {
 			*documentFormat = ""

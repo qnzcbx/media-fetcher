@@ -66,7 +66,7 @@ const pick = (action: string) => {
         aria-hidden="true"
       >
         <span class="article-title">{{ card.title }}</span>
-        <span v-if="!hasCover && card.format" class="article-format">
+        <span v-if="card.format && (!hasCover || card.format === 'epub')" class="article-format">
           {{ card.format.toUpperCase() }}
         </span>
       </span>
@@ -176,6 +176,7 @@ img {
 .article-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   line-clamp: 3;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -194,7 +195,9 @@ img {
   color: white;
   background: linear-gradient(to top, rgb(19 21 26 / 82%), transparent);
 }
+.article-caption--image .article-format { color: inherit; }
 .article-caption--image .article-title {
+  -webkit-line-clamp: 2;
   line-clamp: 2;
 }
 .cover:has(.file-warning) .article-caption--image {

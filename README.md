@@ -17,7 +17,7 @@ MFetch 是一款多平台媒体下载与本地资源管理工具，支持视频�
 - 粘贴链接或分享文案，解析并下载七个平台的媒体资源。
 - 按可用规格选择画质、编码与音轨，支持单独提取视频或音频，以及无损封装。
 - 多任务排队与并发下载，支持暂停、继续、断点续传和可选限速。
-- 归档 LOFTER 单篇文章和合集，导出 TXT、Markdown、HTML 或 DOCX。
+- 归档 LOFTER 单篇文章和合集，导出 TXT、Markdown、DOCX 或 EPUB。合并 EPUB 支持章节级恢复，本地阅读器保存阅读位置。
 - 在应用内播放已下载的视频和音频、查看图片与动图、阅读已归档文档。
 - 管理下载历史和本地文件，支持浅色、深色与跟随系统主题。
 
@@ -58,10 +58,10 @@ go run ./cmd/media-fetcher-cli extract "https://www.youtube.com/watch?v=jNQXAC9I
 
 - [CLI 参数与使用示例](docs/cli.md)
 - [本地开发、构建与运行组件](docs/development.md)
+- [电子书验证记录](docs/ebook-validation.md)
 
 ## Roadmap
 
-- EPUB 电子书归档与阅读。
 - 运行组件管理与更新。
 - HLS 和 DASH Manifest 下载。
 - 浏览器辅助解析。

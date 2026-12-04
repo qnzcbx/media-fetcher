@@ -2,7 +2,9 @@ package desktop
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,7 +15,7 @@ import (
 )
 
 func (s *DesktopService) doLofterArchive(ctx context.Context, params DownloadParams, ext extractor.Extractor) error {
-	info, err := ext.Extract(ctx, params.URL, extractor.ExtractOptions{AccountID: params.AccountID, RequireAuth: params.AccountID != ""})
+	info, err := media.ResolveLofterArchive(ctx, ext, params.URL, extractor.ExtractOptions{AccountID: params.AccountID, RequireAuth: params.AccountID != ""}, *params.LofterArchive)
 	if err != nil {
 		return err
 	}
@@ -55,8 +57,24 @@ func (s *DesktopService) doLofterArchive(ctx context.Context, params DownloadPar
 		if kind == "document" {
 			recordParams.CoverPreview = ""
 			coverURL := collectionCoverURL
-			if coverURL == "" && out.Media.LofterWork != nil {
+			if opt.Format != "epub" && coverURL == "" && out.Media.LofterWork != nil {
 				coverURL = out.Media.LofterWork.CollectionCoverURL
+			}
+			if opt.Format == "epub" {
+				coverURL = ""
+				if out.EmbeddedCover != "" && params.TaskID != "" {
+					recordParams.cover = func() string {
+						data, err := os.ReadFile(out.EmbeddedCover)
+						if err != nil {
+							return ""
+						}
+						thumbnail, err := makeThumbnail(data)
+						if err != nil {
+							return ""
+						}
+						return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(thumbnail)
+					}
+				}
 			}
 			if coverURL != "" && params.TaskID != "" {
 				recordParams.cover = func() string {
@@ -82,8 +100,12 @@ func (s *DesktopService) doLofterArchive(ctx context.Context, params DownloadPar
 		} else {
 			s.emitItemError(params.TaskID, id, err)
 		}
-	}, func(id string) {
-		s.emitDownload(params.TaskID, id, ProgressInfo{Stage: "publishing"})
+	}, func(progress media.LofterArchiveProgress) {
+		stage := "archiving"
+		if progress.Publishing {
+			stage = "publishing"
+		}
+		s.emitDownload(params.TaskID, progress.ItemID, ProgressInfo{Stage: stage, ArchiveReady: progress.Ready, ArchiveTotal: progress.Total})
 	})
 	result.HistoryWarnings = int(warnings.Load())
 	if params.result != nil && (err == nil || result.Succeeded+result.Failed+result.Pending > 0) {

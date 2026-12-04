@@ -59,6 +59,10 @@ func classifyMediaError(err error) mediaError {
 // taskProgress 以文件交付计数为准，历史写入故障单列为警告。
 func taskProgress(ctx context.Context, result media.BatchResult, err error) ProgressInfo {
 	event := ProgressInfo{Stage: "finished", Result: &result}
+	const coverWarning = "合集封面不可用，已保存正文。"
+	if result.CoverUnavailable {
+		event.Message = coverWarning
+	}
 	if ctx.Err() != nil {
 		event.Stage, event.ErrorCode = "cancelled", "cancelled"
 		return event
@@ -74,6 +78,9 @@ func taskProgress(ctx context.Context, result media.BatchResult, err error) Prog
 	if result.Succeeded > 0 {
 		event.Stage = "partial"
 		event.Message = fmt.Sprintf("已下载 %d 项，%d 项失败。", result.Succeeded, result.Failed)
+		if result.CoverUnavailable {
+			event.Message += coverWarning
+		}
 		if result.HistoryWarnings > 0 {
 			event.Message += fmt.Sprintf("其中 %d 项历史记录保存失败。", result.HistoryWarnings)
 		}

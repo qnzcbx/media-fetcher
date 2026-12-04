@@ -20,8 +20,10 @@ func TestLofterCollectionChecksOnlyUnknownAndKeepsOrder(t *testing.T) {
 		{ID: "private", SourceURL: "private", Unavailable: true},
 	}
 	withImage := syntheticLofterWork("picture", "图文")
+	withImage.UsedAccountID = "account"
 	withImage.Images = append(withImage.Images, extractor.ImageItem{Index: 2})
 	text := syntheticLofterWork("text", "纯文字")
+	text.UsedAccountID = "account"
 	text.Images = nil
 	f := &countingLofterFixture{lofterArchiveFixture: lofterArchiveFixture{works: map[string]*extractor.MediaInfo{
 		"picture": withImage, "text": text, "changed": withImage,

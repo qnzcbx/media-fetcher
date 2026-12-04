@@ -194,6 +194,7 @@ watch(
     <LocalReader
       v-else-if="view.kind === 'document'"
       :token="view.token"
+      :epub="view.book"
       @external="action('file')"
     />
     <LocalImageViewer

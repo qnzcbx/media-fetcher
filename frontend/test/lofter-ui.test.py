@@ -38,7 +38,7 @@ const b = {...x,id:"history-bili",siteId:"bilibili",kind:"audio",title:"Bilibili
 const d = {...x,id:"history-doc",siteId:"lofter",kind:"document",title:"归档文档",sourceUrl:post(2),thumbnail:"",finalPath:"C:/fixture/归档文档.docx",format:"docx"};
 const articleCover = {...d,id:"history-cover",title:"沿海手记——一篇用来核对下载卡片多行省略效果的很长中文文章标题，继续沿着海岸线寻找远处的灯塔与小路",thumbnail:"cover.jpg",finalPath:"C:/fixture/沿海手记第一篇.md",format:"md"};
 const articleSibling = {...articleCover,id:"history-sibling",title:"沿海手记第二篇",finalPath:"C:/fixture/沿海手记第二篇.html",format:"html"};
-const articleMerge = {...articleCover,id:"history-merge",title:"沿海手记合集",finalPath:"C:/fixture/沿海手记合集.docx",format:"docx"};
+const articleMerge = {...articleCover,id:"history-merge",title:"沿海手记合集",finalPath:"C:/fixture/沿海手记合集.epub",format:"epub"};
 const articleBroken = {...articleCover,id:"history-broken",title:"封面不可用的文章",thumbnail:"broken.jpg",finalPath:"C:/fixture/封面不可用的文章.txt",format:"txt"};
 const video = {id:80,quality_label:"1080P",codec:"avc1",container:"mp4",width:1920,height:1080,bandwidth:1000};
 const audio = {id:30280,quality:"192Kbps",codec:"mp4a.40.2",container:"m4a",bandwidth:192000};
@@ -54,6 +54,20 @@ export const DesktopService = {
     return sampleCover;
   },
   getDownloadFileStates: async () => [],
+  openLocalView: async id => ({token: "fixture-book", kind: "document", book: id === "history-merge", index: 0, urls: []}),
+  closeLocalView: async token => { window.closedReader = token; },
+  openLocalBook: async () => ({
+    title: "沿海手记合集", author: "林海", cover: sampleCover, chapterCount:310, positionKey: "fixture-content",
+    readingOrder: Array.from({length:310}, (_, index) => index),
+    contents: Array.from({length:310}, (_, chapter) => ({chapter, id:String(chapter), anchor:"",
+      level:1, title:`第 ${chapter+1} 篇`})),
+  }),
+  readLocalBookChapter: async (token, chapter) => {
+    (window.bookReads ??= []).push(chapter);
+    return { sections:[], html: `<h2>当前正文 ${chapter+1}</h2>
+      <a href="#" data-reader-chapter="2" data-reader-anchor="epub-spot">跳到第三篇</a>
+      <p id="epub-spot">章节锚点</p>${'<p>灯火沿河一盏盏亮起来。</p>'.repeat(90)}` };
+  },
   fetchPreviewBase64: async (url, site) => site === "bilibili" ? biliCover : sampleCover,
   clearExtractSnapshot: async () => {},
   validateDownloadDirectory: async () => "C:/fixture",
@@ -207,6 +221,7 @@ with sync_playwright() as playwright:
     expect(collection_dialog.get_by_role("button", name="导出作品（1）")).to_be_in_viewport()
     collection_dialog.get_by_role("button", name="导出作品（1）").click()
     page.wait_for_function("window.lastDownload?.LofterArchive?.Merge")
+    assert page.evaluate("window.lastDownload.LofterArchive.Format") == "epub"
     assert page.evaluate("window.lastDownload.LofterArchive.WorkIDs") == ["11"]
     assert page.evaluate("window.lastDownload.Mode") == "archive"
 
@@ -233,7 +248,8 @@ with sync_playwright() as playwright:
     expect(drawer.locator("[data-download-card-id]")).to_have_count(5)
     expect(drawer.locator("[data-download-card-id='history-doc']")).to_be_visible()
     expect(drawer.locator("[data-download-card-id='history-sibling'] .article-caption--image")).to_have_text("沿海手记第二篇")
-    expect(drawer.locator("[data-download-card-id='history-merge'] .article-caption--image")).to_have_text("沿海手记合集")
+    expect(drawer.locator("[data-download-card-id='history-merge'] .article-title")).to_have_text("沿海手记合集")
+    expect(drawer.locator("[data-download-card-id='history-merge'] .article-format")).to_have_text("EPUB")
     expect(drawer.locator("[data-download-card-id='history-broken'] .article-format")).to_have_text("TXT")
     expect(drawer.locator("[data-download-card-id='history-broken'] img")).to_have_count(0)
     shot(page, "10-article-history-drawer.png")
@@ -247,6 +263,33 @@ with sync_playwright() as playwright:
     expect(page.locator("[data-record-id='history-doc'] .cover .placeholder")).to_be_visible()
     expect(page.locator(".list-container .article-title")).to_have_count(0)
     shot(page, "11-article-history-list.png")
+    book_row = page.locator("[data-record-id='history-merge']")
+    book_row.click()
+    expect(page.get_by_role("heading", name="当前正文 1", exact=True)).to_be_visible()
+    assert page.evaluate("window.bookReads") == [0]
+    page.get_by_role("button", name="下一章").click()
+    expect(page.get_by_role("heading", name="当前正文 2", exact=True)).to_be_visible()
+    page.get_by_role("link", name="跳到第三篇").click()
+    expect(page.get_by_text("章节锚点")).to_be_visible()
+    assert page.evaluate("window.bookReads") == [0, 1, 2]
+    page.get_by_role("button", name="目录", exact=True).click()
+    page.get_by_role("button", name="第 300 篇", exact=True).click()
+    expect(page.get_by_role("heading", name="当前正文 300", exact=True)).to_be_visible()
+    page.locator("html").evaluate("el => el.dataset.theme = 'dark'")
+    expect(page.locator(".reader-body")).to_have_css("color", "rgb(232, 236, 239)")
+    shot(page, "12-ebook-dark.png")
+    scroll = page.get_by_role("region", name="作品正文")
+    scroll.evaluate("el => { el.scrollTop = 940; }")
+    page.wait_for_function("JSON.parse(localStorage['media-fetcher.reader-positions.v1'])['fixture-content'].block > 5")
+    page.get_by_role("button", name="返回", exact=True).click()
+    expect(book_row).to_be_visible()
+    assert page.evaluate("window.closedReader") == "fixture-book"
+    book_row.click()
+    expect(page.get_by_role("heading", name="当前正文 300", exact=True)).to_be_visible()
+    assert scroll.evaluate("el => el.scrollTop > 700")
+    page.locator("html").evaluate("el => el.dataset.theme = 'light'")
+    expect(page.locator(".reader-body")).to_have_css("color", "rgb(32, 36, 39)")
+    shot(page, "13-ebook-light.png")
     assert not failures, failures
     browser.close()
 

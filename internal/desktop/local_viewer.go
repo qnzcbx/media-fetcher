@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"media-fetcher/core/ebook"
 )
 
 const viewerScheme = "mfetchmedia"
@@ -29,23 +30,28 @@ type LocalView struct {
 	Kind  string   `json:"kind"`
 	URLs  []string `json:"urls"`
 	Index int      `json:"index"`
+	Book  bool     `json:"book"`
 }
 
 type localAsset struct {
-	recordID string
-	filePath string
-	identity string
-	mimeType string
-	data     []byte
+	recordID  string
+	filePath  string
+	identity  string
+	mimeType  string
+	data      []byte
+	bookImage string
 }
 
 type localViewSession struct {
-	record DownloadRecord
-	assets []localAsset
-	files  map[*os.File]struct{}
-	ctx    context.Context
-	cancel context.CancelFunc
-	expiry time.Time
+	record     DownloadRecord
+	assets     []localAsset
+	files      map[*os.File]struct{}
+	ctx        context.Context
+	cancel     context.CancelFunc
+	expiry     time.Time
+	book       *ebook.Book
+	bookFile   *os.File
+	bookImages map[string]int
 }
 
 var localMediaTypes = map[string]string{
@@ -92,7 +98,7 @@ func (s *DesktopService) OpenLocalView(id string) (LocalView, error) {
 		return LocalView{}, errors.New("此文件格式暂不支持应用内查看")
 	}
 
-	view := LocalView{Kind: record.Kind, URLs: []string{}}
+	view := LocalView{Kind: record.Kind, URLs: []string{}, Book: record.Kind == "document" && strings.EqualFold(filepath.Ext(record.FinalPath), ".epub")}
 	if record.Kind == "image" && strings.HasPrefix(main.mimeType, "video/") {
 		view.Kind = "video" // 平台将部分动图保存为无声 MP4。
 	}
@@ -320,7 +326,28 @@ func (s *DesktopService) serveLocalResource(w http.ResponseWriter, r *http.Reque
 	asset := session.assets[index]
 	s.viewerMu.Unlock()
 	var reader io.ReadSeeker
-	if asset.data != nil {
+	if asset.bookImage != "" {
+		select {
+		case bookReadSlots <- struct{}{}:
+			defer func() { <-bookReadSlots }()
+		case <-r.Context().Done():
+			return
+		case <-session.ctx.Done():
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+		if !validBookFile(session) {
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+		raw, mime, err := session.book.Image(asset.bookImage)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		asset.mimeType = mime
+		reader = bytes.NewReader(raw)
+	} else if asset.data != nil {
 		reader = bytes.NewReader(asset.data)
 	} else {
 		f, err := s.openSessionAsset(session, asset)

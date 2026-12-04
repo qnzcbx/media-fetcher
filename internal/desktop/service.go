@@ -455,6 +455,8 @@ type ProgressInfo struct {
 	BytesPerSecond    int64                  `json:"bytesPerSecond"`
 	NetworkBytes      int64                  `json:"networkBytes"`
 	CompletedItems    int                    `json:"completedItems"`
+	ArchiveReady      int                    `json:"archiveReady"`
+	ArchiveTotal      int                    `json:"archiveTotal"`
 	OverallDownloaded int64                  `json:"overallDownloaded"`
 	OverallTotal      int64                  `json:"overallTotal"`
 	TaskID            string                 `json:"taskId"`

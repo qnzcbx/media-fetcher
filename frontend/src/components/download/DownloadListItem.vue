@@ -90,7 +90,7 @@ const metadata = computed(() => {
     props.card.kind !== "image"
       ? formatDuration(props.card.durationSeconds || recoveredDuration.value)
       : "";
-  return [sourceBrand.value?.name, sizeText, duration].filter(Boolean).join(" · ");
+  return [sourceBrand.value?.name, props.card.format === "epub" ? "EPUB" : "", sizeText, duration].filter(Boolean).join(" · ");
 });
 
 const joinBrandMeta = (text: string) =>
@@ -152,15 +152,16 @@ const joinBrandMeta = (text: string) =>
           variant="color"
           class="meta-brand-icon"
         />
-        <span class="meta-text" v-if="card.status === 'running' && card.progress">
+        <span class="meta-text" v-if="card.status === 'running' && (card.progress || card.taskProgress)">
           <template v-if="sourceBrand">{{ sourceBrand.name }}{{ card.animated ? " · GIF 动图" : "" }} · </template>
-          <span>{{ progressText(card.progress) || "下载中" }}</span>
+          <span>{{ card.taskProgress?.archiveTotal ? "获取作品" : progressText(card.progress) || "下载中" }}</span>
           <span v-if="taskTransferText(card.taskProgress)"> · {{ taskTransferText(card.taskProgress) }}</span>
         </span>
         <span class="meta-text" v-else-if="card.status === 'failed'">{{ joinBrandMeta(card.progress?.message || card.taskProgress?.message || "下载失败") }}</span>
         <span class="meta-text" v-else-if="card.status === 'cancelled'">{{ joinBrandMeta("已取消") }}</span>
         <span class="meta-text" v-else-if="['queued', 'cancelling', 'processing', 'paused', 'pausing'].includes(card.status)">
-          {{ joinBrandMeta(stageLabel(card.status)) }}
+          {{ joinBrandMeta(card.taskProgress?.message || stageLabel(card.status)) }}
+          <span v-if="card.taskProgress?.archiveTotal"> · {{ taskTransferText(card.taskProgress) }}</span>
         </span>
         <span class="meta-text" v-else>
           {{

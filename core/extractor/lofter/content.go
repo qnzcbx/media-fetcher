@@ -226,9 +226,14 @@ func copyContent(parent, n *html.Node, addImage func(string) int) {
 		target = &html.Node{Type: html.ElementNode, Data: n.Data, DataAtom: n.DataAtom}
 		if n.Data == "a" {
 			u, err := url.Parse(strings.TrimSpace(attribute(n, "href")))
-			if err == nil && u.User == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" {
+			if err == nil && u.Fragment != "" && strings.HasPrefix(u.String(), "#") {
+				target.Attr = []html.Attribute{{Key: "href", Val: u.String()}}
+			} else if err == nil && u.User == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" {
 				target.Attr = []html.Attribute{{Key: "href", Val: u.String()}, {Key: "rel", Val: "noreferrer noopener"}}
 			}
+		}
+		if id := attribute(n, "id"); id != "" && len(id) <= 1024 {
+			target.Attr = append(target.Attr, html.Attribute{Key: "id", Val: id})
 		}
 		parent.AppendChild(target)
 	default:

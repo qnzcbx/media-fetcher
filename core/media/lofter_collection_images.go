@@ -15,9 +15,12 @@ func loadLofterCollectionWork(ctx context.Context, ext extractor.Extractor, item
 	if item.Unavailable || item.SourceURL == "" {
 		return nil, fmt.Errorf("%w: 作品不可访问", extractor.ErrAPIDenied)
 	}
-	work, err := ext.Extract(ctx, item.SourceURL, extractor.ExtractOptions{AccountID: accountID})
+	work, err := ext.Extract(ctx, item.SourceURL, extractor.ExtractOptions{AccountID: accountID, RequireAuth: accountID != ""})
 	if err != nil {
 		return nil, err
+	}
+	if accountID != "" && accountID != work.UsedAccountID {
+		return nil, extractor.ErrCredentialExpired
 	}
 	if work.SiteID != lofter.SiteID || work.ID != item.ID || work.LofterWork == nil {
 		return nil, extractor.ErrResourceExpired

@@ -115,10 +115,11 @@ func DownloadCollectionItem(ctx context.Context, item extractor.MediaItem, strea
 
 // BatchResult 记录文件交付结果。历史失败仅作为已交付文件的警告。
 type BatchResult struct {
-	Succeeded       int `json:"succeeded"`
-	Failed          int `json:"failed"`
-	Pending         int `json:"pending"`
-	HistoryWarnings int `json:"historyWarnings"`
+	Succeeded        int  `json:"succeeded"`
+	Failed           int  `json:"failed"`
+	Pending          int  `json:"pending"`
+	HistoryWarnings  int  `json:"historyWarnings"`
+	CoverUnavailable bool `json:"coverUnavailable,omitempty"`
 }
 
 // RunItems 顺序执行选择项，取消后保留未处理计数及已完成文件。

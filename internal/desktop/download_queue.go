@@ -136,6 +136,7 @@ func (s *DesktopService) loadDownloadQueue() error {
 	s.downloadSettings = data.Settings
 	seen := make(map[string]bool)
 	invalidTasks := 0
+	retiredTasks := 0
 	for _, t := range data.Tasks {
 		if t == nil || !taskIDPattern.MatchString(t.Intent.TaskID) || !taskIDPattern.MatchString(t.Owner) || t.Task.TaskID != t.Intent.TaskID ||
 			seen[t.Task.TaskID] || !filepath.IsAbs(t.Intent.OutputDir) || t.Task.SourceURL != t.Intent.URL ||
@@ -145,12 +146,25 @@ func (s *DesktopService) loadDownloadQueue() error {
 			continue
 		}
 		ext, err := s.registry.Find(t.Intent.URL)
-		if err != nil || ext.SiteID() != t.Task.SiteID || validateDownload(t.Intent, ext.SiteID()) != nil {
+		intent := t.Intent
+		retiredHTML := intent.LofterArchive != nil && intent.LofterArchive.Format == "html"
+		if retiredHTML {
+			// 旧导出任务退役前仍回收已发布文件的回执，不修改原任务格式或重新下载。
+			archive := *intent.LofterArchive
+			archive.Format = "md"
+			intent.LofterArchive = &archive
+		}
+		if err != nil || ext.SiteID() != t.Task.SiteID || validateDownload(intent, ext.SiteID()) != nil {
 			invalidTasks++
 			continue
 		}
 		seen[t.Task.TaskID] = true
-		if t.RecoverHistory || t.Task.Stage == "cancelling" {
+		if retiredHTML {
+			t.Task.Stage = "cancelled"
+			t.Cleanup = true
+			retiredTasks++
+		}
+		if retiredHTML || t.RecoverHistory || t.Task.Stage == "cancelling" {
 			work := filepath.Join(s.historyDir, "queue-work", t.Task.TaskID)
 			check, err := openOwnedWorkspace(work, t.Owner)
 			if err == nil {
@@ -184,10 +198,14 @@ func (s *DesktopService) loadDownloadQueue() error {
 		t.Task.Progress = ProgressInfo{TaskID: t.Task.TaskID, Stage: t.Task.Stage}
 		s.downloadTasks = append(s.downloadTasks, t)
 	}
+	var report error
 	if invalidTasks > 0 {
-		return fmt.Errorf("下载队列有 %d 条无效任务，未启动这些任务", invalidTasks)
+		report = fmt.Errorf("下载队列有 %d 条无效任务，未启动这些任务", invalidTasks)
 	}
-	return nil
+	if retiredTasks > 0 {
+		report = errors.Join(report, fmt.Errorf("已停止 %d 条旧 HTML 导出任务，已发布文件继续保留", retiredTasks))
+	}
+	return report
 }
 
 func validStoredTaskStage(t *queuedDownload) bool {
@@ -388,14 +406,19 @@ func (s *DesktopService) runQueuedDownload(ctx context.Context, t *queuedDownloa
 			err = s.doDownload(ctx, params)
 		}
 	}
-	terminal := taskProgress(ctx, result, err)
 	s.downloadMu.Lock()
+	terminal := taskProgress(ctx, result, err)
 	t.cancel()
 	t.release()
 	done := t.done
 	t.cancel, t.done, t.release = nil, nil, nil
 	if terminal.Stage == "cancelled" && err == nil && result.Pending == 0 {
 		terminal = taskProgress(context.WithoutCancel(ctx), result, nil)
+	}
+	if errors.Is(err, mediacore.ErrLofterArchivePending) && terminal.Stage != "cancelled" {
+		t.Held = true
+		terminal = ProgressInfo{Stage: "paused", Message: mediacore.ErrLofterArchivePending.Error(),
+			ArchiveReady: result.Succeeded, ArchiveTotal: result.Succeeded + result.Pending + result.Failed}
 	}
 	if t.Task.Stage == "pausing" && terminal.Stage == "cancelled" {
 		terminal = ProgressInfo{Stage: "paused"}
@@ -445,7 +468,7 @@ func (s *DesktopService) updateTaskProgress(info ProgressInfo) {
 			info.OverallTotal = t.latest[info.ItemID].OverallTotal
 			t.latest[info.ItemID] = info
 			s.sendDownloadEvent(info)
-		case "processing", "muxing", "remuxing", "transcoding", "publishing":
+		case "processing", "muxing", "remuxing", "transcoding", "archiving", "publishing":
 			info.OverallDownloaded = t.latest[info.ItemID].OverallDownloaded
 			info.OverallTotal = t.latest[info.ItemID].OverallTotal
 			t.latest[info.ItemID] = info
@@ -466,12 +489,17 @@ func (s *DesktopService) updateTaskProgress(info ProgressInfo) {
 		p := ProgressInfo{Stage: "running", NetworkBytes: downloader.NetworkBytes(t.ctx), BytesPerSecond: t.speed}
 		allKnown := len(t.latest) >= expectedTaskItems(t.Intent)
 		for _, item := range t.latest {
+			if item.ArchiveTotal > 0 {
+				p.ArchiveReady, p.ArchiveTotal = item.ArchiveReady, item.ArchiveTotal
+			}
 			switch item.Stage {
 			case "done":
 				p.CompletedItems++
 				p.OverallDownloaded += item.OverallDownloaded
 				p.OverallTotal += item.OverallTotal
 				allKnown = allKnown && item.OverallTotal > 0
+			case "archiving":
+				allKnown = false
 			case "processing", "muxing", "remuxing", "transcoding", "publishing":
 				p.Stage = "processing"
 				fallthrough

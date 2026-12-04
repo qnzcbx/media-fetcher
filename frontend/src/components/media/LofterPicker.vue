@@ -68,6 +68,8 @@ const imageCheckError = ref(false);
 let imageCheckID = "";
 const format = ref("md");
 const merge = ref(false);
+const chosenFormat = ref(false);
+watch(merge, (combined) => { if (!chosenFormat.value) format.value = combined ? "epub" : "md"; });
 const selected = ref(new Set<string>());
 const available = computed(() =>
   works.value.filter((item) => !item.unavailable && (mode.value === "document" || hasImages(item))),
@@ -89,8 +91,8 @@ const blocked = computed(
 const formats = [
   { id: "txt", title: "TXT" },
   { id: "md", title: "Markdown" },
-  { id: "html", title: "HTML" },
   { id: "docx", title: "DOCX" },
+  { id: "epub", title: "EPUB" },
 ];
 const saving = [
   { merge: false, title: "分别保存" },
@@ -331,7 +333,7 @@ const download = () => {
                 class="segmented-option"
                 type="button"
                 :aria-pressed="format === item.id"
-                @click="format = item.id"
+                @click="format = item.id; chosenFormat = true"
               >
                 {{ item.title }}
               </button>

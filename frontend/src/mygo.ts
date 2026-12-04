@@ -21,12 +21,21 @@ export interface BatchResult {
   failed: number;
   pending: number;
   historyWarnings: number;
+  coverUnavailable?: boolean;
 }
 
 /** BiliQRSession Bilibili 前端二维码会话信息 */
 export interface BiliQRSession {
   qrcodeKey: string;
   url: string;
+}
+
+export interface BookContentsItem {
+  id: string;
+  title: string;
+  level: number;
+  chapter: number;
+  anchor: string;
 }
 
 /** ClipboardReadResult 描述桌面端原生剪贴板文本读取结果。 */
@@ -171,6 +180,18 @@ export interface LifecycleState {
   hasActiveDownload: boolean;
 }
 
+export interface LocalBook {
+  title: string;
+  author: string;
+  language: string;
+  description: string;
+  cover: string;
+  readingOrder: number[];
+  chapterCount: number;
+  contents: BookContentsItem[];
+  positionKey: string;
+}
+
 export interface LocalDocument {
   html: string;
   sections: ReaderSection[];
@@ -181,6 +202,7 @@ export interface LocalView {
   kind: string;
   urls: string[];
   index: number;
+  book: boolean;
 }
 
 export interface LofterArchiveOptions {
@@ -266,6 +288,8 @@ export interface ProgressInfo {
   bytesPerSecond: number;
   networkBytes: number;
   completedItems: number;
+  archiveReady: number;
+  archiveTotal: number;
   overallDownloaded: number;
   overallTotal: number;
   taskId: string;
@@ -388,6 +412,7 @@ export const DesktopService = {
   logoutAccount: bind<[string, string], void>("DesktopService.LogoutAccount", (siteID: string, accountID: string) => [siteID, accountID]),
   openDownloadDirectory: bind<[string], void>("DesktopService.OpenDownloadDirectory", (path: string) => [path]),
   openDownloadRecord: bind<[string, string], void>("DesktopService.OpenDownloadRecord", (id: string, action: string) => [id, action]),
+  openLocalBook: bind<[string], LocalBook>("DesktopService.OpenLocalBook", (token: string) => [token]),
   openLocalDocumentLink: bind<[string], void>("DesktopService.OpenLocalDocumentLink", (raw: string) => [raw]),
   openLocalImageFile: bind<[string, number], void>("DesktopService.OpenLocalImageFile", (token: string, index: number) => [token, index]),
   openLocalView: bind<[string], LocalView>("DesktopService.OpenLocalView", (id: string) => [id]),
@@ -399,6 +424,7 @@ export const DesktopService = {
    * 区分空剪贴板、非文本内容、暂时占用与读取失败，并对短暂占用做有界重试而不阻塞主线程。
    */
   readClipboardText: bind<[], ClipboardReadResult>("DesktopService.ReadClipboardText", () => []),
+  readLocalBookChapter: bind<[string, number], LocalDocument>("DesktopService.ReadLocalBookChapter", (token: string, index: number) => [token, index]),
   readLocalDocument: bind<[string], LocalDocument>("DesktopService.ReadLocalDocument", (token: string) => [token]),
   /** RegisterAppLifecycleHooks 在 mygo.App.Run() 前注册应用级退出与通知点击钩子。 */
   registerAppLifecycleHooks: bind<[], void>("DesktopService.RegisterAppLifecycleHooks", () => []),
