@@ -41,21 +41,8 @@ const (
 	builtinBrowserUA     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 )
 
-// RateLimitError 携带上游 429/503 与合法 Retry-After 信息，供章节调度器区分限频与普通断连。
-type RateLimitError struct {
-	StatusCode int
-	RetryAfter time.Duration
-	Message    string
-}
-
-func (e *RateLimitError) Error() string {
-	if e.Message != "" {
-		return e.Message
-	}
-	return fmt.Sprintf("来源暂缓响应（HTTP %d）", e.StatusCode)
-}
-
-func (e *RateLimitError) Unwrap() error { return extractor.ErrNetworkFailed }
+// RateLimitError 复用 extractor.RateLimitError，供章节调度器统一区分限频与普通断连。
+type RateLimitError = extractor.RateLimitError
 
 // BuiltinBookProviders 返回随程序开箱即用的内置文学搜索渠道（不抢占首页直链入口，仅作为可停用的备选发现与正文来源）。
 func BuiltinBookProviders(opts booksource.Options) []BookProvider {
@@ -161,20 +148,7 @@ func (h *builtinHTTP) resolve(from *url.URL, raw string) (*url.URL, error) {
 }
 
 func parseRetryAfterHeader(raw string, fallback time.Duration) time.Duration {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return fallback
-	}
-	if sec, err := strconv.Atoi(raw); err == nil && sec >= 0 {
-		return time.Duration(sec) * time.Second
-	}
-	if at, err := http.ParseTime(raw); err == nil {
-		if d := time.Until(at); d > 0 {
-			return d
-		}
-		return 0
-	}
-	return fallback
+	return extractor.ParseRetryAfter(raw, fallback)
 }
 
 // acquireSlot 先在门控外等待限频冷却，进入门控后复核冷却期与起跑间隔，避免并发请求穿透 Retry-After。

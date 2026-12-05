@@ -42,6 +42,8 @@ watch(
   },
 );
 const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, rowRef);
+const isBookSite = (siteId?: string) =>
+  siteId === "booksource" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian";
 
 const pick = (action: string) => {
   closeMenu();
@@ -157,7 +159,7 @@ const joinBrandMeta = (text: string) =>
         <span class="meta-text" v-if="card.status === 'running' && (card.progress || card.taskProgress)">
           <template v-if="sourceBrand">{{ sourceBrand.name }}{{ card.animated ? " · GIF 动图" : "" }} · </template>
           <span>{{ card.taskProgress?.archiveTotal ? "获取作品" : progressText(card.progress) || "下载中" }}</span>
-          <span v-if="taskTransferText(card.taskProgress, card.siteId === 'booksource' || card.siteId === 'fanqie' || card.siteId === 'jjwxc')"> · {{ taskTransferText(card.taskProgress, card.siteId === 'booksource' || card.siteId === 'fanqie' || card.siteId === 'jjwxc') }}</span>
+          <span v-if="taskTransferText(card.taskProgress, isBookSite(card.siteId))"> · {{ taskTransferText(card.taskProgress, isBookSite(card.siteId)) }}</span>
         </span>
         <span class="meta-text" v-else-if="card.status === 'failed'">{{ joinBrandMeta(card.progress?.message || card.taskProgress?.message || "下载失败") }}</span>
         <span class="meta-text" v-else-if="card.status === 'cancelled'">{{ joinBrandMeta("已取消") }}</span>
@@ -168,7 +170,7 @@ const joinBrandMeta = (text: string) =>
                 (card.status === "paused" ? pauseReasonLabel(card.taskProgress?.pauseReason) : stageLabel(card.status)),
             )
           }}
-          <span v-if="card.taskProgress?.archiveTotal"> · {{ taskTransferText(card.taskProgress, card.siteId === 'booksource' || card.siteId === 'fanqie' || card.siteId === 'jjwxc') }}</span>
+          <span v-if="card.taskProgress?.archiveTotal"> · {{ taskTransferText(card.taskProgress, isBookSite(card.siteId)) }}</span>
         </span>
         <span class="meta-text" v-else>
           {{

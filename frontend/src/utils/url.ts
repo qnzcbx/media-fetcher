@@ -9,6 +9,9 @@ const FANQIE_CHAPTER_RE = /^\/reader\/([1-9][0-9]{0,23})\/?$/;
 const JJWXC_ID_RE = /^[1-9][0-9]{0,18}$/;
 const JJWXC_MOBILE_BOOK_RE = /^\/book2\/([1-9][0-9]{0,18})\/?$/;
 const JJWXC_MOBILE_CHAPTER_RE = /^\/book2\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/?$/;
+const QIDIAN_BOOK_RE = /^\/book\/([1-9][0-9]{0,18})(?:\/catalog)?\/?$/;
+const QIDIAN_LEGACY_INFO_RE = /^\/info\/([1-9][0-9]{0,18})\/?$/;
+const QIDIAN_CHAPTER_RE = /^\/chapter\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/?$/;
 const URL_TOKEN_RE = /(?:https?|at):\/\/[^\s<>"'，。！？；【】（）]+/g;
 const BLUESKY_POST_RE = /^\/profile\/([^/]+)\/post\/([A-Za-z0-9._~:-]{1,512})\/?$/;
 const INSTAGRAM_POST_RE = /^\/(p|reel|tv)\/([A-Za-z0-9_-]{1,32})\/?$/;
@@ -45,7 +48,7 @@ export const extractSupportedURL = (text: string): string => {
     const candidate = link.replace(/[\]）)]+$/, "");
     const siteId = getSiteIdFromURL(candidate);
     if (siteId === "bluesky") return blueskyPostURL(candidate);
-    if (siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc") return cleanSupportedURL(candidate);
+    if (siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian") return cleanSupportedURL(candidate);
     if (siteId) return new URL(candidate).href;
   }
   return "";
@@ -116,6 +119,16 @@ export const cleanSupportedURL = (rawUrl: string): string => {
       const mBook = JJWXC_MOBILE_BOOK_RE.exec(parsed.pathname);
       if (mBook) return `https://www.jjwxc.net/onebook.php?novelid=${mBook[1]}`;
       return "";
+    } else if (siteId === "qidian") {
+      if (host === "book.qidian.com") {
+        const legacy = QIDIAN_LEGACY_INFO_RE.exec(parsed.pathname);
+        return legacy ? `https://www.qidian.com/book/${legacy[1]}/` : "";
+      }
+      const ch = QIDIAN_CHAPTER_RE.exec(parsed.pathname);
+      if (ch) return `https://www.qidian.com/chapter/${ch[1]}/${ch[2]}/`;
+      const book = QIDIAN_BOOK_RE.exec(parsed.pathname);
+      if (book) return `https://www.qidian.com/book/${book[1]}/`;
+      return "";
     }
     parsed.search = kept.toString();
     parsed.hash = "";
@@ -131,7 +144,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
 export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return false;
-  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc") return true;
+  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian") return true;
   try {
     const parsed = new URL(rawUrl);
     if (siteId === "youtube" || siteId === "twitter") return true;
@@ -192,6 +205,15 @@ export const getSiteIdFromURL = (url: string): string => {
     }
     if (host === "m.jjwxc.net" || host === "wap.jjwxc.net") {
       return !parsed.port && (JJWXC_MOBILE_BOOK_RE.test(pathname) || JJWXC_MOBILE_CHAPTER_RE.test(pathname)) ? "jjwxc" : "";
+    }
+    if (host === "www.qidian.com" || host === "qidian.com" || host === "m.qidian.com") {
+      return !parsed.port && (QIDIAN_BOOK_RE.test(pathname) || QIDIAN_CHAPTER_RE.test(pathname)) ? "qidian" : "";
+    }
+    if (host === "book.qidian.com") {
+      return !parsed.port && QIDIAN_LEGACY_INFO_RE.test(pathname) ? "qidian" : "";
+    }
+    if (host === "vipreader.qidian.com") {
+      return !parsed.port && QIDIAN_CHAPTER_RE.test(pathname) ? "qidian" : "";
     }
     if (host === "lofter.com" || host.endsWith(".lofter.com")) {
       if (parsed.port) return "";

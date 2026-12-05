@@ -20,8 +20,6 @@ import (
 	"media-fetcher/core/auth"
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
-	"media-fetcher/core/extractor/fanqie"
-	"media-fetcher/core/extractor/jjwxc"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/tiktok"
 	mediacore "media-fetcher/core/media"
@@ -128,7 +126,7 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 
-	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID || ext.SiteID() == fanqie.SiteID || ext.SiteID() == jjwxc.SiteID {
+	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID || mediacore.IsNativeBookSite(ext.SiteID()) {
 		targetURL = mediacore.CleanSource(targetURL)
 	}
 	fmt.Printf("正在使用 [%s] 解析器解析: %s\n", ext.SiteID(), targetURL)
@@ -391,10 +389,10 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		return fmt.Errorf("匹配站点解析器失败: %w", err)
 	}
 
+	nativeBook, isNativeNovel := ext.(extractor.NativeBookExtractor)
 	if *resume {
 		mergedEPUB := ext.SiteID() == lofter.SiteID && *saveMode == "merge" && (*documentFormat == "" || *documentFormat == "epub")
-		bookResume := ext.SiteID() == fanqie.SiteID || ext.SiteID() == jjwxc.SiteID
-		if !mergedEPUB && !bookResume && ext.SiteID() != "bilibili" && ext.SiteID() != "youtube" {
+		if !mergedEPUB && !isNativeNovel && ext.SiteID() != "bilibili" && ext.SiteID() != "youtube" {
 			return errors.New("CLI 恢复适用于 Bilibili、YouTube 单视频轨道、LOFTER 合并 EPUB 及原生小说归档")
 		}
 		out, err := filepath.Abs(*outputDir)
@@ -411,7 +409,6 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	if ext.SiteID() != lofter.SiteID && (*saveMode != "separate" || *works != "") {
 		return errors.New("合集参数仅适用于 LOFTER")
 	}
-	isNativeNovel := ext.SiteID() == fanqie.SiteID || ext.SiteID() == jjwxc.SiteID
 	if ext.SiteID() != lofter.SiteID && !isNativeNovel && *documentFormat != "" {
 		return errors.New("文档格式参数仅适用于 LOFTER 或小说平台")
 	}
@@ -443,20 +440,8 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 			return errors.New("小说平台不接受音视频轨道参数")
 		}
 		book := *media.BookSource
-		var (
-			revision string
-			source   mediacore.BookChapterSource
-		)
-		switch e := ext.(type) {
-		case *fanqie.Extractor:
-			revision = e.Revision()
-			source = e.BookChapterAdapter(book.ID)
-		case *jjwxc.Extractor:
-			revision = e.Revision()
-			source = e.BookChapterAdapter(book.ID)
-		default:
-			return extractor.ErrUnsupportedMedia
-		}
+		revision := nativeBook.Revision()
+		source := nativeBook.BookChapterAdapter(book.ID)
 		fmtChoice := *documentFormat
 		if fmtChoice == "" {
 			fmtChoice = "epub"

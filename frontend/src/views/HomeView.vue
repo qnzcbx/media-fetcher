@@ -113,7 +113,7 @@ defineExpose({ capture });
 .main-content {
   flex: 1;
   padding: 8px 20px 18px;
-  max-width: 720px;
+  max-width: 760px;
   margin: 0 auto;
   width: 100%;
   display: flex;

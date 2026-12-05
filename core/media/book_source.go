@@ -36,11 +36,7 @@ const (
 	breakerConsecutiveRateLim = 3         // 连续 3 次服务端限频失败时熔断，避免加剧限流
 )
 
-type BookChapterSource interface {
-	Revision() string
-	Body(context.Context, booksource.Chapter, map[string]bool) (*html.Node, error)
-	Cover(context.Context, string) ([]byte, string, error)
-}
+type BookChapterSource = extractor.BookChapterSource
 
 type bookConcurrencyHint interface {
 	ArchiveConcurrency() int
@@ -120,9 +116,6 @@ func isRetryableBookError(ctx context.Context, err error) bool {
 func retryDelayForError(err error, attempt int) time.Duration {
 	var rl *RateLimitError
 	if errors.As(err, &rl) && rl.RetryAfter > 0 {
-		if rl.RetryAfter > 10*time.Second {
-			return 10 * time.Second
-		}
 		return rl.RetryAfter
 	}
 	switch attempt {

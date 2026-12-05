@@ -9,6 +9,9 @@ const SITE_NAMES: Record<string, string> = {
   youtube: "YouTube",
   bilibili: "Bilibili",
   lofter: "LOFTER",
+  fanqie: "番茄小说",
+  jjwxc: "晋江文学城",
+  qidian: "起点中文网",
 };
 
 const props = withDefaults(

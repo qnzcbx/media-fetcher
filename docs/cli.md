@@ -1,6 +1,6 @@
 # 命令行使用
 
-CLI 与桌面端共用九站装配、媒体下载、封装和不可覆盖发布。同名文件自动顺延。批次部分成功时，CLI 保留已发布文件、列出成功与失败数并返回非零退出码。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
+CLI 与桌面端共用十站装配、媒体下载、封装和不可覆盖发布。同名文件自动顺延。批次部分成功时，CLI 保留已发布文件、列出成功与失败数并返回非零退出码。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
 
 Bilibili 和 YouTube 单视频可加上 `-resume` 保留可验证的轨道断点。中断后在相同输出位置重跑同一命令。指定轨道键可以固定已选规格。
 
@@ -46,6 +46,10 @@ go run ./cmd/media-fetcher-cli download -chapters 1-3 -format epub -output ".\do
 # 晋江文学城：支持桌面与移动作品/章节链接，归档官方公开免费章节（默认 EPUB）
 go run ./cmd/media-fetcher-cli extract "https://www.jjwxc.net/onebook.php?novelid=2368172"
 go run ./cmd/media-fetcher-cli download -chapters 1-2 -format epub -output ".\downloads" -resume "https://www.jjwxc.net/onebook.php?novelid=2368172"
+
+# 起点中文网：支持桌面、移动与旧版作品/章节链接，归档官方公开免费章节（默认 EPUB）
+go run ./cmd/media-fetcher-cli extract "https://www.qidian.com/book/1010868264/"
+go run ./cmd/media-fetcher-cli download -chapters 1-3 -format epub -output ".\downloads" -resume "https://www.qidian.com/book/1010868264/"
 ```
 
 ## 参数参考
@@ -62,8 +66,8 @@ go run ./cmd/media-fetcher-cli download -chapters 1-2 -format epub -output ".\do
 | `-video-only`、`-audio-only` | 仅下载指定类型的轨道 |
 | `-audio-format` | 音频输出，支持 `original`、`m4a`、`mp3` |
 | `-resume` | 保留 Bilibili 或 YouTube 单视频的可验证断点，使用同一命令继续 |
-| `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号；番茄小说与晋江文学城也使用 `-format` |
-| `-chapters` | 选择番茄小说、晋江文学城或本地书源的章节序号或区间（从 1 开始，如 `1,4-7`） |
+| `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号；番茄小说、晋江文学城与起点中文网也使用 `-format` |
+| `-chapters` | 选择番茄小说、晋江文学城、起点中文网或本地书源的章节序号或区间（从 1 开始，如 `1,4-7`） |
 
 [本地开发与运行组件](development.md)
 

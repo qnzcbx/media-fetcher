@@ -48,6 +48,16 @@ export const brands = {
       { tag: "path", attrs: { d: "M30.5 12v9.5l3-2.2 3 2.2v-9" } },
     ],
   },
+  qidian: {
+    name: "起点中文网", viewBox: "0 0 48 48", color: "#d62828",
+    source: "Media Fetcher original geometric glyph",
+    license: "MIT", style: "outline", defaultStrokeWidth: 2.8,
+    shapes: [
+      { tag: "path", attrs: { d: "M24 9.5a14.5 14.5 0 1 0 0 29a14.5 14.5 0 1 0 0-29Z" } },
+      { tag: "path", attrs: { d: "M26.5 26.5L38 38" } },
+      { tag: "path", attrs: { d: "M17.5 19.5h13M17.5 25h6.5" } },
+    ],
+  },
   twitter: {
     name: "X", viewBox: "-2.5 -2.5 29 29", color: "var(--text-main)",
     source: "https://simpleicons.org/?q=x", license: "CC0-1.0", style: "solid",

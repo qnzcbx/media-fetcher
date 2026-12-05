@@ -789,3 +789,88 @@ func TestDesktopJinjiangLiveDiscoverSwitchAndLocalReader(t *testing.T) {
 		t.Fatalf("高置信切源后未优先保留晋江原站封面")
 	}
 }
+
+// TestLiveQidianBookSourceSwitch 仅在显式设置 MFETCH_LIVE_QIDIAN_SWITCH=1 时运行，
+// 验证起点中文网实网解析、本地 EPUB 打开、按需发现备选来源、高置信切源与原站封面优先。
+func TestLiveQidianBookSourceSwitch(t *testing.T) {
+	if os.Getenv("MFETCH_LIVE_QIDIAN_SWITCH") != "1" {
+		t.Skip("默认跳过实网切源验证，设置 MFETCH_LIVE_QIDIAN_SWITCH=1 以运行")
+	}
+
+	if epubPath := os.Getenv("MFETCH_LIVE_QIDIAN_EPUB"); epubPath != "" {
+		f, err := os.Open(epubPath)
+		if err != nil {
+			t.Fatalf("打开实网起点 EPUB 失败: %v", err)
+		}
+		st, _ := f.Stat()
+		opened, err := ebook.Open(f, st.Size())
+		if err != nil {
+			f.Close()
+			t.Fatalf("使用 MFetch core/ebook.Open 打开起点 EPUB 失败: %v", err)
+		}
+		coverBytes, coverMIME, cerr := opened.Image(opened.Cover)
+		firstIdx := 0
+		if len(opened.ReadingOrder) > 0 {
+			firstIdx = opened.ReadingOrder[0]
+		}
+		ch0, rerr := opened.Chapter(firstIdx)
+		f.Close()
+		if len(opened.ReadingOrder) < 3 || opened.Cover == "" || cerr != nil || len(coverBytes) == 0 || rerr != nil || !strings.Contains(ch0, "周明瑞") {
+			t.Fatalf("起点 EPUB 封面或首章正文读取异常: readingOrder=%d cover=%q (%s, %d B, err=%v) ch[%d]=%d B (err=%v)",
+				len(opened.ReadingOrder), opened.Cover, coverMIME, len(coverBytes), cerr, firstIdx, len(ch0), rerr)
+		}
+		t.Logf("[LocalReader] title=%q author=%q readingOrder=%d cover=%s (%s, %d B) outline=%d",
+			opened.Title, opened.Author, len(opened.ReadingOrder), opened.Cover, coverMIME, len(coverBytes), len(opened.Outline))
+	}
+
+	reg := mediacore.NewRegistry(nil)
+	srcsDir := t.TempDir()
+	srcs, err := mediacore.LoadDefaultBookSources(srcsDir, booksource.Options{AllowTunFakeIP: true})
+	if err != nil {
+		t.Fatalf("加载内置书源失败: %v", err)
+	}
+	svc := &DesktopService{registry: reg, bookSources: srcs, bookSourcesDir: srcsDir, historyDir: t.TempDir()}
+	reg.Register(&dynamicBookSources{service: svc})
+
+	const targetURL = "https://www.qidian.com/book/1010868264/"
+	extracted, err := svc.Extract(targetURL, "")
+	if err != nil {
+		t.Fatalf("实网解析起点作品失败: %v", err)
+	}
+	if extracted.SiteID != "qidian" || extracted.BookSource == nil || extracted.BookSource.CoverPreview == "" {
+		t.Fatalf("起点解析结果缺少预期字段或封面: site=%q book=%v hasCover=%v",
+			extracted.SiteID, extracted.BookSource != nil, extracted.BookSource != nil && extracted.BookSource.CoverPreview != "")
+	}
+	origCover := extracted.BookSource.CoverPreview
+	t.Logf("[Qidian Extract] title=%q author=%q status=%q chapters=%d coverPreviewLen=%d",
+		extracted.Title, extracted.Author, extracted.BookSource.Status, len(extracted.BookSource.Chapters), len(origCover))
+
+	disc, err := svc.DiscoverBookSources(targetURL)
+	if err != nil {
+		t.Fatalf("实网按需发现备选来源失败: %v", err)
+	}
+	t.Logf("[Qidian Discover] totalSources=%d failedSources=%d", len(disc.Sources), disc.FailedSources)
+	var chosen *extractor.BookTextSource
+	for i := range disc.Sources {
+		s := disc.Sources[i]
+		t.Logf("  - kind=%s id=%s name=%s conf=%s title=%q author=%q url=%s",
+			s.Kind, s.SourceID, s.SourceName, s.MatchConfidence, s.Title, s.Author, s.SourceURL)
+		if s.Kind == "alternative" && s.MatchConfidence == mediacore.MatchHigh && chosen == nil {
+			chosen = &disc.Sources[i]
+		}
+	}
+	if chosen == nil {
+		t.Log("未发现高置信备选候选（请核查上游搜索状态）")
+		return
+	}
+	sw, err := svc.SwitchBookSource(targetURL, chosen.SourceID, chosen.SourceURL)
+	if err != nil {
+		t.Fatalf("从起点切换至备选源 %s 失败: %v", chosen.SourceID, err)
+	}
+	t.Logf("[Qidian Switch] source=%s (%s) chapters=%d keptOriginCover=%v coverURL=%q",
+		sw.BookSource.SourceID, sw.BookSource.SourceName, len(sw.BookSource.Chapters),
+		sw.BookSource.CoverPreview == origCover, sw.BookSource.Cover)
+	if sw.BookSource.CoverPreview != origCover {
+		t.Fatalf("高置信切源后未优先保留起点原站封面")
+	}
+}

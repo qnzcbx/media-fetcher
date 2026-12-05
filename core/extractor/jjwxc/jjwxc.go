@@ -40,11 +40,13 @@ const (
 	SiteID     = "jjwxc"
 	SourceName = "晋江文学城"
 
-	maxPageBytes  = 6 << 20
-	maxCoverBytes = 2 << 20
-	maxHTMLNodes  = 180000
-	minRequestGap = 250 * time.Millisecond
-	browserUA     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	maxPageBytes        = 6 << 20
+	maxCoverBytes       = 2 << 20
+	maxHTMLNodes        = 180000
+	minRequestGap       = 250 * time.Millisecond
+	defaultRetryAfter   = 3 * time.Second
+	defaultMaxWaitDelay = 15 * time.Second
+	browserUA           = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 var (
@@ -163,6 +165,7 @@ type Extractor struct {
 	mu           sync.Mutex
 	next         time.Time
 	minInterval  time.Duration
+	maxWaitDelay time.Duration
 	skipCoverB64 bool
 }
 
@@ -207,8 +210,18 @@ func New() *Extractor {
 	}
 }
 
+var _ extractor.NativeBookExtractor = (*Extractor)(nil)
+
 func (*Extractor) SiteID() string     { return SiteID }
 func (e *Extractor) Revision() string { return e.revision }
+
+func (*Extractor) ParseBookID(raw string) (string, error) {
+	target, err := ParseURL(raw)
+	if err != nil {
+		return "", err
+	}
+	return target.BookID, nil
+}
 
 func (*Extractor) Match(raw string) bool {
 	_, err := ParseURL(raw)
@@ -307,8 +320,8 @@ func (e *Extractor) BodyForBook(ctx context.Context, expectedBookID string, chap
 	return parseChapterBodyDocument(doc, decoded, chapter.Title)
 }
 
-// BookChapterAdapter 为特定作品固定 expectedBookID，满足 media.BookChapterSource 接口。
-func (e *Extractor) BookChapterAdapter(bookID string) *BookAdapter {
+// BookChapterAdapter 为特定作品固定 expectedBookID，满足 extractor.BookChapterSource 接口。
+func (e *Extractor) BookChapterAdapter(bookID string) extractor.BookChapterSource {
 	return &BookAdapter{ext: e, bookID: bookID}
 }
 
@@ -370,6 +383,13 @@ func (e *Extractor) Cover(ctx context.Context, raw string) ([]byte, string, erro
 	return buf.Bytes(), "image/png", nil
 }
 
+func (e *Extractor) maxCooldownWait() time.Duration {
+	if e.maxWaitDelay > 0 {
+		return e.maxWaitDelay
+	}
+	return defaultMaxWaitDelay
+}
+
 func (e *Extractor) get(ctx context.Context, rawURL, referer, accept string, limit int64) ([]byte, string, *url.URL, error) {
 	select {
 	case e.gate <- struct{}{}:
@@ -382,14 +402,18 @@ func (e *Extractor) get(ctx context.Context, rawURL, referer, accept string, lim
 	delay := time.Until(e.next)
 	e.mu.Unlock()
 	if delay > 0 {
-		if delay > 3*time.Second {
-			return nil, "", nil, fmt.Errorf("%w：晋江文学城要求稍后重试", extractor.ErrNetworkFailed)
+		if delay > e.maxCooldownWait() {
+			return nil, "", nil, &extractor.RateLimitError{
+				StatusCode: http.StatusTooManyRequests,
+				RetryAfter: delay,
+				Message:    fmt.Sprintf("晋江文学城限频冷却中（需等待约 %d 秒）", int(delay.Seconds())+1),
+			}
 		}
 		timer := time.NewTimer(delay)
-		defer timer.Stop()
 		select {
 		case <-timer.C:
 		case <-ctx.Done():
+			timer.Stop()
 			return nil, "", nil, ctx.Err()
 		}
 	}
@@ -429,10 +453,17 @@ func (e *Extractor) get(ctx context.Context, rawURL, referer, accept string, lim
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+		retryAfter := extractor.ParseRetryAfter(resp.Header.Get("Retry-After"), defaultRetryAfter)
 		e.mu.Lock()
-		e.next = time.Now().Add(3 * time.Second)
+		if until := time.Now().Add(retryAfter); until.After(e.next) {
+			e.next = until
+		}
 		e.mu.Unlock()
-		return nil, "", nil, fmt.Errorf("%w：晋江文学城暂缓响应（HTTP %d）", extractor.ErrNetworkFailed, resp.StatusCode)
+		return nil, "", nil, &extractor.RateLimitError{
+			StatusCode: resp.StatusCode,
+			RetryAfter: retryAfter,
+			Message:    fmt.Sprintf("晋江文学城暂缓响应（HTTP %d）", resp.StatusCode),
+		}
 	}
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
 		return nil, "", nil, fmt.Errorf("%w：晋江作品或章节不存在（HTTP %d）", extractor.ErrResourceExpired, resp.StatusCode)

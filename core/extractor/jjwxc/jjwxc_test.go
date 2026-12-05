@@ -3,6 +3,7 @@ package jjwxc
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"errors"
 	"image"
 	"image/color"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/net/html"
 	"golang.org/x/text/encoding/simplifiedchinese"
@@ -283,4 +285,169 @@ func TestRejectLockedNotFoundAndVIPRedirectPages(t *testing.T) {
 	if _, err := ext.BodyForBook(t.Context(), "10086", extractor.BookSourceChapter{ID: "26", AccessStatus: extractor.ChapterAccessAvailable}); !errors.Is(err, extractor.ErrAPIDenied) {
 		t.Fatalf("重定向至 onebook_vip.php 应返回 ErrAPIDenied，实际 %v", err)
 	}
+}
+
+func TestRetryAfterHandling(t *testing.T) {
+	okHTML := `<html><head><title>测试</title></head><body><div class="novelbody"><div class="noveltext"><div style="clear:both;"></div>这是完整正文第一段，内容充实可读。<br/><br/>第二段正文继续展开。</div></div></body></html>`
+
+	t.Run("秒数Retry-After与冷却后恢复", func(t *testing.T) {
+		var calls atomic.Int32
+		var firstAt, secondAt time.Time
+		ext := New()
+		ext.minInterval = 0
+		ext.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			n := calls.Add(1)
+			if n == 1 {
+				firstAt = time.Now()
+				return &http.Response{
+					StatusCode: http.StatusTooManyRequests,
+					Header:     http.Header{"Retry-After": []string{"1"}},
+					Body:       io.NopCloser(strings.NewReader("rate limited")),
+					Request:    req,
+				}, nil
+			}
+			secondAt = time.Now()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(okHTML)),
+				Request:    req,
+			}, nil
+		})
+
+		ch := extractor.BookSourceChapter{ID: "1", Title: "第一章", AccessStatus: extractor.ChapterAccessAvailable}
+		_, err := ext.BodyForBook(t.Context(), "10086", ch)
+		var rl *extractor.RateLimitError
+		if !errors.As(err, &rl) || rl.StatusCode != http.StatusTooManyRequests || rl.RetryAfter != time.Second {
+			t.Fatalf("429 应返回携带 1s RetryAfter 的 RateLimitError，实际 err=%v", err)
+		}
+		if _, err := ext.BodyForBook(t.Context(), "10086", ch); err != nil {
+			t.Fatalf("冷却结束后第二次请求应恢复成功: %v", err)
+		}
+		if gap := secondAt.Sub(firstAt); gap < 900*time.Millisecond {
+			t.Fatalf("下一次请求不得早于 Retry-After 冷却时间，实际间隔 %v", gap)
+		}
+	})
+
+	t.Run("HTTP-date格式Retry-After", func(t *testing.T) {
+		var calls atomic.Int32
+		var firstAt, secondAt time.Time
+		ext := New()
+		ext.minInterval = 0
+		ext.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			n := calls.Add(1)
+			if n == 1 {
+				firstAt = time.Now()
+				target := time.Now().Add(1500 * time.Millisecond).UTC().Format(http.TimeFormat)
+				return &http.Response{
+					StatusCode: http.StatusServiceUnavailable,
+					Header:     http.Header{"Retry-After": []string{target}},
+					Body:       io.NopCloser(strings.NewReader("busy")),
+					Request:    req,
+				}, nil
+			}
+			secondAt = time.Now()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(okHTML)),
+				Request:    req,
+			}, nil
+		})
+
+		ch := extractor.BookSourceChapter{ID: "1", Title: "第一章", AccessStatus: extractor.ChapterAccessAvailable}
+		_, err := ext.BodyForBook(t.Context(), "10086", ch)
+		var rl *extractor.RateLimitError
+		if !errors.As(err, &rl) || rl.StatusCode != http.StatusServiceUnavailable || rl.RetryAfter <= 0 {
+			t.Fatalf("503+HTTP-date 应解析为正数冷却时长，实际 err=%v", err)
+		}
+		if _, err := ext.BodyForBook(t.Context(), "10086", ch); err != nil {
+			t.Fatalf("HTTP-date 冷却后应恢复成功: %v", err)
+		}
+		if gap := secondAt.Sub(firstAt); gap < 400*time.Millisecond {
+			t.Fatalf("HTTP-date 冷却期未生效，实际间隔 %v", gap)
+		}
+	})
+
+	t.Run("非法Retry-After回退默认退避", func(t *testing.T) {
+		ext := New()
+		ext.minInterval = 0
+		ext.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Retry-After": []string{"not-a-date-or-seconds"}},
+				Body:       io.NopCloser(strings.NewReader("")),
+				Request:    req,
+			}, nil
+		})
+		ch := extractor.BookSourceChapter{ID: "1", Title: "第一章", AccessStatus: extractor.ChapterAccessAvailable}
+		_, err := ext.BodyForBook(t.Context(), "10086", ch)
+		var rl *extractor.RateLimitError
+		if !errors.As(err, &rl) || rl.RetryAfter != defaultRetryAfter {
+			t.Fatalf("非法 Retry-After 应回退默认值 %v，实际 err=%v", defaultRetryAfter, err)
+		}
+	})
+
+	t.Run("长冷却期直接返回可恢复限频错误且不提前发请求", func(t *testing.T) {
+		var calls atomic.Int32
+		ext := New()
+		ext.minInterval = 0
+		ext.maxWaitDelay = 2 * time.Second
+		ext.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Retry-After": []string{"60"}},
+				Body:       io.NopCloser(strings.NewReader("")),
+				Request:    req,
+			}, nil
+		})
+		ch := extractor.BookSourceChapter{ID: "1", Title: "第一章", AccessStatus: extractor.ChapterAccessAvailable}
+		_, err := ext.BodyForBook(t.Context(), "10086", ch)
+		var rl *extractor.RateLimitError
+		if !errors.As(err, &rl) || rl.RetryAfter != 60*time.Second {
+			t.Fatalf("长 Retry-After 应保留 60s，实际 err=%v", err)
+		}
+		// 紧接着再次请求不得穿透冷却期发出网络请求。
+		_, err = ext.BodyForBook(t.Context(), "10086", ch)
+		if !errors.As(err, &rl) || !errors.Is(err, extractor.ErrNetworkFailed) {
+			t.Fatalf("长冷却期内再次请求应立即返回可恢复限频错误，实际 err=%v", err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("长冷却期内不应提前向服务端发请求，实际请求次数=%d", calls.Load())
+		}
+	})
+
+	t.Run("等待冷却期间支持取消打断", func(t *testing.T) {
+		var calls atomic.Int32
+		ext := New()
+		ext.minInterval = 0
+		ext.maxWaitDelay = 10 * time.Second
+		ext.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Retry-After": []string{"5"}},
+				Body:       io.NopCloser(strings.NewReader("")),
+				Request:    req,
+			}, nil
+		})
+		ch := extractor.BookSourceChapter{ID: "1", Title: "第一章", AccessStatus: extractor.ChapterAccessAvailable}
+		_, _ = ext.BodyForBook(t.Context(), "10086", ch)
+
+		ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := ext.BodyForBook(ctx, "10086", ch)
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+			t.Fatalf("等待 Retry-After 时取消应返回上下文取消错误，实际 %v", err)
+		}
+		if elapsed > 1*time.Second {
+			t.Fatalf("取消未能及时打断 Retry-After 等待，耗时 %v", elapsed)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("取消后不应发起第二次请求，实际请求次数=%d", calls.Load())
+		}
+	})
 }

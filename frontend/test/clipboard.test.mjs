@@ -85,6 +85,27 @@ try {
   assert.equal(isAutoDetectableMediaURL("https://www.jjwxc.net/"), false);
   assert.equal(isAutoDetectableMediaURL("https://my.jjwxc.net/onebook_vip.php?novelid=2368172&chapterid=25"), false);
 
+  // 起点中文网桌面/移动作品页、目录页、章节页与旧 info 链接清洗
+  assert.equal(
+    extractSingleSupportedURL("起点推书 https://www.qidian.com/book/1010868264/?from=share#top 必看"),
+    "https://www.qidian.com/book/1010868264/",
+  );
+  assert.equal(
+    extractSingleSupportedURL("起点移动目录 https://m.qidian.com/book/1010868264/catalog/?v=1"),
+    "https://www.qidian.com/book/1010868264/",
+  );
+  assert.equal(
+    extractSingleSupportedURL("起点旧链接 https://book.qidian.com/info/1010868264/"),
+    "https://www.qidian.com/book/1010868264/",
+  );
+  assert.equal(
+    extractSingleSupportedURL("起点章节 https://m.qidian.com/chapter/1010868264/405976997/"),
+    "https://www.qidian.com/chapter/1010868264/405976997/",
+  );
+  assert.equal(isAutoDetectableMediaURL("https://www.qidian.com/"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.qidian.com/rank/"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.qidian.com/book/0/"), false);
+
   // 同一链接重复出现（仅追踪参数不同）归并后仍为唯一链接
   assert.equal(
     extractSingleSupportedURL("https://youtu.be/jNQXAC9IVRw?si=aaa 和 https://youtu.be/jNQXAC9IVRw?si=bbb"),

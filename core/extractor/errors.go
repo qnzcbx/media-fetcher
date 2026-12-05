@@ -1,6 +1,13 @@
 package extractor
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
 
 var (
 	// ErrNetworkFailed 表示网络连接失败、超时或 DNS 解析异常。
@@ -16,3 +23,38 @@ var (
 	// ErrInvalidURL 表示 URL 格式非法或无法识别。
 	ErrInvalidURL = errors.New("extractor: 无效或不受支持的 URL")
 )
+
+// RateLimitError 携带上游 429/503 与合法 Retry-After 信息，供调用方区分限频与普通断连。
+type RateLimitError struct {
+	StatusCode int
+	RetryAfter time.Duration
+	Message    string
+}
+
+func (e *RateLimitError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	return fmt.Sprintf("来源暂缓响应（HTTP %d）", e.StatusCode)
+}
+
+func (e *RateLimitError) Unwrap() error { return ErrNetworkFailed }
+
+// ParseRetryAfter 解析 HTTP Retry-After 响应头（支持非负整数秒与 RFC HTTP-date），
+// 头缺失或非法时回退至 fallback。
+func ParseRetryAfter(raw string, fallback time.Duration) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fallback
+	}
+	if sec, err := strconv.Atoi(raw); err == nil && sec >= 0 {
+		return time.Duration(sec) * time.Second
+	}
+	if at, err := http.ParseTime(raw); err == nil {
+		if d := time.Until(at); d > 0 {
+			return d
+		}
+		return 0
+	}
+	return fallback
+}

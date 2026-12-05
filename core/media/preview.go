@@ -14,6 +14,7 @@ import (
 	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/core/extractor/jjwxc"
 	"media-fetcher/core/extractor/lofter"
+	"media-fetcher/core/extractor/qidian"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/pkg/httpguard"
 )
@@ -34,6 +35,8 @@ func previewHost(site, host string) bool {
 		return fanqie.CoverHost(host)
 	case jjwxc.SiteID:
 		return jjwxc.CoverHost(host)
+	case qidian.SiteID:
+		return qidian.CoverHost(host)
 	}
 	return false
 }
@@ -52,6 +55,8 @@ func PreviewURL(site, raw string) string {
 		return fanqie.NormalizeCover(raw)
 	case jjwxc.SiteID:
 		return jjwxc.NormalizeCover(raw)
+	case qidian.SiteID:
+		return qidian.NormalizeCover(raw)
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" ||

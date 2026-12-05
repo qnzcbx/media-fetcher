@@ -138,6 +138,9 @@ const contents = ref<HTMLElement>();
 const readerScroll = ref<HTMLElement>();
 const outlineScroll = ref<HTMLElement>();
 const outlineToggle = ref<HTMLButtonElement>();
+const descriptionRef = ref<HTMLElement>();
+const descriptionExpanded = ref(false);
+const descriptionOverflow = ref(false);
 const outlineOpen = ref(false);
 const activeChapter = ref("");
 const font = ref(17);
@@ -162,6 +165,8 @@ watch(() => props.token, async (token, _, onCleanup) => {
   bookProgress.value = 0;
   bookError.value = "";
   bookLoading.value = false;
+  descriptionExpanded.value = false;
+  descriptionOverflow.value = false;
   outlineOpen.value = false;
   try {
     if (props.epub) {
@@ -192,6 +197,34 @@ watch([chapters, contents, readerScroll], ([sections, body, scroll], _, onCleanu
   resize.observe(scroll);
   onCleanup(() => resize.disconnect());
 }, { flush: "post" });
+
+function measureDescriptionOverflow() {
+  const el = descriptionRef.value;
+  if (!el || !book.value?.description) {
+    descriptionOverflow.value = false;
+    return;
+  }
+  if (descriptionExpanded.value) {
+    const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 24;
+    const stillOverflows = el.scrollHeight > lineHeight * 5 + 2;
+    descriptionOverflow.value = stillOverflows;
+    if (!stillOverflows) descriptionExpanded.value = false;
+    return;
+  }
+  descriptionOverflow.value = el.scrollHeight > el.clientHeight + 1;
+}
+
+watch(
+  [descriptionRef, () => book.value?.description, descriptionExpanded, bookChapter],
+  ([el], _, onCleanup) => {
+    measureDescriptionOverflow();
+    if (!el) return;
+    const resize = new ResizeObserver(() => measureDescriptionOverflow());
+    resize.observe(el);
+    onCleanup(() => resize.disconnect());
+  },
+  { flush: "post" },
+);
 
 onBeforeUnmount(() => {
   recordBookPosition();
@@ -390,10 +423,22 @@ async function link(event: MouseEvent) {
       @load.capture="queueChapterSync">
       <header v-if="book && bookChapter === book.readingOrder[0]" class="reader-book-heading">
         <img v-if="book.cover" :src="book.cover" alt="" />
-        <div>
+        <div class="reader-book-meta">
           <h1>{{ book.title }}</h1>
-          <p v-if="book.author">{{ book.author }}</p>
-          <p v-if="book.description">{{ book.description }}</p>
+          <p v-if="book.author" class="reader-book-author">{{ book.author }}</p>
+          <p
+            v-if="book.description"
+            ref="descriptionRef"
+            class="reader-book-description"
+            :class="{ 'is-collapsed': !descriptionExpanded }"
+          >{{ book.description }}</p>
+          <button
+            v-if="book.description && descriptionOverflow"
+            type="button"
+            class="reader-description-toggle"
+            :aria-expanded="descriptionExpanded"
+            @click="descriptionExpanded = !descriptionExpanded"
+          >{{ descriptionExpanded ? "收起" : "展开简介" }}</button>
         </div>
       </header>
       <p v-if="bookError" class="viewer-action-error" role="alert">{{ bookError }}</p>
@@ -509,9 +554,48 @@ async function link(event: MouseEvent) {
   gap: 20px;
   align-items: flex-start;
 }
-.reader-book-heading img { width: min(22vw, 112px); max-height: 160px; object-fit: contain; }
+.reader-book-heading img { width: min(22vw, 112px); max-height: 160px; object-fit: contain; flex-shrink: 0; }
+.reader-book-meta { flex: 1; min-width: 0; }
 .reader-book-heading h1 { margin: 0; font-size: 1.45rem; }
 .reader-book-heading p { color: var(--text-assist); overflow-wrap: anywhere; }
+.reader-book-author { margin: 6px 0 0; font-size: 14px; }
+.reader-book-description {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-line;
+}
+.reader-book-description.is-collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+}
+.reader-description-toggle {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+  padding: 2px 8px;
+  margin-inline-start: -8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--primary-hover);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+.reader-description-toggle:hover {
+  background: var(--hover-bg);
+  color: var(--text-main);
+}
+.reader-description-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
 .reader-book-nav {
   display: flex;
   align-items: center;

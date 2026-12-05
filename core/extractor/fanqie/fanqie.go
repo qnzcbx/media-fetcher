@@ -164,8 +164,18 @@ func New() *Extractor {
 	}
 }
 
+var _ extractor.NativeBookExtractor = (*Extractor)(nil)
+
 func (*Extractor) SiteID() string     { return SiteID }
 func (e *Extractor) Revision() string { return e.revision }
+
+func (*Extractor) ParseBookID(raw string) (string, error) {
+	target, err := ParseURL(raw)
+	if err != nil {
+		return "", err
+	}
+	return target.BookID, nil
+}
 
 func (*Extractor) Match(raw string) bool {
 	_, err := ParseURL(raw)
@@ -352,8 +362,8 @@ func (e *Extractor) BodyForBook(ctx context.Context, expectedBookID string, chap
 	return root, nil
 }
 
-// BookChapterAdapter 为特定作品固定 expectedBookID，满足 media.BookChapterSource 接口。
-func (e *Extractor) BookChapterAdapter(bookID string) *BookAdapter {
+// BookChapterAdapter 为特定作品固定 expectedBookID，满足 extractor.BookChapterSource 接口。
+func (e *Extractor) BookChapterAdapter(bookID string) extractor.BookChapterSource {
 	return &BookAdapter{ext: e, bookID: bookID}
 }
 

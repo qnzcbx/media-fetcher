@@ -14,8 +14,6 @@ import (
 
 	"media-fetcher/core/booksource"
 	"media-fetcher/core/extractor"
-	"media-fetcher/core/extractor/fanqie"
-	"media-fetcher/core/extractor/jjwxc"
 	"media-fetcher/core/media"
 	"media-fetcher/pkg/fsutil"
 )
@@ -582,7 +580,7 @@ func (s *DesktopService) doBookSourceArchive(ctx context.Context, params Downloa
 	// 优先校验已冻结的后端目录快照，避免点击下载或暂停恢复时反复抓取数十页目录。
 	frozen, hasFrozen := loadFrozenBookCatalog(params.workDir, opts, params.MediaID)
 
-	if (opts.SourceID == fanqie.SiteID || opts.SourceID == jjwxc.SiteID) && opts.ActiveSourceKind != "alternative" {
+	if media.IsNativeBookSite(opts.SourceID) && opts.ActiveSourceKind != "alternative" {
 		source, book, siteID, err = resolveNativeBookArchive(ctx, ext, params, opts, frozen, hasFrozen)
 	} else {
 		var bookSrcs *media.BookSources
@@ -676,7 +674,7 @@ func (s *DesktopService) MatchBookSource(raw string) bool {
 	return err == nil && ext.SiteID() == media.BookSourceSite
 }
 
-// resolveNativeBookArchive 汇聚番茄小说与晋江文学城两个原生文学平台的目录与章节来源解析。
+// resolveNativeBookArchive 统一分派实现 NativeBookExtractor 契约的原生文学平台目录与章节来源解析。
 func resolveNativeBookArchive(
 	ctx context.Context,
 	ext extractor.Extractor,
@@ -685,56 +683,27 @@ func resolveNativeBookArchive(
 	frozen extractor.BookSourceWork,
 	hasFrozen bool,
 ) (media.BookChapterSource, extractor.BookSourceWork, string, error) {
-	switch e := ext.(type) {
-	case *fanqie.Extractor:
-		if opts.SourceID != fanqie.SiteID {
-			return nil, extractor.BookSourceWork{}, "", extractor.ErrUnsupportedMedia
-		}
-		if e.Revision() != opts.Revision {
-			return nil, extractor.BookSourceWork{}, "", media.ErrBookSourceChanged
-		}
-		if hasFrozen {
-			return e.BookChapterAdapter(frozen.ID), frozen, fanqie.SiteID, nil
-		}
-		target, perr := fanqie.ParseURL(params.URL)
-		if perr != nil {
-			return nil, extractor.BookSourceWork{}, "", perr
-		}
-		bookID := target.BookID
-		if bookID == "" {
-			bookID = params.MediaID
-		}
-		book, err := e.InspectBook(ctx, bookID)
-		if err != nil {
-			return nil, extractor.BookSourceWork{}, "", err
-		}
-		_ = saveFrozenBookCatalog(params.workDir, book, opts.ChapterIDs)
-		return e.BookChapterAdapter(book.ID), book, fanqie.SiteID, nil
-	case *jjwxc.Extractor:
-		if opts.SourceID != jjwxc.SiteID {
-			return nil, extractor.BookSourceWork{}, "", extractor.ErrUnsupportedMedia
-		}
-		if e.Revision() != opts.Revision {
-			return nil, extractor.BookSourceWork{}, "", media.ErrBookSourceChanged
-		}
-		if hasFrozen {
-			return e.BookChapterAdapter(frozen.ID), frozen, jjwxc.SiteID, nil
-		}
-		target, perr := jjwxc.ParseURL(params.URL)
-		if perr != nil {
-			return nil, extractor.BookSourceWork{}, "", perr
-		}
-		bookID := target.BookID
-		if bookID == "" {
-			bookID = params.MediaID
-		}
-		book, err := e.InspectBook(ctx, bookID)
-		if err != nil {
-			return nil, extractor.BookSourceWork{}, "", err
-		}
-		_ = saveFrozenBookCatalog(params.workDir, book, opts.ChapterIDs)
-		return e.BookChapterAdapter(book.ID), book, jjwxc.SiteID, nil
-	default:
+	native, ok := ext.(extractor.NativeBookExtractor)
+	if !ok || opts.SourceID != native.SiteID() {
 		return nil, extractor.BookSourceWork{}, "", extractor.ErrUnsupportedMedia
 	}
+	if native.Revision() != opts.Revision {
+		return nil, extractor.BookSourceWork{}, "", media.ErrBookSourceChanged
+	}
+	if hasFrozen {
+		return native.BookChapterAdapter(frozen.ID), frozen, native.SiteID(), nil
+	}
+	bookID, perr := native.ParseBookID(params.URL)
+	if perr != nil {
+		return nil, extractor.BookSourceWork{}, "", perr
+	}
+	if bookID == "" {
+		bookID = params.MediaID
+	}
+	book, err := native.InspectBook(ctx, bookID)
+	if err != nil {
+		return nil, extractor.BookSourceWork{}, "", err
+	}
+	_ = saveFrozenBookCatalog(params.workDir, book, opts.ChapterIDs)
+	return native.BookChapterAdapter(book.ID), book, native.SiteID(), nil
 }
