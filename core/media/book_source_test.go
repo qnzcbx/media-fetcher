@@ -12,6 +12,7 @@ import (
 	"media-fetcher/core/booksource"
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/ebook"
+	"media-fetcher/core/extractor"
 )
 
 type stubBook struct {
@@ -76,5 +77,54 @@ func TestArchiveBookFormatsAndScopedResume(t *testing.T) {
 	}
 	if src.calls["c1"] != 2 || src.calls["c2"] != 3 {
 		t.Fatalf("不同来源共享旧缓存: %v", src.calls)
+	}
+}
+
+func TestArchiveBookProgressTracksSuccessAndFailureSeparately(t *testing.T) {
+	book := booksource.Book{
+		ID: "work-p", SourceID: "fanqie", SourceURL: "https://fanqienovel.com/page/727",
+		Title: "进度校验", Chapters: []booksource.Chapter{
+			{ID: "1001", Title: "一", AccessStatus: "available"},
+			{ID: "1002", Title: "二", AccessStatus: "available"},
+			{ID: "1003", Title: "三", Locked: true, AccessStatus: "locked"},
+		},
+	}
+	var events []BookArchiveProgress
+	src := stubBook{revision: "r1", calls: map[string]int{}, fail: "1002"}
+	_, err := ArchiveBookSource(t.Context(), src, book, []string{"1001", "1002"}, t.TempDir(), "epub", func(p BookArchiveProgress) {
+		events = append(events, p)
+	})
+	if err == nil {
+		t.Fatal("预期第二章失败")
+	}
+	last := events[len(events)-1]
+	if last.Ready != 1 || last.Total != 2 || last.Failed != 1 || last.Skipped != 1 || last.Publishing {
+		t.Fatalf("进度统计混淆了失败与成功: %+v", last)
+	}
+	if src.calls["1003"] != 0 {
+		t.Fatal("不应向锁定章节发起请求")
+	}
+}
+
+func TestMultiSourceMatchWarningAndValidation(t *testing.T) {
+	origin := extractor.BookWorkOrigin{
+		SiteID: "fanqie", WorkID: "727", Title: "戏神", Author: "三九音域",
+		SourceURL: "https://fanqienovel.com/page/727", SourceName: "番茄小说", ChapterCount: 100,
+	}
+	switched := booksource.Book{
+		ID: "alt1", Title: "戏神（校对版）", Author: "另一作者", ChapterCount: 80,
+	}
+	warn := BuildSourceMatchWarning(origin, switched)
+	if !strings.Contains(warn, "作者与原始平台不一致") || !strings.Contains(warn, "书名与原始平台存在差异") {
+		t.Fatalf("差异提示缺失: %q", warn)
+	}
+	// 接受番茄数字章节 ID 与 64 位 hex 章节 ID。
+	rev := strings.Repeat("a", 64)
+	if err := ValidateBookArchive(BookArchiveOptions{
+		SourceID: "fanqie", Revision: rev, Format: "epub",
+		ChapterIDs: []string{"7276663560427471412"}, ActiveSourceKind: "original",
+		ActiveSourceURL: "https://fanqienovel.com/page/7276384138653862966",
+	}); err != nil {
+		t.Fatalf("有效番茄归档参数被拒绝: %v", err)
 	}
 }

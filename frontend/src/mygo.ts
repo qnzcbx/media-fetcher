@@ -35,6 +35,8 @@ export interface BookArchiveOptions {
   Revision: string;
   Format: string;
   ChapterIDs: string[];
+  ActiveSourceURL?: string;
+  ActiveSourceKind?: string;
 }
 
 export interface BookContentsItem {
@@ -49,7 +51,9 @@ export interface BookSourceChapter {
   id: string;
   title: string;
   volume: string;
+  order?: number;
   locked: boolean;
+  accessStatus?: string;
 }
 
 export interface BookSourceWork {
@@ -60,11 +64,39 @@ export interface BookSourceWork {
   description: string;
   cover: string;
   language: string;
+  status?: string;
+  edition?: string;
+  chapterCount?: number;
   sourceId: string;
   sourceName: string;
   sourceUrl: string;
   revision: string;
+  activeSourceKind?: string;
+  origin?: BookWorkOrigin;
+  sources?: BookTextSource[];
+  matchWarning?: string;
   chapters: BookSourceChapter[];
+}
+
+export interface BookTextSource {
+  kind: string;
+  sourceId: string;
+  sourceName: string;
+  sourceUrl: string;
+  edition?: string;
+  revision: string;
+  active: boolean;
+  matchNote?: string;
+}
+
+export interface BookWorkOrigin {
+  siteId: string;
+  workId: string;
+  title: string;
+  author?: string;
+  sourceUrl: string;
+  sourceName: string;
+  chapterCount?: number;
 }
 
 /** ClipboardReadResult 描述桌面端原生剪贴板文本读取结果。 */
@@ -159,6 +191,7 @@ export interface DownloadSettings {
   adaptive: boolean;
   speedLimit: number;
   autoResume: boolean;
+  allowBookSourceTun: boolean;
 }
 
 export interface DownloadTask {
@@ -321,6 +354,8 @@ export interface ProgressInfo {
   completedItems: number;
   archiveReady: number;
   archiveTotal: number;
+  archiveFailed?: number;
+  archiveSkipped?: number;
   overallDownloaded: number;
   overallTotal: number;
   taskId: string;
@@ -476,6 +511,8 @@ export const DesktopService = {
   /** ShowMainWindow 恢复隐藏或最小化的主窗口并置前聚焦，保持现有页面与任务状态不变。 */
   showMainWindow: bind<[], void>("DesktopService.ShowMainWindow", () => []),
   startDownload: bind<[DownloadParams], void>("DesktopService.StartDownload", (params: DownloadParams) => [params]),
+  /** SwitchBookSource 在原始平台与已显式绑定的备选书源之间互斥切换，始终重新加载目标来源的真实目录。 */
+  switchBookSource: bind<[string, string, string], MediaInfoResponse>("DesktopService.SwitchBookSource", (originURL: string, targetSourceID: string, targetURL: string) => [originURL, targetSourceID, targetURL]),
   /** SyncLifecyclePreferences 将前端持久化偏好同步到 Go 侧内存状态。 */
   syncLifecyclePreferences: bind<[LifecyclePreferences], void>("DesktopService.SyncLifecyclePreferences", (prefs: LifecyclePreferences) => [prefs]),
   /** ValidateDownloadDirectory 在目录解析之外检查实际写入能力。 */

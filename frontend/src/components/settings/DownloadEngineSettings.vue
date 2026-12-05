@@ -59,6 +59,10 @@ async function save() {
       <span>重启后自动继续队列</span>
       <input v-model="draft.autoResume" type="checkbox" />
     </label>
+    <label title="仅对用户显式配置的公网 HTTPS 本地书源生效，仍拒绝本地与私网地址">
+      <span>本地书源兼容 TUN 网卡 <small>Fake IP</small></span>
+      <input v-model="draft.allowBookSourceTun" type="checkbox" />
+    </label>
     <div class="engine-actions">
       <button type="submit" :disabled="busy">保存设置</button>
       <span v-if="message" :role="failed ? 'alert' : 'status'">{{ message }}</span>

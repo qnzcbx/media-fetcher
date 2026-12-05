@@ -26,7 +26,8 @@
   --site-icon-mat: #ccecf6;
   --site-icon-mark: #fff;
   --site-badge-bilibili: #007da9;
-  --site-badge-youtube: #df141b;
+  --site-badge-youtube: #ff0000;
+  --site-badge-youtube-bg: #ffffff;
   --site-badge-x: #080a0c;
   --site-badge-bluesky: #0879e8;
   --site-badge-instagram: radial-gradient(circle at 24% 106%, #ffce60 5%, #ed723a 30%, #d83176 54%, #8a36b1 76%, #4c51c4 100%);
@@ -34,6 +35,7 @@
   --site-badge-tiktok-cyan: #25f4ee;
   --site-badge-tiktok-pink: #fe2c55;
   --site-badge-lofter: #087c46;
+  --site-badge-fanqie: #e84e22;
 
   --selection-bg: #caedf6;
   --selection-text: #17323c;

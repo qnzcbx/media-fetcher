@@ -9,6 +9,8 @@ const STAGE_LABELS: Record<string, string> = {
   remuxing: "封装中",
   transcoding: "转码中",
   processing: "处理文件中",
+  archiving: "获取章节",
+  publishing: "生成文件中",
   paused: "已暂停",
   pausing: "暂停中",
   queued: "等待下载",
@@ -41,11 +43,13 @@ export const formatRate = (bytes: number) =>
 
 export const taskTransferText = (progress?: ProgressInfo, chapters = false) => {
   if (!progress) return "";
-  const { overallDownloaded, overallTotal, bytesPerSecond, completedItems, archiveReady, archiveTotal } = progress;
+  const { overallDownloaded, overallTotal, bytesPerSecond, completedItems, archiveReady, archiveTotal, archiveFailed } = progress;
   const parts: string[] = [];
   if (bytesPerSecond > 0) parts.push(formatRate(bytesPerSecond));
-  if (archiveTotal > 0) parts.push(chapters ? `已完成 ${archiveReady} / ${archiveTotal} 章` : `已收录 ${archiveReady} / ${archiveTotal} 篇`);
-  else if (completedItems > 0) parts.push("已完成 " + completedItems + " 项");
+  if (archiveTotal > 0) {
+    const base = chapters ? `已成功 ${archiveReady} / ${archiveTotal} 章` : `已收录 ${archiveReady} / ${archiveTotal} 篇`;
+    parts.push(archiveFailed ? `${base} · 失败 ${archiveFailed}` : base);
+  } else if (completedItems > 0) parts.push("已完成 " + completedItems + " 项");
   if (bytesPerSecond > 0 && overallTotal > overallDownloaded) {
     const seconds = Math.ceil((overallTotal - overallDownloaded) / bytesPerSecond);
     parts.push(seconds < 60 ? "约 " + seconds + " 秒" : "约 " + Math.ceil(seconds / 60) + " 分钟");

@@ -24,6 +24,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"media-fetcher/core/auth"
+	"media-fetcher/core/booksource"
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bluesky"
@@ -38,6 +39,7 @@ type DesktopService struct {
 	accountUses map[string]int
 	credService *auth.CredentialService
 	registry    *extractor.Registry
+	bookSources *mediacore.BookSources
 	win         *mygo.Window
 
 	// 下载状态
@@ -120,16 +122,20 @@ func NewDesktopService() (*DesktopService, error) {
 	if err != nil {
 		return nil, err
 	}
-	sources, sourceErr := mediacore.LoadBookSources(filepath.Join(filepath.Dir(historyDir), "book-sources"))
-	if sourceErr != nil {
-		log.Printf("读取本地书源失败: %v", sourceErr)
-	}
-	reg.Register(sources)
 	service := &DesktopService{
 		historyDir:  historyDir,
 		credService: credService,
 		registry:    reg,
 	}
+	sources, sourceErr := mediacore.LoadBookSourcesWithOptions(
+		filepath.Join(filepath.Dir(historyDir), "book-sources"),
+		booksource.Options{AllowTunFakeIPFunc: service.allowBookSourceTun},
+	)
+	if sourceErr != nil {
+		log.Printf("读取本地书源失败: %v", sourceErr)
+	}
+	service.bookSources = sources
+	reg.Register(sources)
 	if err := service.loadDownloadQueue(); err != nil {
 		log.Printf("读取下载队列失败: %v", err)
 	}
@@ -204,6 +210,9 @@ func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResp
 		if err == nil {
 			if media.LofterWork != nil {
 				lofter.ProbeImageSizes(ctx, media.Images, s.credService.GetAnonymousClient(lofter.SiteID))
+			}
+			if media.BookSource != nil && s.bookSources != nil {
+				s.bookSources.AttachAlternatives(media.BookSource)
 			}
 			s.saveExtractSnapshotForGeneration(generation, urlStr, accountID, media)
 		}
@@ -465,6 +474,8 @@ type ProgressInfo struct {
 	CompletedItems    int                    `json:"completedItems"`
 	ArchiveReady      int                    `json:"archiveReady"`
 	ArchiveTotal      int                    `json:"archiveTotal"`
+	ArchiveFailed     int                    `json:"archiveFailed,omitempty"`
+	ArchiveSkipped    int                    `json:"archiveSkipped,omitempty"`
 	OverallDownloaded int64                  `json:"overallDownloaded"`
 	OverallTotal      int64                  `json:"overallTotal"`
 	TaskID            string                 `json:"taskId"`

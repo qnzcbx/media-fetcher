@@ -23,12 +23,14 @@ func handleBook(ctx context.Context, args []string) (runErr error) {
 		return errors.New("用法：book inspect|download -source RULE.json [选项] <URL>")
 	}
 	action := args[0]
+	ctx = downloader.NewBudget(0).Task(ctx, downloader.MaxTaskConnections, true, 0)
 	fs := flag.NewFlagSet("book "+action, flag.ContinueOnError)
 	rule := fs.String("source", "", "本地书源 JSON")
 	output := fs.String("output", ".", "输出目录")
 	format := fs.String("format", "epub", "归档格式 epub/txt/md/docx")
 	chapters := fs.String("chapters", "", "章节序号或区间，例如 1,4-7")
 	resume := fs.Bool("resume", false, "保留并恢复已完成章节")
+	allowTun := fs.Bool("allow-tun-fakeip", false, "允许该书源域名在 TUN Fake IP（198.18.0.0/15）环境下访问")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -46,7 +48,7 @@ func handleBook(ctx context.Context, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
-	source, err := booksource.Load(file)
+	source, err := booksource.LoadWithOptions(file, booksource.Options{AllowTunFakeIP: *allowTun})
 	file.Close()
 	if err != nil {
 		return err
@@ -83,9 +85,13 @@ func handleBook(ctx context.Context, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
-	path, err := media.ArchiveBookSource(ctx, source, book, ids, out, *format, func(done, total int, publishing bool) {
-		if !publishing && (done == total || done%10 == 0) {
-			fmt.Fprintf(os.Stderr, "已完成 %d / %d 章\n", done, total)
+	path, err := media.ArchiveBookSource(ctx, source, book, ids, out, *format, func(p media.BookArchiveProgress) {
+		if p.Publishing {
+			fmt.Fprintf(os.Stderr, "正在生成最终文档（已成功 %d / %d 章）...\n", p.Ready, p.Total)
+			return
+		}
+		if p.Ready > 0 && (p.Ready == p.Total || p.Ready%10 == 0) {
+			fmt.Fprintf(os.Stderr, "已成功 %d / %d 章\n", p.Ready, p.Total)
 		}
 	})
 	if err != nil {

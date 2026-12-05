@@ -14,9 +14,7 @@ Media Fetcher Windows (amd64) 完整发布包在 `tools/` 目录随附以下独�
 
 | 图标 | 署名 | 原始素材 | 本项目调整 |
 | --- | --- | --- | --- |
-| arcticons:bilibili | Donnnno 与 Arcticons 贡献者 | [Iconify 条目](https://icon-sets.iconify.design/arcticons/bilibili/) | 转为结构化 SVG 数据，默认描边调整为 2.5，增加可选蓝色 |
 | arcticons:lofter | Donnnno 与 Arcticons 贡献者 | [Iconify 条目](https://icon-sets.iconify.design/arcticons/lofter/) | 转为结构化 SVG 数据，默认描边调整为 3.0，增加可选绿色 |
-| arcticons:youtube | Donnnno 与 Arcticons 贡献者 | [Iconify 条目](https://icon-sets.iconify.design/arcticons/youtube/) | 转为结构化 SVG 数据，默认描边调整为 2.5，增加可选红色 |
 
 素材来自 [Arcticons](https://github.com/Arcticons-Team/Arcticons)，按 [Iconify 集合数据](https://github.com/iconify/icon-sets/blob/master/json/arcticons.json) 于 2026-11-25 收录，使用集合中公布的署名。原始路径和 48 × 48 坐标系保持不变。
 
@@ -28,6 +26,8 @@ Media Fetcher Windows (amd64) 完整发布包在 `tools/` 目录随附以下独�
 | --- | --- | --- | --- |
 | **Parisienne** (`Parisienne.ttf`) | Copyright (c) 2012 Brian J. Bonislawsky DBA Astigmatic (AOETI), with Reserved Font Name "Parisienne" | **SIL Open Font License 1.1** ([OFL-1.1](https://openfontlicense.org)) | 用于首页静态花体字标与 `@mfetch/creative-logo` 组件包 `handwriting` 作品（包内附完整 `LICENSE-OFL-1.1.txt`） |
 
+Bilibili 与 YouTube 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/tree/develop/icons)（`bilibili.svg`、`youtube.svg`，[CC0-1.0](https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md)），保留原始路径与 24 × 24 `viewBox`，颜色沿用应用主题。商标权归相应权利人。
+
 X 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/x.svg)，项目代码以 [CC0-1.0](https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md) 发布，图标保持原始 path 和 viewBox，颜色继承应用主题。商标权归相应权利人。
 
 Bluesky 蝴蝶标识取自 [Simple Icons](https://simpleicons.org/?q=bluesky)，使用相同的 CC0-1.0 项目许可，保留原始路径与 viewBox。浅色和深色主题使用 [Bluesky 品牌色板](https://bsky.social/about/support/branding)中的蓝色。商标权归 Bluesky Social PBC。
@@ -35,6 +35,8 @@ Bluesky 蝴蝶标识取自 [Simple Icons](https://simpleicons.org/?q=bluesky)，
 Instagram 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/instagram.svg)（CC0-1.0 项目），保留原始路径与 viewBox，颜色沿用应用主题。商标权归相应权利人。
 
 TikTok 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/tiktok.svg)（CC0-1.0 项目），保留原始路径与 viewBox，颜色沿用应用主题。商标权归相应权利人。
+
+番茄小说首页入口图标由 Media Fetcher 原创极简几何线条绘制（48 × 48 坐标系，MIT），仅用于标明支持的平台，不表示官方合作关系。
 
 ## 四、LOFTER 导出与本地阅读
 

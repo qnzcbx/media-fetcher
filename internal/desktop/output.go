@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 
+	"media-fetcher/core/extractor/fanqie"
 	"media-fetcher/core/extractor/lofter"
 	mediacore "media-fetcher/core/media"
 	"media-fetcher/pkg/fsutil"
@@ -14,8 +15,8 @@ func validateDownload(p DownloadParams, site string) error {
 	hasVideo := p.VideoID >= 0 || p.VideoKey != ""
 	hasAudio := p.AudioID >= 0 || p.AudioKey != ""
 	if p.BookArchive != nil {
-		if site != mediacore.BookSourceSite || p.Mode != "archive" || hasVideo || hasAudio || p.AccountID != "" || p.LofterArchive != nil ||
-			p.AudioFormat != "" || len(p.MediaSelections) != 0 || len(p.SelectedImage) != 0 || len(p.MediaID) != 64 {
+		if (site != mediacore.BookSourceSite && site != fanqie.SiteID) || p.Mode != "archive" || hasVideo || hasAudio || p.AccountID != "" || p.LofterArchive != nil ||
+			p.AudioFormat != "" || len(p.MediaSelections) != 0 || len(p.SelectedImage) != 0 || !mediacore.ValidBookIdentity(p.MediaID) {
 			return errors.New("书源归档参数与资源不匹配")
 		}
 		return mediacore.ValidateBookArchive(*p.BookArchive)

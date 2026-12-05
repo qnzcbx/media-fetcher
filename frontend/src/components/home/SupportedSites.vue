@@ -10,6 +10,7 @@ const sites: { id: BrandName; label: string }[] = [
   { id: "instagram", label: "Instagram" },
   { id: "tiktok", label: "TikTok" },
   { id: "lofter", label: "LOFTER" },
+  { id: "fanqie", label: "番茄小说" },
 ];
 </script>
 
@@ -18,7 +19,10 @@ const sites: { id: BrandName; label: string }[] = [
     <li v-for="site in sites" :key="site.id" class="supported-site" :data-site="site.id">
       <span class="site-symbol">
         <span class="site-badge">
-          <BrandIcon :name="site.id" :size="site.id === 'bilibili' || site.id === 'youtube' || site.id === 'lofter' ? 23 : 19" />
+          <BrandIcon
+            :name="site.id"
+            :size="site.id === 'lofter' || site.id === 'fanqie' ? 20 : 17"
+          />
         </span>
       </span>
       <span>{{ site.label }}</span>
@@ -31,53 +35,67 @@ const sites: { id: BrandName; label: string }[] = [
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 12px;
-  margin: 16px 0 0;
+  gap: 10px 12px;
+  margin: 12px 0 0;
   padding: 0;
   list-style: none;
 }
 
 .supported-site {
   display: flex;
-  flex: 0 0 68px;
+  flex: 0 0 62px;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
   color: var(--text-assist);
   font-size: 12px;
+  line-height: 1.25;
 }
 
 .site-symbol {
   display: grid;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   place-items: center;
-  border-radius: 12px;
+  border-radius: 11px;
   background: var(--site-icon-mat);
-  transition: background-color 160ms ease;
-}
-
-.supported-site:hover .site-symbol {
-  background: color-mix(in srgb, var(--site-icon-mat), var(--primary) 24%);
 }
 
 .site-badge {
   display: grid;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   place-items: center;
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--site-badge-background);
-  color: var(--site-icon-mark);
+  color: var(--site-badge-mark, var(--site-icon-mark));
 }
 
-[data-site="bilibili"] { --site-badge-background: var(--site-badge-bilibili); }
-[data-site="youtube"] { --site-badge-background: var(--site-badge-youtube); }
-[data-site="twitter"] { --site-badge-background: var(--site-badge-x); }
-[data-site="bluesky"] { --site-badge-background: var(--site-badge-bluesky); }
-[data-site="instagram"] { --site-badge-background: var(--site-badge-instagram); }
-[data-site="tiktok"] { --site-badge-background: var(--site-badge-tiktok); }
-[data-site="lofter"] { --site-badge-background: var(--site-badge-lofter); }
+[data-site="bilibili"] {
+  --site-badge-background: var(--site-badge-bilibili);
+}
+[data-site="youtube"] {
+  --site-badge-background: var(--site-badge-youtube-bg);
+  --site-badge-mark: var(--site-badge-youtube);
+}
+[data-site="twitter"] {
+  --site-badge-background: var(--site-badge-x);
+}
+[data-site="bluesky"] {
+  --site-badge-background: var(--site-badge-bluesky);
+}
+[data-site="instagram"] {
+  --site-badge-background: var(--site-badge-instagram);
+}
+[data-site="tiktok"] {
+  --site-badge-background: var(--site-badge-tiktok);
+}
+[data-site="lofter"] {
+  --site-badge-background: var(--site-badge-lofter);
+}
+[data-site="fanqie"] {
+  --site-badge-background: var(--site-badge-fanqie);
+}
 
 [data-site="tiktok"] svg {
   filter: drop-shadow(-0.8px -0.6px 0 var(--site-badge-tiktok-cyan))

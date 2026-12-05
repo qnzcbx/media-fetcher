@@ -169,24 +169,66 @@ type ExtractOptions struct {
 	RequireAuth bool   // 若为 true，凭据不可用时报错 ErrCredentialExpired，严禁静默回退至匿名低画质。
 }
 
+// BookChapterAccess 描述章节的访问权限状态。
+const (
+	ChapterAccessAvailable   = "available"
+	ChapterAccessLocked      = "locked"
+	ChapterAccessAuthorized  = "authorized"
+	ChapterAccessUnknown     = "unknown"
+	ChapterAccessUnavailable = "unavailable"
+)
+
 type BookSourceChapter struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Volume string `json:"volume"`
-	URL    string `json:"-"`
-	Locked bool   `json:"locked"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Volume       string `json:"volume"`
+	Order        int    `json:"order,omitempty"`
+	URL          string `json:"-"`
+	Locked       bool   `json:"locked"`
+	AccessStatus string `json:"accessStatus,omitempty"`
 }
+
+// BookWorkOrigin 记录作品原始平台的规范身份，独立于当前选中的正文来源。
+type BookWorkOrigin struct {
+	SiteID       string `json:"siteId"`
+	WorkID       string `json:"workId"`
+	Title        string `json:"title"`
+	Author       string `json:"author,omitempty"`
+	SourceURL    string `json:"sourceUrl"`
+	SourceName   string `json:"sourceName"`
+	ChapterCount int    `json:"chapterCount,omitempty"`
+}
+
+// BookTextSource 描述同一作品实际可用的正文来源选项。
+type BookTextSource struct {
+	Kind       string `json:"kind"` // "original" | "alternative"
+	SourceID   string `json:"sourceId"`
+	SourceName string `json:"sourceName"`
+	SourceURL  string `json:"sourceUrl"`
+	Edition    string `json:"edition,omitempty"`
+	Revision   string `json:"revision"`
+	Active     bool   `json:"active"`
+	MatchNote  string `json:"matchNote,omitempty"`
+}
+
 type BookSourceWork struct {
-	CoverPreview string              `json:"coverPreview,omitempty"`
-	ID           string              `json:"id"`
-	Title        string              `json:"title"`
-	Author       string              `json:"author"`
-	Description  string              `json:"description"`
-	Cover        string              `json:"cover"`
-	Language     string              `json:"language"`
-	SourceID     string              `json:"sourceId"`
-	SourceName   string              `json:"sourceName"`
-	SourceURL    string              `json:"sourceUrl"`
-	Revision     string              `json:"revision"`
-	Chapters     []BookSourceChapter `json:"chapters"`
+	CoverPreview     string              `json:"coverPreview,omitempty"`
+	ID               string              `json:"id"`
+	Title            string              `json:"title"`
+	Author           string              `json:"author"`
+	Description      string              `json:"description"`
+	Cover            string              `json:"cover"`
+	Language         string              `json:"language"`
+	Status           string              `json:"status,omitempty"`
+	Edition          string              `json:"edition,omitempty"`
+	ChapterCount     int                 `json:"chapterCount,omitempty"`
+	SourceID         string              `json:"sourceId"`
+	SourceName       string              `json:"sourceName"`
+	SourceURL        string              `json:"sourceUrl"`
+	Revision         string              `json:"revision"`
+	ActiveSourceKind string              `json:"activeSourceKind,omitempty"`
+	Origin           *BookWorkOrigin     `json:"origin,omitempty"`
+	Sources          []BookTextSource    `json:"sources,omitempty"`
+	MatchWarning     string              `json:"matchWarning,omitempty"`
+	Chapters         []BookSourceChapter `json:"chapters"`
 }

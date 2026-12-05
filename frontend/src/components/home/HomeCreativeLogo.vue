@@ -65,7 +65,7 @@ let currentMountedId: ArtworkId | null = null;
 let activeInstances = 0;
 let mountGeneration = 0;
 let resizeObserver: ResizeObserver | null = null;
-let lastMeasuredWidth = 432;
+let lastMeasuredWidth = 384;
 let lastManualSwitchSeq = props.manualSwitchSeq;
 
 const showStaticFallback = computed(
@@ -344,12 +344,12 @@ onBeforeUnmount(() => {
   width: 100%;
   display: flex;
   justify-content: center;
-  margin: 0 auto 22px;
+  margin: 0 auto 14px;
   pointer-events: none;
 }
 
 .creative-logo-slot {
-  width: min(100%, 432px);
+  width: min(100%, 384px);
   aspect-ratio: 3 / 1;
   display: flex;
   align-items: center;

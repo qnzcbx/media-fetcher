@@ -20,6 +20,7 @@ import (
 	"media-fetcher/core/auth"
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
+	"media-fetcher/core/extractor/fanqie"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/tiktok"
 	mediacore "media-fetcher/core/media"
@@ -126,7 +127,7 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 
-	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID {
+	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID || ext.SiteID() == fanqie.SiteID {
 		targetURL = mediacore.CleanSource(targetURL)
 	}
 	fmt.Printf("正在使用 [%s] 解析器解析: %s\n", ext.SiteID(), targetURL)
@@ -158,6 +159,42 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	}
 	if work := media.LofterWork; work != nil {
 		fmt.Printf("正文：%d 字，图片：%d 张\n", work.WordCount, len(media.Images))
+	}
+	if book := media.BookSource; book != nil {
+		if book.Status != "" {
+			fmt.Printf("状态: %s\n", book.Status)
+		}
+		avail, locked, unknown := 0, 0, 0
+		for _, ch := range book.Chapters {
+			if !ch.Locked && ch.ID != "" {
+				avail++
+			} else if ch.AccessStatus == extractor.ChapterAccessUnknown {
+				unknown++
+			} else {
+				locked++
+			}
+		}
+		fmt.Printf("来源: %s (%s)\n", book.SourceName, book.SourceURL)
+		fmt.Printf("目录: 共 %d 章（可归档 %d 章，不可访问 %d 章，状态未知 %d 章）\n", len(book.Chapters), avail, locked, unknown)
+		limit := min(len(book.Chapters), 15)
+		for i := 0; i < limit; i++ {
+			ch := book.Chapters[i]
+			status := ""
+			if ch.Locked {
+				status = " [不可访问]"
+				if ch.AccessStatus == extractor.ChapterAccessUnknown {
+					status = " [状态未知]"
+				}
+			}
+			vol := ""
+			if ch.Volume != "" {
+				vol = "[" + ch.Volume + "] "
+			}
+			fmt.Printf("  [%d] %s%s%s\n", i+1, vol, ch.Title, status)
+		}
+		if len(book.Chapters) > limit {
+			fmt.Printf("  ... 其余 %d 章已省略\n", len(book.Chapters)-limit)
+		}
 	}
 
 	for i, item := range media.MediaItems {
@@ -321,9 +358,10 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	audioFormat := fs.String("audio-format", "original", "音频输出 original/m4a/mp3")
 	audioOnly := fs.Bool("audio-only", false, "仅下载音频")
 	videoOnly := fs.Bool("video-only", false, "仅下载视频")
-	documentFormat := fs.String("format", "", "LOFTER 导出格式 txt/md/docx/epub，或 images")
+	documentFormat := fs.String("format", "", "文档导出格式 txt/md/docx/epub（LOFTER 另支持 images）")
 	saveMode := fs.String("save", "separate", "LOFTER 合集保存方式 separate/merge")
 	works := fs.String("works", "", "LOFTER 合集作品序号，从 1 开始并用逗号分隔")
+	chapters := fs.String("chapters", "", "小说章节序号或区间，例如 1,4-7")
 	requireAuth := fs.Bool("require-auth", false, "必须使用登录账号")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -354,8 +392,9 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 
 	if *resume {
 		mergedEPUB := ext.SiteID() == lofter.SiteID && *saveMode == "merge" && (*documentFormat == "" || *documentFormat == "epub")
-		if !mergedEPUB && ext.SiteID() != "bilibili" && ext.SiteID() != "youtube" {
-			return errors.New("CLI 恢复适用于 Bilibili、YouTube 单视频轨道及 LOFTER 合并 EPUB")
+		bookResume := ext.SiteID() == fanqie.SiteID
+		if !mergedEPUB && !bookResume && ext.SiteID() != "bilibili" && ext.SiteID() != "youtube" {
+			return errors.New("CLI 恢复适用于 Bilibili、YouTube 单视频轨道、LOFTER 合并 EPUB 及番茄小说归档")
 		}
 		out, err := filepath.Abs(*outputDir)
 		if err != nil {
@@ -368,10 +407,16 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		defer func() { cleanup(runErr == nil) }()
 		ctx = downloader.WithWorkspace(ctx, work)
 	}
-	if ext.SiteID() != lofter.SiteID && (*documentFormat != "" || *saveMode != "separate" || *works != "") {
-		return errors.New("归档参数仅适用于 LOFTER")
+	if ext.SiteID() != lofter.SiteID && (*saveMode != "separate" || *works != "") {
+		return errors.New("合集参数仅适用于 LOFTER")
 	}
-	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID {
+	if ext.SiteID() != lofter.SiteID && ext.SiteID() != fanqie.SiteID && *documentFormat != "" {
+		return errors.New("文档格式参数仅适用于 LOFTER 或小说平台")
+	}
+	if ext.SiteID() != fanqie.SiteID && *chapters != "" {
+		return errors.New("章节参数仅适用于小说平台")
+	}
+	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID || ext.SiteID() == fanqie.SiteID {
 		targetURL = mediacore.CleanSource(targetURL)
 	}
 	fmt.Printf("正在解析资源: %s\n", targetURL)
@@ -389,6 +434,43 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	}
 	if err := os.MkdirAll(*outputDir, 0755); err != nil {
 		return fmt.Errorf("创建输出目录失败: %w", err)
+	}
+
+	if media.BookSource != nil && ext.SiteID() == fanqie.SiteID {
+		if *audioOnly || *videoOnly || *audioIdx != -1 || *videoIdx != -1 || *audioKey != "" || *videoKey != "" || *mediaIndex != 0 {
+			return errors.New("番茄小说不接受音视频轨道参数")
+		}
+		fq, ok := ext.(*fanqie.Extractor)
+		if !ok {
+			return extractor.ErrUnsupportedMedia
+		}
+		fmtChoice := *documentFormat
+		if fmtChoice == "" {
+			fmtChoice = "epub"
+		}
+		book := *media.BookSource
+		ids, err := selectBookChapters(ctx, fq.Revision(), book, *chapters)
+		if err != nil {
+			return err
+		}
+		out, err := filepath.Abs(*outputDir)
+		if err != nil {
+			return err
+		}
+		path, err := mediacore.ArchiveBookSource(ctx, fq.BookChapterAdapter(book.ID), book, ids, out, fmtChoice, func(p mediacore.BookArchiveProgress) {
+			if p.Publishing {
+				fmt.Fprintf(os.Stderr, "正在生成最终文档（已成功 %d / %d 章）...\n", p.Ready, p.Total)
+				return
+			}
+			if p.Ready > 0 && (p.Ready == p.Total || p.Ready%10 == 0) {
+				fmt.Fprintf(os.Stderr, "已成功 %d / %d 章\n", p.Ready, p.Total)
+			}
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stdout, path)
+		return nil
 	}
 
 	if media.LofterWork != nil || media.LofterCollection != nil {

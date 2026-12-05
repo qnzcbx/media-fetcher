@@ -1,6 +1,6 @@
 # 命令行使用
 
-CLI 与桌面端共用七站装配、媒体下载、封装和不可覆盖发布。同名文件自动顺延。批次部分成功时，CLI 保留已发布文件、列出成功与失败数并返回非零退出码。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
+CLI 与桌面端共用八站装配、媒体下载、封装和不可覆盖发布。同名文件自动顺延。批次部分成功时，CLI 保留已发布文件、列出成功与失败数并返回非零退出码。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
 
 Bilibili 和 YouTube 单视频可加上 `-resume` 保留可验证的轨道断点。中断后在相同输出位置重跑同一命令。指定轨道键可以固定已选规格。
 
@@ -38,6 +38,10 @@ go run ./cmd/media-fetcher-cli download -output ".\downloads" -video-key 242 -au
 go run ./cmd/media-fetcher-cli download -video-only -video-key 242 -output ".\downloads" "https://www.youtube.com/watch?v=jNQXAC9IVRw"
 go run ./cmd/media-fetcher-cli download -audio-only -audio-format original -audio-key 250 -output ".\downloads" "https://www.youtube.com/watch?v=jNQXAC9IVRw"
 go run ./cmd/media-fetcher-cli download -audio-only -audio-format mp3 -output ".\downloads" "https://www.bilibili.com/video/BV1xx411c7mD"
+
+# 番茄小说：解析作品目录与章节访问状态，归档官方公开可访问章节（默认 EPUB）
+go run ./cmd/media-fetcher-cli extract "https://fanqienovel.com/page/7276384138653862966"
+go run ./cmd/media-fetcher-cli download -chapters 1-3 -format epub -output ".\downloads" -resume "https://fanqienovel.com/page/7276384138653862966"
 ```
 
 ## 参数参考
@@ -54,7 +58,8 @@ go run ./cmd/media-fetcher-cli download -audio-only -audio-format mp3 -output ".
 | `-video-only`、`-audio-only` | 仅下载指定类型的轨道 |
 | `-audio-format` | 音频输出，支持 `original`、`m4a`、`mp3` |
 | `-resume` | 保留 Bilibili 或 YouTube 单视频的可验证断点，使用同一命令继续 |
-| `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号 |
+| `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号；番茄小说也使用 `-format` |
+| `-chapters` | 选择番茄小说或本地书源的章节序号或区间（从 1 开始，如 `1,4-7`） |
 
 [本地开发与运行组件](development.md)
 
@@ -83,11 +88,11 @@ go run ./cmd/media-fetcher-cli download -audio-only -audio-format mp3 -output ".
 }
 ```
 
-示例域名和选择器需要替换为实际作品站点。选择器支持标签、类、ID、组合和简单后代关系。可选 `toc` 从作品页提取单独目录的链接，`chapterPath` 限定目录中的章节路径，`blocked` 标记站点的拒绝页面，`encoding` 可指定 UTF-8、GBK 或 GB18030。正文分页规则选择本章的下一页。作品入口使用无查询参数的地址，章节和翻页链接可以在同一站点使用查询参数。
+示例域名和选择器需要替换为实际作品站点。选择器支持标签、类、ID、组合和简单后代关系。可选 `toc` 从作品页提取单独目录的链接，`chapterPath` 限定目录中的章节路径，`exclude` 排除正文容器内的导航或编辑节点，`blocked` 标记站点的拒绝页面，`encoding` 可指定 UTF-8、GBK 或 GB18030，`edition` 与 `alternates` 可显式声明版本说明及原始作品的备选绑定。若本机使用 TUN 虚拟网卡导致 DNS 返回 Fake IP（`198.18.0.0/15`），可在桌面设置或 CLI 显式传入 `-allow-tun-fakeip` 启用兼容（仍拒绝本地与私网地址）。
 
 ```powershell
 go run ./cmd/media-fetcher-cli book inspect -source .\my-library.json "https://books.example/works/sample"
-go run ./cmd/media-fetcher-cli book download -source .\my-library.json -chapters 1,4-7 -format epub -output .\downloads -resume "https://books.example/works/sample"
+go run ./cmd/media-fetcher-cli book download -source .\my-library.json -allow-tun-fakeip -chapters 1,4-7 -format epub -output .\downloads -resume "https://books.example/works/sample"
 ```
 
 `-chapters` 从 1 开始，省略时选择可下载章节。TXT、Markdown、DOCX 和 EPUB 使用同一正文。使用 `-resume` 后，在同一输出位置重跑相同命令可复用已校验的章节。桌面存档后可从下载历史阅读和打开来源页面。书源为匿名配置，使用同域 HTTPS。纯文本正文支持基本排版，站内 JPEG/PNG 封面可随 EPUB 保存。规则不支持自定义脚本、凭证及内嵌正文图片。

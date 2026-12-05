@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -12,6 +13,7 @@ import (
 )
 
 var ErrNonPublicHost = errors.New("主机未解析到允许的公网地址")
+var ErrTunFakeIP = fmt.Errorf("%w（DNS 返回 TUN Fake IP）", ErrNonPublicHost)
 
 var blockedNetworks = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
@@ -43,6 +45,23 @@ func IsPublicIP(ip netip.Addr) bool {
 	return true
 }
 
+// IsLocalHostname 判断主机名是否属于本地、内网专用后缀或 IP 字面量。
+func IsLocalHostname(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(host, ".")))
+	if h == "" || !strings.Contains(h, ".") || net.ParseIP(h) != nil {
+		return true
+	}
+	if h == "localhost" {
+		return true
+	}
+	for _, suffix := range []string{".localhost", ".local", ".internal", ".lan", ".home", ".arpa", ".localdomain"} {
+		if strings.HasSuffix(h, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func NewTransport(trustedFakeIPHost func(string) bool) *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	// 不让代理代为解析目标主机。DNS 检查后直接连接同一个 IP，
@@ -68,17 +87,32 @@ func NewTransport(trustedFakeIPHost func(string) bool) *http.Transport {
 			return nil, err
 		}
 		hasPublicAddress := false
+		hasFakeIP := false
 		for _, ip := range addresses {
-			if !IsPublicIP(ip) && !(fakeIPNetwork.Contains(ip.Unmap()) && trustedFakeIPHost(host)) {
+			unmapped := ip.Unmap()
+			if !IsPublicIP(ip) {
+				if fakeIPNetwork.Contains(unmapped) {
+					hasFakeIP = true
+					if trustedFakeIPHost != nil && trustedFakeIPHost(host) {
+						hasPublicAddress = true
+						conn, err := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(unmapped.String(), port))
+						if err == nil {
+							return conn, nil
+						}
+					}
+				}
 				continue
 			}
 			hasPublicAddress = true
-			conn, err := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+			conn, err := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(unmapped.String(), port))
 			if err == nil {
 				return conn, nil
 			}
 		}
 		if !hasPublicAddress {
+			if hasFakeIP {
+				return nil, ErrTunFakeIP
+			}
 			return nil, ErrNonPublicHost
 		}
 		return nil, errors.New("媒体主机不可访问或地址不受支持")

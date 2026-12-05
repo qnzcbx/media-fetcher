@@ -25,7 +25,7 @@ const emit = defineEmits<{
 const filter = ref("");
 const filters = computed(() => [
   { id: "", name: "全部" },
-  { id: "active", name: "队列" },
+  { id: "active", name: "正在下载" },
   { id: "video", name: "视频" },
   { id: "image", name: "图片" },
   ...(props.cards.some((item) => item.kind === "audio") ? [{ id: "audio", name: "音频" }] : []),

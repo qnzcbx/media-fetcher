@@ -13,6 +13,7 @@ import (
 	"media-fetcher/core/booksource"
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/ebook"
+	"media-fetcher/core/extractor"
 	"media-fetcher/pkg/fsutil"
 )
 
@@ -22,10 +23,19 @@ type BookChapterSource interface {
 	Cover(context.Context, string) ([]byte, string, error)
 }
 
+// BookArchiveProgress 准确区分待下载、已成功、失败、跳过与文件生成阶段，不把处理数冒充成功数。
+type BookArchiveProgress struct {
+	Ready      int
+	Total      int
+	Failed     int
+	Skipped    int
+	Publishing bool
+}
+
 var ErrBookArchivePending = errors.New("书源暂时不可用，继续时复用已完成章节")
 
-// ArchiveBookSource 按冻结的目录身份归档。任一正文失败时保留已校验章节供恢复。
-func ArchiveBookSource(ctx context.Context, source BookChapterSource, book booksource.Book, ids []string, dir, format string, progress func(int, int, bool)) (string, error) {
+// ArchiveBookSource 按冻结的目录身份归档。任一正文失败时保留已校验章节供恢复，不发布不完整成品。
+func ArchiveBookSource(ctx context.Context, source BookChapterSource, book booksource.Book, ids []string, dir, format string, progress func(BookArchiveProgress)) (string, error) {
 	switch format {
 	case "txt", "md", "docx", "epub":
 	default:
@@ -36,23 +46,33 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 	}
 	byID := make(map[string]booksource.Chapter, len(book.Chapters))
 	catalog := make(map[string]bool, len(book.Chapters))
+	skippedInBook := 0
 	for _, chapter := range book.Chapters {
+		if chapter.Locked || (chapter.AccessStatus != "" &&
+			chapter.AccessStatus != extractor.ChapterAccessAvailable &&
+			chapter.AccessStatus != extractor.ChapterAccessAuthorized) {
+			skippedInBook++
+		}
 		if chapter.ID != "" {
 			byID[chapter.ID] = chapter
-			catalog[chapter.URL] = true
+			if chapter.URL != "" {
+				catalog[chapter.URL] = true
+			}
 		}
 	}
 	selected := make([]booksource.Chapter, 0, len(ids))
 	for _, id := range ids {
 		chapter, exists := byID[id]
-		if !exists || chapter.Locked {
-			return "", errors.New("选章已消失、重复或锁定，请确认目录")
+		if !exists || chapter.Locked || (chapter.AccessStatus != "" &&
+			chapter.AccessStatus != extractor.ChapterAccessAvailable &&
+			chapter.AccessStatus != extractor.ChapterAccessAuthorized) {
+			return "", errors.New("选章已消失、重复或不可访问，请确认目录")
 		}
 		selected = append(selected, chapter)
 		delete(byID, id)
 	}
 	entry := ebook.Work{
-		ID: "urn:mfetch:booksource:" + book.ID, Title: book.Title, Author: book.Author, Description: book.Description,
+		ID: "urn:mfetch:" + book.SourceID + ":" + book.ID, Title: book.Title, Author: book.Author, Description: book.Description,
 		Source: book.SourceURL, Platform: book.SourceID, Language: book.Language,
 	}
 	root := makeNode("div", atom.Div, "")
@@ -60,15 +80,22 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 	if book.Author != "" {
 		root.AppendChild(makeNode("p", atom.P, book.Author))
 	}
+	if progress != nil {
+		progress(BookArchiveProgress{Ready: 0, Total: len(selected), Skipped: skippedInBook})
+	}
 	var nodes, textBytes int
+	ready := 0
 	for i, chapter := range selected {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		key := source.Revision() + ":" + book.ID + ":" + chapter.ID
+		key := source.Revision() + ":" + book.SourceID + ":" + book.ID + ":" + chapter.ID
 		ch, err := readSourceChapter(ctx, source, chapter, catalog, key)
 		if err != nil {
-			return "", fmt.Errorf("第 %d 章：%w", i+1, err)
+			if progress != nil {
+				progress(BookArchiveProgress{Ready: ready, Total: len(selected), Failed: 1, Skipped: skippedInBook})
+			}
+			return "", fmt.Errorf("第 %d 章（%s）失败，已成功 %d / %d 章：%w", i+1, chapter.Title, ready, len(selected), err)
 		}
 		for node := range ch.Body.Descendants() {
 			nodes++
@@ -84,8 +111,9 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 			ch.Body.RemoveChild(section)
 			root.AppendChild(section)
 		}
+		ready++
 		if progress != nil {
-			progress(i+1, len(selected), false)
+			progress(BookArchiveProgress{Ready: ready, Total: len(selected), Skipped: skippedInBook})
 		}
 	}
 	temp, err := os.MkdirTemp("", "mfetch-booksource-*")
@@ -97,7 +125,7 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 		entry.Title += "（选集）"
 	}
 	if progress != nil {
-		progress(len(selected), len(selected), true)
+		progress(BookArchiveProgress{Ready: ready, Total: len(selected), Skipped: skippedInBook, Publishing: true})
 	}
 	path := filepath.Join(temp, archiveName(entry.Title)+"."+format)
 	if format == "epub" {

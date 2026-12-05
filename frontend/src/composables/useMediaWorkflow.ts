@@ -66,6 +66,8 @@ export function useMediaWorkflow(options: WorkflowOptions) {
   const episodeOptions = ref<Episode[]>([]);
   const parsingSiteId = ref("");
   const isPreparing = ref(false);
+  const switchingSource = ref(false);
+  const sourceSwitchError = ref("");
   let snapshot: { url: string; media: MediaInfoResponse } | undefined;
 
   const selectVideo = (id: number, codec: string, groupKey: string, streamKey: string) => {
@@ -143,8 +145,30 @@ export function useMediaWorkflow(options: WorkflowOptions) {
   const closeResourcePicker = () => {
     snapshot = undefined;
     episodeOptions.value = [];
+    switchingSource.value = false;
+    sourceSwitchError.value = "";
     clearMediaInfo();
     void DesktopService.clearExtractSnapshot?.();
+  };
+
+  const handleSwitchBookSource = async (targetSourceID: string, targetURL: string) => {
+    const original = snapshot;
+    if (!original || !original.media.bookSource || switchingSource.value || isParsing.value) return;
+    const originURL = original.media.bookSource.origin?.sourceUrl || original.url;
+    switchingSource.value = true;
+    sourceSwitchError.value = "";
+    try {
+      const switched = await DesktopService.switchBookSource(originURL, targetSourceID, targetURL);
+      if (snapshot !== original) return;
+      mediaInfo.value = switched;
+      applyResult(originURL, switched);
+    } catch (error) {
+      if (snapshot === original) {
+        sourceSwitchError.value = error instanceof Error ? error.message : "切换正文来源失败，请重试";
+      }
+    } finally {
+      switchingSource.value = false;
+    }
   };
 
   const handleEpisode = async (episodeURL: string) => {
@@ -176,7 +200,7 @@ export function useMediaWorkflow(options: WorkflowOptions) {
       Title: media.title,
       MediaID: media.id,
       SpeedLimit: 0,
-      URL: url,
+      URL: book ? (media.bookSource?.origin?.sourceUrl || url) : url,
       MediaSelections: [],
       LofterArchive: archive,
       BookArchive: book,
@@ -272,9 +296,10 @@ export function useMediaWorkflow(options: WorkflowOptions) {
 
   return {
     url, mediaInfo, isParsing, isPreparing, parsingSiteId, parseError, episodeError,
+    switchingSource, sourceSwitchError,
     episodeOptions, selectedEpisodeURL, previewMap, selectedImages, toggleImage, toggleAllImages,
     selectedVideoID, selectedVideoCodec, selectedVideoGroupKey, selectedVideoKey, selectedAudioID, selectedAudioKey,
     selectVideo, selectAudio, uniqueVideoStreams, showUnlockCard, handleParse, closeResourcePicker,
-    handleEpisode, handleStartDownload, handleLofterCollection, handleCollectionDownload, handleUnlock,
+    handleEpisode, handleStartDownload, handleLofterCollection, handleCollectionDownload, handleSwitchBookSource, handleUnlock,
   };
 }

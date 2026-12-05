@@ -140,6 +140,11 @@ func LimitProcessing(ctx context.Context) (func(), error) {
 	return func() {}, ctx.Err()
 }
 
+// Do 通过当前任务的网络预算、限速器和字节统计执行 HTTP 请求。
+func Do(client *http.Client, req *http.Request) (*http.Response, error) {
+	return openResponse(client, req)
+}
+
 func openResponse(client *http.Client, req *http.Request) (*http.Response, error) {
 	t := taskNetwork(req.Context())
 	if t == nil {

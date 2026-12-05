@@ -25,36 +25,55 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 
+	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
 	"media-fetcher/pkg/httpguard"
 )
 
-const maxConfig = 16 << 10
+const maxConfig = 32 << 10
 const maxPage = 3 << 20
 const maxChapters = 3000
 const maxPages = 24
 
+// WorkBinding 显式声明某部原始作品在本书源对应的作品地址与版本说明，不按书名猜测匹配。
+type WorkBinding struct {
+	OriginSite string `json:"originSite,omitempty"`
+	OriginID   string `json:"originId,omitempty"`
+	OriginURL  string `json:"originUrl,omitempty"`
+	BookURL    string `json:"bookUrl"`
+	Edition    string `json:"edition,omitempty"`
+}
+
+// Options 控制自定义书源的网络兼容策略。默认严格拒绝 TUN Fake IP。
+type Options struct {
+	AllowTunFakeIP     bool
+	AllowTunFakeIPFunc func() bool
+}
+
 type Rule struct {
-	ChapterPath string `json:"chapterPath"`
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Base        string `json:"base"`
-	BookPath    string `json:"bookPath"`
-	Language    string `json:"language"`
-	Encoding    string `json:"encoding"`
-	Title       string `json:"title"`
-	Author      string `json:"author"`
-	Description string `json:"description"`
-	Cover       string `json:"cover"`
-	TOC         string `json:"toc"`
-	Entries     string `json:"entries"`
-	ChapterLink string `json:"chapterLink"`
-	Volume      string `json:"volume"`
-	Locked      string `json:"locked"`
-	TOCNext     string `json:"tocNext"`
-	Body        string `json:"body"`
-	ChapterNext string `json:"chapterNext"`
-	Blocked     string `json:"blocked"`
+	ChapterPath string        `json:"chapterPath"`
+	ID          string        `json:"id"`
+	Name        string        `json:"name"`
+	Edition     string        `json:"edition,omitempty"`
+	Base        string        `json:"base"`
+	BookPath    string        `json:"bookPath"`
+	Language    string        `json:"language"`
+	Encoding    string        `json:"encoding"`
+	Title       string        `json:"title"`
+	Author      string        `json:"author"`
+	Description string        `json:"description"`
+	Cover       string        `json:"cover"`
+	TOC         string        `json:"toc"`
+	Entries     string        `json:"entries"`
+	ChapterLink string        `json:"chapterLink"`
+	Volume      string        `json:"volume"`
+	Locked      string        `json:"locked"`
+	TOCNext     string        `json:"tocNext"`
+	Body        string        `json:"body"`
+	Exclude     []string      `json:"exclude,omitempty"`
+	ChapterNext string        `json:"chapterNext"`
+	Blocked     string        `json:"blocked"`
+	Alternates  []WorkBinding `json:"alternates,omitempty"`
 }
 
 type Book = extractor.BookSourceWork
@@ -75,6 +94,10 @@ var ruleID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 var language = regexp.MustCompile(`^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{1,8})*$`)
 
 func Load(r io.Reader) (*Source, error) {
+	return LoadWithOptions(r, Options{})
+}
+
+func LoadWithOptions(r io.Reader, opts Options) (*Source, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxConfig+1))
 	if err != nil {
 		return nil, err
@@ -94,10 +117,10 @@ func Load(r io.Reader) (*Source, error) {
 	base, err := url.Parse(rule.Base)
 	if err != nil || base.Scheme != "https" || base.User != nil || base.Port() != "" || base.Path != "" && base.Path != "/" ||
 		base.RawQuery != "" || base.Fragment != "" || base.ForceQuery || !strings.Contains(base.Hostname(), ".") ||
-		net.ParseIP(base.Hostname()) != nil || strings.HasSuffix(base.Hostname(), ".") {
-		return nil, errors.New("书源需要公网 HTTPS 基础地址，且不接受 IP 或端口")
+		net.ParseIP(base.Hostname()) != nil || strings.HasSuffix(base.Hostname(), ".") || httpguard.IsLocalHostname(base.Hostname()) {
+		return nil, errors.New("书源需要公网 HTTPS 基础地址，且不接受本地地址、IP 或端口")
 	}
-	if !ruleID.MatchString(rule.ID) || strings.TrimSpace(rule.Name) == "" || len(rule.Name) > 100 ||
+	if !ruleID.MatchString(rule.ID) || strings.TrimSpace(rule.Name) == "" || len(rule.Name) > 100 || len(rule.Edition) > 80 ||
 		len(rule.BookPath) == 0 || len(rule.BookPath) > 256 || rule.Language != "" && !language.MatchString(rule.Language) {
 		return nil, errors.New("书源身份、网址规则或语言无效")
 	}
@@ -123,7 +146,10 @@ func Load(r io.Reader) (*Source, error) {
 			return nil, errors.New("书源编码不受支持")
 		}
 	}
-	for _, q := range []string{rule.Title, rule.Author, rule.Cover, rule.Description, rule.TOC, rule.Entries, rule.ChapterLink, rule.Volume, rule.Locked, rule.TOCNext, rule.Body, rule.ChapterNext, rule.Blocked} {
+	if len(rule.Exclude) > 16 {
+		return nil, errors.New("书源正文排除规则过多")
+	}
+	for _, q := range append([]string{rule.Title, rule.Author, rule.Cover, rule.Description, rule.TOC, rule.Entries, rule.ChapterLink, rule.Volume, rule.Locked, rule.TOCNext, rule.Body, rule.ChapterNext, rule.Blocked}, rule.Exclude...) {
 		if q != "" && !validSelector(q) {
 			return nil, fmt.Errorf("不支持的选择器 %q", q)
 		}
@@ -131,9 +157,37 @@ func Load(r io.Reader) (*Source, error) {
 	if rule.Title == "" || rule.Entries == "" || rule.ChapterLink == "" || rule.Body == "" {
 		return nil, errors.New("书源缺少作品、目录或正文规则")
 	}
+	if len(rule.Alternates) > 64 {
+		return nil, errors.New("书源备选绑定数量过多")
+	}
 	canonical, _ := json.Marshal(rule)
 	source := &Source{chapterPath: chapterPath, rule: rule, base: base, pattern: pattern, revision: digest(string(canonical)), gate: make(chan struct{}, 1)}
-	source.client = &http.Client{Transport: httpguard.NewTransport(func(string) bool { return false }), Timeout: 22 * time.Second,
+	for i := range source.rule.Alternates {
+		b := &source.rule.Alternates[i]
+		b.OriginSite = strings.TrimSpace(strings.ToLower(b.OriginSite))
+		b.OriginID = strings.TrimSpace(b.OriginID)
+		b.OriginURL = strings.TrimSpace(b.OriginURL)
+		b.BookURL = strings.TrimSpace(b.BookURL)
+		b.Edition = strings.TrimSpace(b.Edition)
+		if (b.OriginURL == "" && (b.OriginSite == "" || b.OriginID == "")) || len(b.Edition) > 80 {
+			return nil, errors.New("书源备选作品绑定缺少原始作品标识")
+		}
+		target, err := source.resolve(source.base, b.BookURL)
+		if err != nil || target.RawQuery != "" || target.ForceQuery || !source.pattern.MatchString(target.Path) {
+			return nil, errors.New("书源备选绑定中的目标作品链接无效")
+		}
+		b.BookURL = target.String()
+	}
+	allowFakeIP := func(host string) bool {
+		enabled := opts.AllowTunFakeIP
+		if opts.AllowTunFakeIPFunc != nil {
+			enabled = opts.AllowTunFakeIPFunc()
+		}
+		return enabled && !httpguard.IsLocalHostname(host) && strings.EqualFold(host, base.Hostname())
+	}
+	direct := httpguard.NewTransport(allowFakeIP)
+	proxyBase := httpguard.NewProxyBaseTransport()
+	source.client = &http.Client{Transport: httpguard.WithProxy(direct, proxyBase), Timeout: 22 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 4 || !source.allowed(req.URL) {
 				return errors.New("书源重定向超出站点范围")
@@ -203,12 +257,15 @@ func (s *Source) get(ctx context.Context, target *url.URL, accept string, limit 
 	if err != nil {
 		return nil, "", nil, err
 	}
-	req.Header.Set("User-Agent", "MediaFetcher")
+	req.Header.Set("User-Agent", "MediaFetcher/1.0 (+https://github.com/qnzcbx/media-fetcher)")
 	req.Header.Set("Accept", accept)
-	res, err := s.client.Do(req)
+	res, err := downloader.Do(s.client, req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, "", nil, ctx.Err()
+		}
+		if errors.Is(err, httpguard.ErrTunFakeIP) {
+			return nil, "", nil, fmt.Errorf("%w: 书源主机解析到 TUN Fake IP（198.18.0.0/15），请在设置或命令行显式启用书源 TUN 兼容，或配置代理", extractor.ErrNetworkFailed)
 		}
 		if errors.Is(err, httpguard.ErrNonPublicHost) {
 			return nil, "", nil, fmt.Errorf("%w: 书源主机未解析到可用公网地址", extractor.ErrNetworkFailed)
@@ -300,8 +357,11 @@ func (s *Source) Inspect(ctx context.Context, raw string) (Book, error) {
 	if from.RawQuery != "" || from.ForceQuery || !s.pattern.MatchString(from.Path) {
 		return Book{}, errors.New("重定向后不是作品页面")
 	}
-	b := Book{ID: digest(s.rule.ID + "\x00" + from.String()), Title: label(first(doc, s.rule.Title), 512), Author: label(first(doc, s.rule.Author), 512),
-		Description: label(first(doc, s.rule.Description), 8192), Language: s.rule.Language, SourceID: s.rule.ID, SourceName: s.rule.Name, SourceURL: from.String(), Revision: s.revision}
+	b := Book{
+		ID: digest(s.rule.ID + "\x00" + from.String()), Title: label(first(doc, s.rule.Title), 512), Author: label(first(doc, s.rule.Author), 512),
+		Description: label(first(doc, s.rule.Description), 8192), Language: s.rule.Language, Edition: s.rule.Edition,
+		SourceID: s.rule.ID, SourceName: s.rule.Name, SourceURL: from.String(), Revision: s.revision, ActiveSourceKind: "original",
+	}
 	if b.Title == "" {
 		return Book{}, errors.New("书源未返回作品标题")
 	}
@@ -340,7 +400,11 @@ func (s *Source) Inspect(ctx context.Context, raw string) (Book, error) {
 				continue
 			}
 			raw := attribute(link, "href")
-			chapter := Chapter{Title: title, Volume: label(first(node, s.rule.Volume), 512), Locked: locked}
+			access := extractor.ChapterAccessAvailable
+			if locked {
+				access = extractor.ChapterAccessLocked
+			}
+			chapter := Chapter{Title: title, Volume: label(first(node, s.rule.Volume), 512), Order: len(b.Chapters) + 1, Locked: locked, AccessStatus: access}
 			if raw != "" {
 				if s.chapterPath != nil {
 					ref, err := url.Parse(strings.TrimSpace(raw))
@@ -370,6 +434,11 @@ func (s *Source) Inspect(ctx context.Context, raw string) (Book, error) {
 		if next == "" {
 			if len(b.Chapters) == 0 {
 				return Book{}, errors.New("书源未返回章节目录")
+			}
+			b.ChapterCount = len(b.Chapters)
+			b.Origin = &extractor.BookWorkOrigin{
+				SiteID: "booksource", WorkID: b.ID, Title: b.Title, Author: b.Author,
+				SourceURL: b.SourceURL, SourceName: b.SourceName, ChapterCount: b.ChapterCount,
 			}
 			return b, nil
 		}
@@ -424,7 +493,7 @@ func (s *Source) Body(ctx context.Context, chapter Chapter, catalog map[string]b
 		}
 		before := size
 		for child := body.FirstChild; child != nil; child = child.NextSibling {
-			size += copyText(root, child, 0)
+			size += copyText(root, child, 0, s.rule.Exclude)
 		}
 		if size == before || size > maxPage {
 			return nil, errors.New("书源正文为空或超过大小限制")
@@ -441,7 +510,25 @@ func (s *Source) Body(ctx context.Context, chapter Chapter, catalog map[string]b
 	return nil, errors.New("书源正文超过分页上限")
 }
 
-func (s *Source) ID() string { return s.rule.ID }
+func (s *Source) ID() string      { return s.rule.ID }
+func (s *Source) Name() string    { return s.rule.Name }
+func (s *Source) Edition() string { return s.rule.Edition }
+
+// FindAlternate 查找是否显式声明了指定原始作品在本书源对应的备选地址。
+func (s *Source) FindAlternate(originSite, originID, originURL string) (WorkBinding, bool) {
+	site := strings.ToLower(strings.TrimSpace(originSite))
+	id := strings.TrimSpace(originID)
+	rawURL := strings.TrimRight(strings.TrimSpace(originURL), "/")
+	for _, b := range s.rule.Alternates {
+		if b.OriginURL != "" && strings.TrimRight(b.OriginURL, "/") == rawURL {
+			return b, true
+		}
+		if b.OriginSite != "" && b.OriginID != "" && b.OriginSite == site && b.OriginID == id {
+			return b, true
+		}
+	}
+	return WorkBinding{}, false
+}
 
 func (s *Source) Matches(raw string) bool {
 	u, err := url.Parse(raw)

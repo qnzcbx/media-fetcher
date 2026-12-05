@@ -4,6 +4,8 @@ const BILIBILI_VIDEO_RE = /^\/video\/BV[0-9A-Za-z]+(?:\/)?$/i;
 const BILIBILI_BANGUMI_RE = /^\/bangumi\/play\/(?:ep|ss)\d+(?:\/)?$/i;
 const LOFTER_POST_RE = /^\/post\/[0-9a-f]+_[0-9a-f]+\/?$/i;
 const LOFTER_COLLECTION = "/front/blog/collection/share";
+const FANQIE_BOOK_RE = /^\/page\/([1-9][0-9]{0,23})\/?$/;
+const FANQIE_CHAPTER_RE = /^\/reader\/([1-9][0-9]{0,23})\/?$/;
 const URL_TOKEN_RE = /(?:https?|at):\/\/[^\s<>"'，。！？；【】（）]+/g;
 const BLUESKY_POST_RE = /^\/profile\/([^/]+)\/post\/([A-Za-z0-9._~:-]{1,512})\/?$/;
 const INSTAGRAM_POST_RE = /^\/(p|reel|tv)\/([A-Za-z0-9_-]{1,32})\/?$/;
@@ -40,7 +42,7 @@ export const extractSupportedURL = (text: string): string => {
     const candidate = link.replace(/[\]）)]+$/, "");
     const siteId = getSiteIdFromURL(candidate);
     if (siteId === "bluesky") return blueskyPostURL(candidate);
-    if (siteId === "instagram" || siteId === "tiktok") return cleanSupportedURL(candidate);
+    if (siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie") return cleanSupportedURL(candidate);
     if (siteId) return new URL(candidate).href;
   }
   return "";
@@ -90,6 +92,12 @@ export const cleanSupportedURL = (rawUrl: string): string => {
         return `https://www.lofter.com${LOFTER_COLLECTION}?collectionId=${id}`;
       }
       return `https://${host}${parsed.pathname.replace(/\/$/, "")}`;
+    } else if (siteId === "fanqie") {
+      const book = FANQIE_BOOK_RE.exec(parsed.pathname);
+      if (book) return `https://fanqienovel.com/page/${book[1]}`;
+      const ch = FANQIE_CHAPTER_RE.exec(parsed.pathname);
+      if (ch) return `https://fanqienovel.com/reader/${ch[1]}`;
+      return "";
     }
     parsed.search = kept.toString();
     parsed.hash = "";
@@ -105,7 +113,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
 export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return false;
-  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok") return true;
+  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie") return true;
   try {
     const parsed = new URL(rawUrl);
     if (siteId === "youtube" || siteId === "twitter") return true;
@@ -154,6 +162,9 @@ export const getSiteIdFromURL = (url: string): string => {
     }
     if (["x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.twitter.com"].includes(host)) return !parsed.port && X_STATUS_RE.test(pathname) ? "twitter" : "";
     if (host === "www.bilibili.com" || host === "bilibili.com" || host === "m.bilibili.com") return "bilibili";
+    if (host === "fanqienovel.com" || host === "www.fanqienovel.com") {
+      return !parsed.port && (FANQIE_BOOK_RE.test(pathname) || FANQIE_CHAPTER_RE.test(pathname)) ? "fanqie" : "";
+    }
     if (host === "lofter.com" || host.endsWith(".lofter.com")) {
       if (parsed.port) return "";
       if (host !== "lofter.com" && LOFTER_POST_RE.test(pathname)) return "lofter";

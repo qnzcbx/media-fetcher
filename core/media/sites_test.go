@@ -18,6 +18,7 @@ func TestRegistryAndCollectionSites(t *testing.T) {
 		{"instagram", "https://www.instagram.com/reel/Abcd/", true},
 		{"tiktok", "https://vt.tiktok.com/Share12/", true},
 		{"lofter", "https://example.lofter.com/post/abc_def", false},
+		{"fanqie", "https://fanqienovel.com/page/7276384138653862966", false},
 	} {
 		t.Run(item.site, func(t *testing.T) {
 			ext, err := reg.Find(item.url)
@@ -26,7 +27,7 @@ func TestRegistryAndCollectionSites(t *testing.T) {
 			}
 		})
 	}
-	if len(reg.All()) != 7 {
+	if len(reg.All()) != 8 {
 		t.Fatalf("注册站点数 = %d", len(reg.All()))
 	}
 }
@@ -39,6 +40,7 @@ func TestPreviewClientBoundaries(t *testing.T) {
 		{"lofter", "https://imglf0.lf127.net/cover.jpg"},
 		{"bluesky", "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:fixture/cover@jpeg"},
 		{"instagram", "https://scontent.cdninstagram.com/cover.jpg"},
+		{"fanqie", "https://p6-novel-sign.byteimg.com/novel-pic/sample.jpg"},
 	} {
 		t.Run(tc.site, func(t *testing.T) {
 			if !PreviewAllowed(tc.site, tc.url) {

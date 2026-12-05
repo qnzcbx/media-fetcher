@@ -112,7 +112,7 @@ defineExpose({ capture });
 <style scoped>
 .main-content {
   flex: 1;
-  padding: 18px 20px 24px;
+  padding: 8px 20px 18px;
   max-width: 720px;
   margin: 0 auto;
   width: 100%;
@@ -122,7 +122,7 @@ defineExpose({ capture });
 }
 
 .main-content.no-downloads {
-  margin-top: 4vh;
+  margin-top: 3vh;
 }
 
 .error-msg {

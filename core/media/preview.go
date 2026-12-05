@@ -10,6 +10,7 @@ import (
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bilibili"
 	"media-fetcher/core/extractor/bluesky"
+	"media-fetcher/core/extractor/fanqie"
 	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/twitter"
@@ -28,6 +29,8 @@ func previewHost(site, host string) bool {
 		return subdomain("ytimg.com") || host == "img.youtube.com"
 	case "twitter":
 		return host == "pbs.twimg.com"
+	case fanqie.SiteID:
+		return fanqie.CoverHost(host)
 	}
 	return false
 }
@@ -42,6 +45,8 @@ func PreviewURL(site, raw string) string {
 		return bilibili.NormalizeCover(raw)
 	case lofter.SiteID:
 		return lofter.ImageURL(raw)
+	case fanqie.SiteID:
+		return fanqie.NormalizeCover(raw)
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" ||

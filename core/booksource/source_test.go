@@ -187,3 +187,51 @@ func TestRejectsUnusableDocumentsAndRedirects(t *testing.T) {
 		t.Fatalf("404 结果: %v", err)
 	}
 }
+
+func TestExcludeSelectorsLocalHostAndAlternates(t *testing.T) {
+	// 拒绝本地域名后缀。
+	for _, host := range []string{"https://app.local", "https://intranet.internal", "https://box.lan"} {
+		raw := `{"id":"bad","name":"坏","base":"` + host + `","bookPath":"/book","title":"h1","entries":"li","chapterLink":"a","body":"main"}`
+		if _, err := Load(strings.NewReader(raw)); err == nil {
+			t.Fatalf("接受了本地域名 %s", host)
+		}
+	}
+
+	const rule = `{
+		"id":"ws-test","name":"维基测试","edition":"公开校本",
+		"base":"https://wiki.example","bookPath":"/wiki/[^/:]+","chapterPath":"/wiki/[^/:]+/[^:]+",
+		"title":"h1","author":".author","entries":"ul li","chapterLink":"a","body":".content",
+		"exclude":["#nav",".edit"],
+		"alternates":[{"originSite":"fanqie","originId":"727","bookUrl":"https://wiki.example/wiki/Work","edition":"校对版"}]
+	}`
+	s, err := Load(strings.NewReader(rule))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, ok := s.FindAlternate("fanqie", "727", "")
+	if !ok || b.BookURL != "https://wiki.example/wiki/Work" || b.Edition != "校对版" {
+		t.Fatalf("备选绑定匹配失败: %+v %v", b, ok)
+	}
+	if _, ok := s.FindAlternate("fanqie", "999", ""); ok {
+		t.Fatal("不应匹配未绑定的作品 ID")
+	}
+	s.client.Transport = fixtureTransport{
+		"/wiki/Work":     `<h1>西遊記</h1><span class="author">吳承恩</span><ul><li><a href="/wiki/Work/Ch1">第一回</a></li></ul>`,
+		"/wiki/Work/Ch1": `<div class="content"><div id="nav">导航栏不应收录</div><p>正文首段</p><dl><dd>詩曰：測試詩句</dd></dl><span class="edit">编辑</span></div>`,
+	}
+	book, err := s.Inspect(t.Context(), "https://wiki.example/wiki/Work")
+	if err != nil || len(book.Chapters) != 1 || book.Edition != "公开校本" {
+		t.Fatalf("Inspect 失败: %+v %v", book, err)
+	}
+	node, err := s.Body(t.Context(), book.Chapters[0], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := label(node, 4096)
+	if strings.Contains(text, "导航栏") || strings.Contains(text, "编辑") {
+		t.Fatalf("未排除噪音节点: %q", text)
+	}
+	if !strings.Contains(text, "正文首段") || !strings.Contains(text, "詩曰：測試詩句") {
+		t.Fatalf("正文或诗句缺失: %q", text)
+	}
+}

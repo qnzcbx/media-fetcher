@@ -26,7 +26,7 @@ defineProps<{
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 16px 24px;
+  padding: 12px 24px;
   z-index: 10;
   -webkit-app-region: drag;
 }

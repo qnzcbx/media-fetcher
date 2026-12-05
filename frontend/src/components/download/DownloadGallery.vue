@@ -38,8 +38,8 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-.gallery { width:calc(100vw - 36px); max-width:1160px; align-self:center; margin-top:clamp(48px, 8vh, 82px); text-align:left; }
-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+.gallery { width:calc(100vw - 36px); max-width:1160px; align-self:center; margin-top:clamp(24px, 4.5vh, 48px); text-align:left; }
+header { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
 h2 { font-size:clamp(18px, 2.4vw, 24px); margin:0; font-weight:500; }
 .actions { display:flex; gap:16px; align-items:center; }
 .icon-btn { display:flex; align-items:center; border:0; background:transparent; color:var(--text-sub); cursor:pointer; padding: 4px; }

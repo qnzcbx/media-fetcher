@@ -22,11 +22,12 @@ import (
 )
 
 type DownloadSettings struct {
-	ParallelTasks int   `json:"parallelTasks"`
-	Connections   int   `json:"connections"`
-	Adaptive      bool  `json:"adaptive"`
-	SpeedLimit    int64 `json:"speedLimit"`
-	AutoResume    bool  `json:"autoResume"`
+	ParallelTasks      int   `json:"parallelTasks"`
+	Connections        int   `json:"connections"`
+	Adaptive           bool  `json:"adaptive"`
+	SpeedLimit         int64 `json:"speedLimit"`
+	AutoResume         bool  `json:"autoResume"`
+	AllowBookSourceTun bool  `json:"allowBookSourceTun"`
 }
 
 type DownloadTask struct {
@@ -511,6 +512,7 @@ func (s *DesktopService) updateTaskProgress(info ProgressInfo) {
 		for _, item := range t.latest {
 			if item.ArchiveTotal > 0 {
 				p.ArchiveReady, p.ArchiveTotal = item.ArchiveReady, item.ArchiveTotal
+				p.ArchiveFailed, p.ArchiveSkipped = item.ArchiveFailed, item.ArchiveSkipped
 			}
 			switch item.Stage {
 			case "done":

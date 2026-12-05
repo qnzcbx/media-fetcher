@@ -14,6 +14,7 @@ import (
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bilibili"
 	"media-fetcher/core/extractor/bluesky"
+	"media-fetcher/core/extractor/fanqie"
 	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/tiktok"
@@ -30,6 +31,7 @@ func NewRegistry(credService *auth.CredentialService) *extractor.Registry {
 	reg.Register(instagram.New())
 	reg.Register(tiktok.New())
 	reg.Register(lofter.New(credService))
+	reg.Register(fanqie.New())
 	return reg
 }
 
@@ -62,6 +64,9 @@ var youtubeVideoIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 
 func CleanSource(raw string) string {
 	if cleaned := lofter.CleanSource(raw); cleaned != "" {
+		return cleaned
+	}
+	if cleaned := fanqie.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}
 	if cleaned := twitter.CleanSource(raw); cleaned != "" {

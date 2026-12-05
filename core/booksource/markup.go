@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 var selectorPart = regexp.MustCompile(`^(?:[a-zA-Z][a-zA-Z0-9-]*)?(?:[.#][a-zA-Z_][a-zA-Z0-9_-]*)*$`)
@@ -113,7 +114,16 @@ func label(root *html.Node, limit int) string {
 	return strings.Join(strings.Fields(value), " ")
 }
 
-func copyText(dst, n *html.Node, depth int) int {
+func excluded(n *html.Node, rules []string) bool {
+	for _, rule := range rules {
+		if matches(n, rule) {
+			return true
+		}
+	}
+	return false
+}
+
+func copyText(dst, n *html.Node, depth int, exclude []string) int {
 	if depth > 96 {
 		return 0
 	}
@@ -127,9 +137,20 @@ func copyText(dst, n *html.Node, depth int) int {
 	if n.Type != html.ElementNode || n.Namespace != "" {
 		return 0
 	}
+	if excluded(n, exclude) {
+		return 0
+	}
 	switch n.Data {
 	case "script", "style", "iframe", "form", "input", "button", "object", "embed", "nav", "audio", "video", "template", "noscript":
 		return 0
+	case "dl":
+		node := &html.Node{Type: html.ElementNode, Data: "blockquote", DataAtom: atom.Blockquote}
+		dst.AppendChild(node)
+		dst = node
+	case "dt", "dd":
+		node := &html.Node{Type: html.ElementNode, Data: "p", DataAtom: atom.P}
+		dst.AppendChild(node)
+		dst = node
 	case "p", "section", "article", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "strong", "em", "b", "i", "s", "del", "blockquote", "br", "hr", "code", "pre", "table", "thead", "tbody", "tr", "td", "th", "ruby", "rt", "rp", "sub", "sup":
 		node := &html.Node{Type: html.ElementNode, Data: n.Data, DataAtom: n.DataAtom}
 		dst.AppendChild(node)
@@ -137,7 +158,7 @@ func copyText(dst, n *html.Node, depth int) int {
 	}
 	size := 0
 	for child := n.FirstChild; child != nil; child = child.NextSibling {
-		size += copyText(dst, child, depth+1)
+		size += copyText(dst, child, depth+1, exclude)
 	}
 	return size
 }

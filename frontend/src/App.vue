@@ -99,6 +99,8 @@ const {
   isPreparing,
   parseError,
   episodeError,
+  switchingSource,
+  sourceSwitchError,
   episodeOptions,
   selectedEpisodeURL,
   previewMap,
@@ -120,6 +122,7 @@ const {
   handleStartDownload,
   handleLofterCollection,
   handleCollectionDownload,
+  handleSwitchBookSource,
   handleUnlock,
 } = workflow;
 
@@ -322,6 +325,7 @@ const openCredentials = () => {
     ref="appContainer"
     class="app-container"
     :class="{
+      'themed-scrollbar': !viewerCard,
       'app-container--downloads': currentView === 'downloads' || viewerCard,
       'app-container--viewer': viewerCard,
     }"
@@ -422,8 +426,10 @@ const openCredentials = () => {
       v-else-if="pickerMedia?.bookSource"
       :book="pickerMedia.bookSource"
       :busy="submitting"
-      :error="submitError"
+      :switching="switchingSource"
+      :error="sourceSwitchError || submitError"
       @close="closeResourcePicker"
+      @switchSource="handleSwitchBookSource"
       @archive="handleStartDownload('archive', '', undefined, $event)"
     />
 
