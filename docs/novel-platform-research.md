@@ -165,3 +165,20 @@ MFetch 共享作品身份、题名、作者、来源、简介、语言、封面�
   - `frontend/src/components/viewer/LocalReader.vue` 对超长作品简介默认按 5 行折行收起（保留合理段落换行 `white-space: pre-line`），仅在真实纵向溢出时显示「展开简介 / 收起」轻量按钮，切书时自动重置，短简介不展示多余按钮，不影响目录、跳章、阅读位置恢复及导出的 EPUB 元数据；
   - 首页新增第 10 个正式平台「起点中文网」（原创 MIT 几何图标、`--site-badge-qidian: #d62828`），将 `HomeView.vue` 主内容最大宽度温和调整至 `760px`、`SupportedSites.vue` 横向间距微调至 `8px`，不压缩图标或字号、不动创意字标；Playwright 实测 1100×760 明暗双主题单行居中、零纵向滚动条（`760 / 760`），640×760 窄窗自然 2 行折行且零横向溢出，长/短简介切换与切书重置全部通过。
 - **工程检查与产物对比**：`gofmt`、全量 21 个 Go 包离线单元测试、`go vet ./core/... ./pkg/... ./cmd/...`、`CGO_ENABLED=0 go build ./...`、9 项前端契约测试、`mygo generate`（`frontend/src/mygo.ts` 无漂移）、`vue-tsc` + Vite、Playwright 截图与断言、Windows amd64 `pnpm run mygo:build` 全部通过；本机未安装 `gcc`（未运行 `go test -race`）；零新增 Go/前端运行依赖，`build/windows-amd64/MFetch.exe` 从 `18,772,480` 字节增至 `18,844,160` 字节（约 `+70.0 KiB`）。
+
+## 04.1.N.5.Z 长佩文学正文解析可行性复查与部分支持接入 · 2026-12-06
+
+- **三层机制实网拆解（样本 `https://www.gongzicp.com/novel-273600.html`《有名》及 `read-1896248.html`）**：
+  1. **服务端访问控制（免费 vs 付费）**：由服务端严格控制。免费章（`cid=1896248` / `1896253`）匿名返回 `chapterPrice=0, chapter_ispay=0, isSub=1, number=3674` 与 `14,892` 字节 Base64 密文；付费章（`cid=1953142`）服务端直接置零 `number=0` 并返回 16 字节空密文块（`24` 字节 Base64），未登录用户无法从服务端拿到付费正文。
+  2. **客户端正文加密（内容保护）**：官方网页与移动页均为 `4,950 B` 纯 Vue SPA，`robots.txt` 禁止 `/read-*.html` 且页面无官方导出/下载功能；即便免费公开章节，`webapi/novel/chapterGetInfo` 的 `chapterInfo.content` 仍强制使用 AES-CBC 加密，由官方 SPA 客户端解密渲染。按本轮红线，不提取、不内置长佩客户端保护密钥，不解除内容保护。
+  3. **独立反机器人滑块校验（阿里云验证码 2.0）**：Playwright 实测正常打开 `read-1896248.html` 时，SPA 请求 `chapterGetInfo` 返回 `check: 2`，随即加载 `AliyunCaptcha.js`（`cloudauth-device-dualstack.cn-shanghai.aliyuncs.com`、`captcha-open.aliyuncs.com`）拦截正文渲染直至人工完成滑动验证；纯 HTTP 连续匿名请求约 5 次后，服务端同样直接返回 `check: 2, number: 0` 与空密文 `K0+6A7kw8NJQDwGfBBGjKg==`。
+- **技术路线评估**：
+  - **纯 Go 原生正文归档**：因无官方明文/导出渠道，且受客户端 AES-CBC 内容保护与约 5 次后的服务端 `check: 2` 限频门控，**不可行**（保留自建合成密钥单元测试验证 Go 标准库 AES-CBC/UTF-8/HTML 处理能力，生产代码零密钥）。
+  - **复用现有 MyGo v0.10.0 / WebView2**：源码审计 `github.com/egoist/mygo@v0.10.0` 确认其已具备 `PageOptions.Untrusted`（拒绝 IPC、丢弃 >4 KiB 消息、隔离跨站导航与弹窗）、`NewEphemeralSession()`、`Page.EvalContext`、`OnDOMReady` 及独立窗口生命周期；但长佩无官方导出入口，依赖 WebView2 读取渲染正文仍属浏览器脚本注入规避内容保护，且会反复触发阿里云滑块、引入独立 WebView2 渲染进程 CPU/内存开销并破坏 CLI 一致性，投入收益失衡，**停止采用**。
+  - **最终结论：`B — 部分支持`**：长佩公开 `webapi/novel/novelInfo`、`chapterGetList`、`chapterGetInfo`（即便在 `check: 2` 下仍稳定返回 `novelInfo.id` 反查作品 ID）及官方封面 CDN `resourcecp-cdn.gongzicp.com` 均可在纯 Go `httpguard` HTTP/1.1 下无破解稳定工作，且无需改动 `NativeBookExtractor` 公共契约。
+- **本轮实际实施与验证**：
+  - 新增 [gongzicp.go](file:///C:/Code_Home/2_projects/media-fetcher/core/extractor/gongzicp/gongzicp.go) 与 [gongzicp_test.go](file:///C:/Code_Home/2_projects/media-fetcher/core/extractor/gongzicp/gongzicp_test.go)（含自建合成密钥 AES-CBC 处理验证测试与 `Retry-After` 回归测试），注册至 `core/media/sites.go` 与 `core/media/preview.go`；
+  - 支持桌面/移动作品页（`novel-{id}.html`、`/novel/index/id/{id}`）与章节页（`read-{cid}.html` 反查作品）链接识别、书名/作者/状态/简介/官方封面及完整分卷目录；免费公开章如实标为 `unavailable`（「不可用」），付费/锁章标为 `locked`（「不可访问」），`BodyForBook` 直接拒绝原站正文归档且不发正文请求；
+  - [BookSourcePicker.vue](file:///C:/Code_Home/2_projects/media-fetcher/frontend/src/components/media/BookSourcePicker.vue) 仅微调 5 行在单源场景展示 `book.matchWarning` 明确提示「长佩文学原站正文受内容保护与访问校验限制，暂不支持直接归档；可点击『查找备选来源』查看其他可用来源」；**未将长佩加入首页 `SupportedSites.vue` 正式支持平台与 README 正式支持表**；
+  - **实网验证**：CLI 实网解析 `novel-273600.html` 与 `m.gongzicp.com/read-1896248.html`（《有名》，木更木更，已完结，94 章，可归档 0 章），`download` 命令拒绝直接归档（退出码 1）；桌面实网测试 `TestLiveGongzicpPartialDiscover` 验证官方封面预览（`20,847 B`）→ 按需发现 `fsshu`（`high` 置信，《有名》/木更木更）→ 切源读取 77 章目录且保留长佩原站封面（`keptOriginCover=true`）；Playwright 核验明暗双主题选择器提示、禁用下载按钮、状态标签及首页维持 10 个正式平台；
+  - **工程与产物**：`gofmt`、`go vet ./core/... ./pkg/... ./cmd/...`、`CGO_ENABLED=0 go build ./...`、定向 Go 测试（`gongzicp` / `media` / `desktop` / `cli`）、`vue-tsc` + Vite、`test:clipboard` + `test:downloads` 与 `pnpm run mygo:build` 全部通过；零新增依赖，`frontend/src/mygo.ts` 无漂移，`build/windows-amd64/MFetch.exe` 从 `18,844,160` 字节增至 `18,898,432` 字节（约 `+53.0 KiB`）。

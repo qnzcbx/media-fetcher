@@ -874,3 +874,65 @@ func TestLiveQidianBookSourceSwitch(t *testing.T) {
 		t.Fatalf("高置信切源后未优先保留起点原站封面")
 	}
 }
+
+// TestLiveGongzicpPartialDiscover 仅在显式设置 MFETCH_LIVE_GONGZICP=1 时运行，
+// 验证长佩文学部分支持（作品与章节链接解析、官方封面、完整分卷目录、原站暂不可归档提示与按需发现备选来源）。
+func TestLiveGongzicpPartialDiscover(t *testing.T) {
+	if os.Getenv("MFETCH_LIVE_GONGZICP") != "1" {
+		t.Skip("默认跳过长佩实网验证，设置 MFETCH_LIVE_GONGZICP=1 以运行")
+	}
+	reg := mediacore.NewRegistry(nil)
+	srcsDir := t.TempDir()
+	srcs, err := mediacore.LoadDefaultBookSources(srcsDir, booksource.Options{AllowTunFakeIP: true})
+	if err != nil {
+		t.Fatalf("加载内置书源失败: %v", err)
+	}
+	svc := &DesktopService{registry: reg, bookSources: srcs, bookSourcesDir: srcsDir, historyDir: t.TempDir()}
+	reg.Register(&dynamicBookSources{service: svc})
+
+	const targetURL = "https://www.gongzicp.com/novel-273600.html"
+	extracted, err := svc.Extract(targetURL, "")
+	if err != nil {
+		t.Fatalf("实网解析长佩作品失败: %v", err)
+	}
+	if extracted.SiteID != "gongzicp" || extracted.BookSource == nil || extracted.BookSource.CoverPreview == "" {
+		t.Fatalf("长佩解析结果缺少预期字段或封面: site=%q book=%v", extracted.SiteID, extracted.BookSource != nil)
+	}
+	if extracted.BookSource.MatchWarning == "" {
+		t.Fatalf("长佩部分支持必须明确提示原站正文暂不可归档")
+	}
+	for _, ch := range extracted.BookSource.Chapters {
+		if !ch.Locked {
+			t.Fatalf("长佩原站章节不应标为可直接归档: %+v", ch)
+		}
+	}
+	origCover := extracted.BookSource.CoverPreview
+	t.Logf("[Gongzicp Extract] title=%q author=%q status=%q chapters=%d coverPreviewLen=%d warning=%q",
+		extracted.Title, extracted.Author, extracted.BookSource.Status, len(extracted.BookSource.Chapters), len(origCover), extracted.BookSource.MatchWarning)
+
+	disc, err := svc.DiscoverBookSources(targetURL)
+	if err != nil {
+		t.Fatalf("实网按需发现备选来源失败: %v", err)
+	}
+	t.Logf("[Gongzicp Discover] totalSources=%d failedSources=%d", len(disc.Sources), disc.FailedSources)
+	var chosen *extractor.BookTextSource
+	for i := range disc.Sources {
+		s := disc.Sources[i]
+		t.Logf("  - kind=%s id=%s name=%s conf=%s title=%q author=%q url=%s",
+			s.Kind, s.SourceID, s.SourceName, s.MatchConfidence, s.Title, s.Author, s.SourceURL)
+		if s.Kind == "alternative" && s.MatchConfidence == mediacore.MatchHigh && chosen == nil {
+			chosen = &disc.Sources[i]
+		}
+	}
+	if chosen != nil {
+		sw, err := svc.SwitchBookSource(targetURL, chosen.SourceID, chosen.SourceURL)
+		if err != nil {
+			t.Fatalf("从长佩切换至备选源 %s 失败: %v", chosen.SourceID, err)
+		}
+		t.Logf("[Gongzicp Switch] source=%s (%s) chapters=%d keptOriginCover=%v",
+			sw.BookSource.SourceID, sw.BookSource.SourceName, len(sw.BookSource.Chapters), sw.BookSource.CoverPreview == origCover)
+		if sw.BookSource.CoverPreview != origCover {
+			t.Fatalf("高置信切源后未优先保留长佩原站封面")
+		}
+	}
+}

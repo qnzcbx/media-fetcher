@@ -106,6 +106,22 @@ try {
   assert.equal(isAutoDetectableMediaURL("https://www.qidian.com/rank/"), false);
   assert.equal(isAutoDetectableMediaURL("https://www.qidian.com/book/0/"), false);
 
+  // 长佩文学部分支持（作品/章节链接清洗与首页拒绝）
+  assert.equal(
+    extractSingleSupportedURL("长佩推文 https://www.gongzicp.com/novel-273600.html?from=share#top"),
+    "https://www.gongzicp.com/novel-273600.html",
+  );
+  assert.equal(
+    extractSingleSupportedURL("长佩移动章节 https://m.gongzicp.com/read-1896248.html"),
+    "https://www.gongzicp.com/read-1896248.html",
+  );
+  assert.equal(
+    extractSingleSupportedURL("https://www.gongzicp.com/novel/index/id/273600"),
+    "https://www.gongzicp.com/novel-273600.html",
+  );
+  assert.equal(isAutoDetectableMediaURL("https://www.gongzicp.com/"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.gongzicp.com/home/indexType"), false);
+
   // 同一链接重复出现（仅追踪参数不同）归并后仍为唯一链接
   assert.equal(
     extractSingleSupportedURL("https://youtu.be/jNQXAC9IVRw?si=aaa 和 https://youtu.be/jNQXAC9IVRw?si=bbb"),

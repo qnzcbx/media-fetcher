@@ -12,6 +12,9 @@ const JJWXC_MOBILE_CHAPTER_RE = /^\/book2\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18}
 const QIDIAN_BOOK_RE = /^\/book\/([1-9][0-9]{0,18})(?:\/catalog)?\/?$/;
 const QIDIAN_LEGACY_INFO_RE = /^\/info\/([1-9][0-9]{0,18})\/?$/;
 const QIDIAN_CHAPTER_RE = /^\/chapter\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/?$/;
+const GONGZICP_NOVEL_RE = /^\/novel-([1-9][0-9]{0,18})\.html\/?$/;
+const GONGZICP_LEGACY_NOVEL_RE = /^\/novel\/index\/id\/([1-9][0-9]{0,18})\/?$/;
+const GONGZICP_READ_RE = /^\/read-([1-9][0-9]{0,18})\.html\/?$/;
 const URL_TOKEN_RE = /(?:https?|at):\/\/[^\s<>"'，。！？；【】（）]+/g;
 const BLUESKY_POST_RE = /^\/profile\/([^/]+)\/post\/([A-Za-z0-9._~:-]{1,512})\/?$/;
 const INSTAGRAM_POST_RE = /^\/(p|reel|tv)\/([A-Za-z0-9_-]{1,32})\/?$/;
@@ -48,7 +51,7 @@ export const extractSupportedURL = (text: string): string => {
     const candidate = link.replace(/[\]）)]+$/, "");
     const siteId = getSiteIdFromURL(candidate);
     if (siteId === "bluesky") return blueskyPostURL(candidate);
-    if (siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian") return cleanSupportedURL(candidate);
+    if (siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "gongzicp") return cleanSupportedURL(candidate);
     if (siteId) return new URL(candidate).href;
   }
   return "";
@@ -129,6 +132,12 @@ export const cleanSupportedURL = (rawUrl: string): string => {
       const book = QIDIAN_BOOK_RE.exec(parsed.pathname);
       if (book) return `https://www.qidian.com/book/${book[1]}/`;
       return "";
+    } else if (siteId === "gongzicp") {
+      const novel = GONGZICP_NOVEL_RE.exec(parsed.pathname) || GONGZICP_LEGACY_NOVEL_RE.exec(parsed.pathname);
+      if (novel) return `https://www.gongzicp.com/novel-${novel[1]}.html`;
+      const read = GONGZICP_READ_RE.exec(parsed.pathname);
+      if (read) return `https://www.gongzicp.com/read-${read[1]}.html`;
+      return "";
     }
     parsed.search = kept.toString();
     parsed.hash = "";
@@ -144,7 +153,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
 export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return false;
-  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian") return true;
+  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "gongzicp") return true;
   try {
     const parsed = new URL(rawUrl);
     if (siteId === "youtube" || siteId === "twitter") return true;
@@ -214,6 +223,9 @@ export const getSiteIdFromURL = (url: string): string => {
     }
     if (host === "vipreader.qidian.com") {
       return !parsed.port && QIDIAN_CHAPTER_RE.test(pathname) ? "qidian" : "";
+    }
+    if (host === "www.gongzicp.com" || host === "gongzicp.com" || host === "m.gongzicp.com") {
+      return !parsed.port && (GONGZICP_NOVEL_RE.test(pathname) || GONGZICP_LEGACY_NOVEL_RE.test(pathname) || GONGZICP_READ_RE.test(pathname)) ? "gongzicp" : "";
     }
     if (host === "lofter.com" || host.endsWith(".lofter.com")) {
       if (parsed.port) return "";

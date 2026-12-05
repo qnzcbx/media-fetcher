@@ -174,6 +174,9 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 			}
 		}
 		fmt.Printf("来源: %s (%s)\n", book.SourceName, book.SourceURL)
+		if book.MatchWarning != "" {
+			fmt.Printf("提示: %s\n", book.MatchWarning)
+		}
 		fmt.Printf("目录: 共 %d 章（可归档 %d 章，不可访问 %d 章，状态未知 %d 章）\n", len(book.Chapters), avail, locked, unknown)
 		limit := min(len(book.Chapters), 15)
 		for i := 0; i < limit; i++ {

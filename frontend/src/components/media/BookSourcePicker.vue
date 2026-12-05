@@ -226,6 +226,11 @@ function download() {
       <span v-if="discoveryNotice" class="discover-notice" role="status">{{ discoveryNotice }}</span>
     </div>
 
+    <p v-if="!hasMultipleSources && book.matchWarning" class="source-warning" role="status">
+      <AlertTriangle :size="15" />
+      <span>{{ book.matchWarning }}</span>
+    </p>
+
     <section v-if="hasMultipleSources" class="source-section" aria-label="正文来源">
       <div class="source-section__header">
         <strong>正文来源</strong>
