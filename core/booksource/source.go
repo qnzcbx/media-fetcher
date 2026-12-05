@@ -48,46 +48,60 @@ type WorkBinding struct {
 type Options struct {
 	AllowTunFakeIP     bool
 	AllowTunFakeIPFunc func() bool
+	// Transport 仅供离线可控测试夹具注入，生产路径始终留空以走 httpguard 校验。
+	Transport http.RoundTripper
 }
 
 type Rule struct {
-	ChapterPath string        `json:"chapterPath"`
-	ID          string        `json:"id"`
-	Name        string        `json:"name"`
-	Edition     string        `json:"edition,omitempty"`
-	Base        string        `json:"base"`
-	BookPath    string        `json:"bookPath"`
-	Language    string        `json:"language"`
-	Encoding    string        `json:"encoding"`
-	Title       string        `json:"title"`
-	Author      string        `json:"author"`
-	Description string        `json:"description"`
-	Cover       string        `json:"cover"`
-	TOC         string        `json:"toc"`
-	Entries     string        `json:"entries"`
-	ChapterLink string        `json:"chapterLink"`
-	Volume      string        `json:"volume"`
-	Locked      string        `json:"locked"`
-	TOCNext     string        `json:"tocNext"`
-	Body        string        `json:"body"`
-	Exclude     []string      `json:"exclude,omitempty"`
-	ChapterNext string        `json:"chapterNext"`
-	Blocked     string        `json:"blocked"`
-	Alternates  []WorkBinding `json:"alternates,omitempty"`
+	ChapterPath  string        `json:"chapterPath"`
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Edition      string        `json:"edition,omitempty"`
+	Base         string        `json:"base"`
+	BookPath     string        `json:"bookPath"`
+	BookFragment string        `json:"bookFragment,omitempty"`
+	DataFormat   string        `json:"dataFormat,omitempty"`
+	BookAPI      string        `json:"bookApi,omitempty"`
+	TOCAPI       string        `json:"tocApi,omitempty"`
+	ChapterAPI   string        `json:"chapterApi,omitempty"`
+	EmbedScript  string        `json:"embedScript,omitempty"`
+	EmbedVar     string        `json:"embedVar,omitempty"`
+	Language     string        `json:"language"`
+	Encoding     string        `json:"encoding"`
+	Title        string        `json:"title"`
+	Author       string        `json:"author"`
+	Description  string        `json:"description"`
+	Status       string        `json:"status,omitempty"`
+	Cover        string        `json:"cover"`
+	TOC          string        `json:"toc"`
+	Entries      string        `json:"entries"`
+	ChapterLink  string        `json:"chapterLink"`
+	ChapterID    string        `json:"chapterId,omitempty"`
+	ChapterTitle string        `json:"chapterTitle,omitempty"`
+	Volume       string        `json:"volume"`
+	Locked       string        `json:"locked"`
+	TOCNext      string        `json:"tocNext"`
+	Body         string        `json:"body"`
+	Exclude      []string      `json:"exclude,omitempty"`
+	ChapterNext  string        `json:"chapterNext"`
+	Blocked      string        `json:"blocked"`
+	Search       *SearchRule   `json:"search,omitempty"`
+	Alternates   []WorkBinding `json:"alternates,omitempty"`
 }
 
 type Book = extractor.BookSourceWork
 type Chapter = extractor.BookSourceChapter
 
 type Source struct {
-	chapterPath *regexp.Regexp
-	rule        Rule
-	base        *url.URL
-	client      *http.Client
-	pattern     *regexp.Regexp
-	revision    string
-	gate        chan struct{}
-	next        time.Time
+	chapterPath     *regexp.Regexp
+	fragmentPattern *regexp.Regexp
+	rule            Rule
+	base            *url.URL
+	client          *http.Client
+	pattern         *regexp.Regexp
+	revision        string
+	gate            chan struct{}
+	next            time.Time
 }
 
 var ruleID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
@@ -139,6 +153,30 @@ func LoadWithOptions(r io.Reader, opts Options) (*Source, error) {
 			return nil, errors.New("章节路径正则无效")
 		}
 	}
+	var fragmentPattern *regexp.Regexp
+	if rule.BookFragment != "" {
+		if len(rule.BookFragment) > 256 {
+			return nil, errors.New("书源 Fragment 路径正则过长")
+		}
+		fragmentPattern, err = regexp.Compile("^(?:" + rule.BookFragment + ")$")
+		if err != nil {
+			return nil, errors.New("书源 Fragment 路径正则无效")
+		}
+	}
+	if rule.DataFormat != "" && !strings.EqualFold(rule.DataFormat, "html") && !strings.EqualFold(rule.DataFormat, "json") {
+		return nil, errors.New("书源数据格式仅支持 html 或 json")
+	}
+	if rule.EmbedScript != "" && !validSelector(rule.EmbedScript) {
+		return nil, fmt.Errorf("不支持的内嵌脚本选择器 %q", rule.EmbedScript)
+	}
+	if rule.EmbedVar != "" && !embedVarRe.MatchString(rule.EmbedVar) {
+		return nil, fmt.Errorf("不支持的内嵌变量标识 %q", rule.EmbedVar)
+	}
+	for _, tpl := range []string{rule.BookAPI, rule.TOCAPI, rule.ChapterAPI} {
+		if tpl != "" && !validTemplate(tpl) {
+			return nil, errors.New("书源接口模板无效")
+		}
+	}
 	if rule.Encoding != "" {
 		switch strings.ToLower(rule.Encoding) {
 		case "utf-8", "gbk", "gb18030":
@@ -149,19 +187,93 @@ func LoadWithOptions(r io.Reader, opts Options) (*Source, error) {
 	if len(rule.Exclude) > 16 {
 		return nil, errors.New("书源正文排除规则过多")
 	}
-	for _, q := range append([]string{rule.Title, rule.Author, rule.Cover, rule.Description, rule.TOC, rule.Entries, rule.ChapterLink, rule.Volume, rule.Locked, rule.TOCNext, rule.Body, rule.ChapterNext, rule.Blocked}, rule.Exclude...) {
+	for _, q := range rule.Exclude {
 		if q != "" && !validSelector(q) {
 			return nil, fmt.Errorf("不支持的选择器 %q", q)
 		}
 	}
-	if rule.Title == "" || rule.Entries == "" || rule.ChapterLink == "" || rule.Body == "" {
-		return nil, errors.New("书源缺少作品、目录或正文规则")
+	jsonBookMode := strings.EqualFold(rule.DataFormat, "json") || rule.BookAPI != "" || rule.EmbedScript != "" || rule.EmbedVar != ""
+	jsonChapterMode := strings.EqualFold(rule.DataFormat, "json") || rule.ChapterAPI != "" || rule.EmbedScript != "" || rule.EmbedVar != ""
+	if jsonBookMode {
+		for _, p := range []string{rule.Title, rule.Author, rule.Cover, rule.Description, rule.Status, rule.Entries, rule.ChapterLink, rule.ChapterID, rule.ChapterTitle, rule.Volume, rule.Locked, rule.TOCNext} {
+			if p != "" && !validJSONPath(p) {
+				return nil, fmt.Errorf("不支持的 JSON 字段路径 %q", p)
+			}
+		}
+		if rule.Title == "" || rule.Entries == "" || (rule.ChapterLink == "" && (rule.ChapterAPI == "" || rule.ChapterID == "")) {
+			return nil, errors.New("结构化书源缺少标题、目录或章节地址规则")
+		}
+	} else {
+		for _, q := range []string{rule.Title, rule.Author, rule.Cover, rule.Description, rule.Status, rule.TOC, rule.Entries, rule.ChapterLink, rule.Volume, rule.Locked, rule.TOCNext, rule.Blocked} {
+			if q != "" && !validSelector(q) {
+				return nil, fmt.Errorf("不支持的选择器 %q", q)
+			}
+		}
+		if rule.Title == "" || rule.Entries == "" || rule.ChapterLink == "" {
+			return nil, errors.New("书源缺少作品或目录规则")
+		}
+	}
+	if jsonChapterMode {
+		for _, p := range []string{rule.Body, rule.ChapterNext} {
+			if p != "" && !validJSONPath(p) {
+				return nil, fmt.Errorf("不支持的正文 JSON 字段路径 %q", p)
+			}
+		}
+		if rule.Blocked != "" && !validJSONPath(rule.Blocked) && !validSelector(rule.Blocked) {
+			return nil, fmt.Errorf("不支持的拦截检测规则 %q", rule.Blocked)
+		}
+		if rule.Body == "" {
+			return nil, errors.New("书源缺少正文规则")
+		}
+	} else {
+		for _, q := range []string{rule.Body, rule.ChapterNext} {
+			if q != "" && !validSelector(q) {
+				return nil, fmt.Errorf("不支持的选择器 %q", q)
+			}
+		}
+		if rule.Body == "" {
+			return nil, errors.New("书源缺少正文规则")
+		}
+	}
+	if rule.Search != nil {
+		sr := rule.Search
+		if sr.Format != "" && !strings.EqualFold(sr.Format, "html") && !strings.EqualFold(sr.Format, "json") {
+			return nil, errors.New("搜索规则格式仅支持 html 或 json")
+		}
+		if !validTemplate(sr.URL) || !strings.Contains(sr.URL, "{query}") {
+			return nil, errors.New("搜索规则缺少包含 {query} 的同域地址模板")
+		}
+		if sr.URLTemplate != "" && !validTemplate(sr.URLTemplate) {
+			return nil, errors.New("搜索结果链接模板无效")
+		}
+		if sr.Link == "" && sr.URLTemplate == "" {
+			return nil, errors.New("搜索规则缺少结果链接或链接模板")
+		}
+		if strings.EqualFold(sr.Format, "json") {
+			for _, p := range []string{sr.Results, sr.Title, sr.Author, sr.Link, sr.ID, sr.Edition} {
+				if p != "" && !validJSONPath(p) {
+					return nil, fmt.Errorf("不支持的搜索 JSON 字段路径 %q", p)
+				}
+			}
+			if sr.Results == "" || sr.Title == "" {
+				return nil, errors.New("JSON 搜索规则缺少结果列表或标题路径")
+			}
+		} else {
+			for _, q := range []string{sr.Results, sr.Title, sr.Author, sr.Link, sr.ID, sr.Edition} {
+				if q != "" && !validSelector(q) {
+					return nil, fmt.Errorf("不支持的搜索选择器 %q", q)
+				}
+			}
+			if sr.Results == "" || sr.Title == "" {
+				return nil, errors.New("HTML 搜索规则缺少结果列表或标题选择器")
+			}
+		}
 	}
 	if len(rule.Alternates) > 64 {
 		return nil, errors.New("书源备选绑定数量过多")
 	}
 	canonical, _ := json.Marshal(rule)
-	source := &Source{chapterPath: chapterPath, rule: rule, base: base, pattern: pattern, revision: digest(string(canonical)), gate: make(chan struct{}, 1)}
+	source := &Source{chapterPath: chapterPath, fragmentPattern: fragmentPattern, rule: rule, base: base, pattern: pattern, revision: digest(string(canonical)), gate: make(chan struct{}, 1)}
 	for i := range source.rule.Alternates {
 		b := &source.rule.Alternates[i]
 		b.OriginSite = strings.TrimSpace(strings.ToLower(b.OriginSite))
@@ -172,8 +284,8 @@ func LoadWithOptions(r io.Reader, opts Options) (*Source, error) {
 		if (b.OriginURL == "" && (b.OriginSite == "" || b.OriginID == "")) || len(b.Edition) > 80 {
 			return nil, errors.New("书源备选作品绑定缺少原始作品标识")
 		}
-		target, err := source.resolve(source.base, b.BookURL)
-		if err != nil || target.RawQuery != "" || target.ForceQuery || !source.pattern.MatchString(target.Path) {
+		target, err := source.resolveWithFragment(source.base, b.BookURL)
+		if err != nil || !source.Matches(target.String()) {
 			return nil, errors.New("书源备选绑定中的目标作品链接无效")
 		}
 		b.BookURL = target.String()
@@ -185,9 +297,13 @@ func LoadWithOptions(r io.Reader, opts Options) (*Source, error) {
 		}
 		return enabled && !httpguard.IsLocalHostname(host) && strings.EqualFold(host, base.Hostname())
 	}
-	direct := httpguard.NewTransport(allowFakeIP)
-	proxyBase := httpguard.NewProxyBaseTransport()
-	source.client = &http.Client{Transport: httpguard.WithProxy(direct, proxyBase), Timeout: 22 * time.Second,
+	transport := opts.Transport
+	if transport == nil {
+		direct := httpguard.NewTransport(allowFakeIP)
+		proxyBase := httpguard.NewProxyBaseTransport()
+		transport = httpguard.WithProxy(direct, proxyBase)
+	}
+	source.client = &http.Client{Transport: transport, Timeout: 22 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 4 || !source.allowed(req.URL) {
 				return errors.New("书源重定向超出站点范围")
@@ -229,12 +345,18 @@ func (s *Source) get(ctx context.Context, target *url.URL, accept string, limit 
 	if !s.allowed(target) {
 		return nil, "", nil, extractor.ErrAPIDenied
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, "", nil, err
+	}
 	select {
 	case s.gate <- struct{}{}:
 	case <-ctx.Done():
 		return nil, "", nil, ctx.Err()
 	}
 	defer func() { <-s.gate }()
+	if err := ctx.Err(); err != nil {
+		return nil, "", nil, err
+	}
 	if delay := time.Until(s.next); delay > 0 {
 		// 退避过长时交回调用方，保留下载检查点供之后重试。
 		if delay > time.Second {
@@ -301,13 +423,18 @@ func (s *Source) get(ctx context.Context, target *url.URL, accept string, limit 
 }
 
 func (s *Source) page(ctx context.Context, target *url.URL) (*html.Node, *url.URL, error) {
+	doc, _, final, err := s.pageWithRaw(ctx, target)
+	return doc, final, err
+}
+
+func (s *Source) pageWithRaw(ctx context.Context, target *url.URL) (*html.Node, []byte, *url.URL, error) {
 	data, contentType, final, err := s.get(ctx, target, "text/html,application/xhtml+xml", maxPage)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	format, _, err := mime.ParseMediaType(contentType)
 	if err != nil || format != "text/html" && format != "application/xhtml+xml" {
-		return nil, nil, errors.New("书源响应不是 HTML")
+		return nil, nil, nil, errors.New("书源响应不是 HTML")
 	}
 
 	var input io.Reader = bytes.NewReader(data)
@@ -321,34 +448,37 @@ func (s *Source) page(ctx context.Context, target *url.URL) (*html.Node, *url.UR
 	}
 	decoded, err := io.ReadAll(io.LimitReader(input, maxPage+1))
 	if err != nil || len(decoded) > maxPage || !utf8.Valid(decoded) {
-		return nil, nil, errors.New("书源字符编码无效")
+		return nil, nil, nil, errors.New("书源字符编码无效")
 	}
 	tok := html.NewTokenizer(bytes.NewReader(decoded))
 	for i := 0; ; i++ {
 		if i == 50000 {
-			return nil, nil, errors.New("书源页面节点过多")
+			return nil, nil, nil, errors.New("书源页面节点过多")
 		}
 		if tok.Next() == html.ErrorToken {
 			if tok.Err() != io.EOF {
-				return nil, nil, tok.Err()
+				return nil, nil, nil, tok.Err()
 			}
 			break
 		}
 	}
 	doc, err := html.Parse(bytes.NewReader(decoded))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	if first(doc, s.rule.Blocked) != nil {
-		return nil, nil, extractor.ErrAPIDenied
+	if s.rule.Blocked != "" && validSelector(s.rule.Blocked) && first(doc, s.rule.Blocked) != nil {
+		return nil, nil, nil, extractor.ErrAPIDenied
 	}
-	return doc, final, nil
+	return doc, decoded, final, nil
 }
 
 func (s *Source) Inspect(ctx context.Context, raw string) (Book, error) {
-	target, err := s.resolve(s.base, raw)
-	if err != nil || target.RawQuery != "" || target.ForceQuery || !s.pattern.MatchString(target.Path) {
+	target, err := s.resolveWithFragment(s.base, raw)
+	if err != nil || !s.Matches(target.String()) {
 		return Book{}, errors.New("作品链接不匹配所选书源")
+	}
+	if s.usesJSONBook() {
+		return s.inspectStructured(ctx, target)
 	}
 	doc, from, err := s.page(ctx, target)
 	if err != nil {
@@ -359,7 +489,8 @@ func (s *Source) Inspect(ctx context.Context, raw string) (Book, error) {
 	}
 	b := Book{
 		ID: digest(s.rule.ID + "\x00" + from.String()), Title: label(first(doc, s.rule.Title), 512), Author: label(first(doc, s.rule.Author), 512),
-		Description: label(first(doc, s.rule.Description), 8192), Language: s.rule.Language, Edition: s.rule.Edition,
+		Description: label(first(doc, s.rule.Description), 8192), Status: label(first(doc, s.rule.Status), 64),
+		Language: s.rule.Language, Edition: s.rule.Edition,
 		SourceID: s.rule.ID, SourceName: s.rule.Name, SourceURL: from.String(), Revision: s.revision, ActiveSourceKind: "original",
 	}
 	if b.Title == "" {
@@ -461,6 +592,9 @@ func (s *Source) Body(ctx context.Context, chapter Chapter, catalog map[string]b
 	if chapter.Locked {
 		return nil, extractor.ErrAPIDenied
 	}
+	if s.usesJSONChapter() {
+		return s.bodyStructured(ctx, chapter, catalog)
+	}
 	target, err := s.resolve(s.base, chapter.URL)
 	if err != nil || chapter.ID != digest(target.String()) {
 		return nil, errors.New("章节身份无效")
@@ -513,6 +647,7 @@ func (s *Source) Body(ctx context.Context, chapter Chapter, catalog map[string]b
 func (s *Source) ID() string      { return s.rule.ID }
 func (s *Source) Name() string    { return s.rule.Name }
 func (s *Source) Edition() string { return s.rule.Edition }
+func (s *Source) BaseURL() string { return s.base.String() }
 
 // FindAlternate 查找是否显式声明了指定原始作品在本书源对应的备选地址。
 func (s *Source) FindAlternate(originSite, originID, originURL string) (WorkBinding, bool) {
@@ -531,8 +666,14 @@ func (s *Source) FindAlternate(originSite, originID, originURL string) (WorkBind
 }
 
 func (s *Source) Matches(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && u.IsAbs() && u.RawQuery == "" && !u.ForceQuery && s.allowed(u) && s.pattern.MatchString(u.Path)
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !u.IsAbs() || u.RawQuery != "" || u.ForceQuery || !s.allowed(u) || !s.pattern.MatchString(u.Path) {
+		return false
+	}
+	if s.fragmentPattern != nil {
+		return s.fragmentPattern.MatchString(u.Fragment)
+	}
+	return u.Fragment == ""
 }
 
 func (s *Source) Cover(ctx context.Context, raw string) ([]byte, string, error) {

@@ -1,5 +1,5 @@
 import { computed, ref, type Ref } from "vue";
-import { DesktopService, type Episode, type BookArchiveOptions, type LofterArchiveOptions, type MediaInfoResponse, type MediaSelection } from "../mygo";
+import { DesktopService, type Episode, type BookArchiveOptions, type BookSourceWork, type BookTextSource, type LofterArchiveOptions, type MediaInfoResponse, type MediaSelection } from "../mygo";
 import { audioKey, getUniqueVideoStreams } from "../utils/media";
 import { closeActiveActionMenu } from "./useActionMenu";
 import { canUnlock, resolveParseTarget, type useCredentials } from "./useCredentials";
@@ -68,7 +68,41 @@ export function useMediaWorkflow(options: WorkflowOptions) {
   const isPreparing = ref(false);
   const switchingSource = ref(false);
   const sourceSwitchError = ref("");
+  const discoveringSources = ref(false);
+  const discoveryNotice = ref("");
+  const discoveredAlternatives = ref<BookTextSource[]>([]);
   let snapshot: { url: string; media: MediaInfoResponse } | undefined;
+
+  const mergeBookSources = (book: BookSourceWork, extra: BookTextSource[]): BookSourceWork => {
+    if (!extra.length) return book;
+    const merged: BookTextSource[] = [];
+    const seen = new Set<string>();
+    const add = (item: BookTextSource) => {
+      const key = `${item.sourceId}\0${item.sourceUrl}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const active =
+        book.activeSourceKind === "alternative"
+          ? item.kind === "alternative" && item.sourceId === book.sourceId && item.sourceUrl === book.sourceUrl
+          : item.kind === "original";
+      merged.push({ ...item, active });
+    };
+    if (book.sources?.length) {
+      book.sources.forEach(add);
+    } else {
+      add({
+        kind: "original",
+        sourceId: book.origin?.siteId || book.sourceId,
+        sourceName: book.origin?.sourceName || book.sourceName,
+        sourceUrl: book.origin?.sourceUrl || book.sourceUrl,
+        edition: book.edition,
+        revision: book.revision,
+        active: book.activeSourceKind !== "alternative",
+      });
+    }
+    extra.forEach(add);
+    return merged.length > 1 ? { ...book, sources: merged } : book;
+  };
 
   const selectVideo = (id: number, codec: string, groupKey: string, streamKey: string) => {
     selectedVideoID.value = id;
@@ -112,6 +146,10 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     }
 
     closeActiveActionMenu();
+    discoveringSources.value = false;
+    discoveryNotice.value = "";
+    discoveredAlternatives.value = [];
+    void DesktopService.cancelBookSourceDiscovery?.();
     parsingSiteId.value = target.siteId;
     isPreparing.value = true;
     let captured: { cardId: string; preview?: string } | undefined;
@@ -147,21 +185,77 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     episodeOptions.value = [];
     switchingSource.value = false;
     sourceSwitchError.value = "";
+    discoveringSources.value = false;
+    discoveryNotice.value = "";
+    discoveredAlternatives.value = [];
     clearMediaInfo();
+    void DesktopService.cancelBookSourceDiscovery?.();
     void DesktopService.clearExtractSnapshot?.();
+  };
+
+  const handleDiscoverBookSources = async () => {
+    const original = snapshot;
+    if (!original || !original.media.bookSource || discoveringSources.value || switchingSource.value || isParsing.value)
+      return;
+    const originURL = original.media.bookSource.origin?.sourceUrl || original.url;
+    discoveringSources.value = true;
+    sourceSwitchError.value = "";
+    discoveryNotice.value = "";
+    try {
+      const res = await DesktopService.discoverBookSources(originURL);
+      if (snapshot !== original || !snapshot.media.bookSource) return;
+      const alts = (res.sources ?? []).filter((item) => item.kind === "alternative");
+      if (alts.length > 0) {
+        discoveredAlternatives.value = alts;
+        const nextBook = mergeBookSources(snapshot.media.bookSource, alts);
+        const updated = { ...snapshot.media, bookSource: nextBook };
+        mediaInfo.value = updated;
+        snapshot = { ...snapshot, media: updated };
+        discoveryNotice.value =
+          res.failedSources > 0
+            ? `已找到 ${alts.length} 个备选来源（另有 ${res.failedSources} 个书源查询失败）`
+            : `已找到 ${alts.length} 个备选来源，可点击切换后核对目录`;
+      } else {
+        discoveryNotice.value =
+          res.failedSources > 0
+            ? "未找到可用备选来源（部分本地书源查询失败）"
+            : "未在已启用的本地书源中找到备选来源";
+      }
+    } catch (error) {
+      if (snapshot === original && discoveringSources.value) {
+        sourceSwitchError.value = error instanceof Error ? error.message : "查找备选来源失败，请重试";
+      }
+    } finally {
+      discoveringSources.value = false;
+    }
+  };
+
+  const handleCancelBookSourceDiscovery = () => {
+    if (!discoveringSources.value) return;
+    discoveringSources.value = false;
+    discoveryNotice.value = "已取消查找备选来源";
+    void DesktopService.cancelBookSourceDiscovery?.();
   };
 
   const handleSwitchBookSource = async (targetSourceID: string, targetURL: string) => {
     const original = snapshot;
     if (!original || !original.media.bookSource || switchingSource.value || isParsing.value) return;
     const originURL = original.media.bookSource.origin?.sourceUrl || original.url;
+    if (discoveringSources.value) {
+      discoveringSources.value = false;
+      void DesktopService.cancelBookSourceDiscovery?.();
+    }
     switchingSource.value = true;
     sourceSwitchError.value = "";
     try {
       const switched = await DesktopService.switchBookSource(originURL, targetSourceID, targetURL);
       if (snapshot !== original) return;
-      mediaInfo.value = switched;
-      applyResult(originURL, switched);
+      const merged =
+        switched.bookSource && discoveredAlternatives.value.length > 0
+          ? { ...switched, bookSource: mergeBookSources(switched.bookSource, discoveredAlternatives.value) }
+          : switched;
+      mediaInfo.value = merged;
+      applyResult(originURL, merged);
     } catch (error) {
       if (snapshot === original) {
         sourceSwitchError.value = error instanceof Error ? error.message : "切换正文来源失败，请重试";
@@ -296,10 +390,11 @@ export function useMediaWorkflow(options: WorkflowOptions) {
 
   return {
     url, mediaInfo, isParsing, isPreparing, parsingSiteId, parseError, episodeError,
-    switchingSource, sourceSwitchError,
+    switchingSource, sourceSwitchError, discoveringSources, discoveryNotice,
     episodeOptions, selectedEpisodeURL, previewMap, selectedImages, toggleImage, toggleAllImages,
     selectedVideoID, selectedVideoCodec, selectedVideoGroupKey, selectedVideoKey, selectedAudioID, selectedAudioKey,
     selectVideo, selectAudio, uniqueVideoStreams, showUnlockCard, handleParse, closeResourcePicker,
-    handleEpisode, handleStartDownload, handleLofterCollection, handleCollectionDownload, handleSwitchBookSource, handleUnlock,
+    handleEpisode, handleStartDownload, handleLofterCollection, handleCollectionDownload,
+    handleSwitchBookSource, handleDiscoverBookSources, handleCancelBookSourceDiscovery, handleUnlock,
   };
 }

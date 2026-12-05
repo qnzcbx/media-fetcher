@@ -65,7 +65,7 @@ go run ./cmd/media-fetcher-cli download -chapters 1-3 -format epub -output ".\do
 
 ## 本地文学书源
 
-把已核对保存权限的网站配置成一个本地 JSON 文件。桌面端把文件放入 Windows 的 `%APPDATA%\media-fetcher\book-sources` 后重启，再在首页粘贴作品的完整 HTTPS 链接。重叠规则须先明确选定一份。命令行直接用 `-source` 指定同一格式的文件。
+把已核对保存权限的网站配置成一个本地 JSON 文件。桌面端可在「设置 → 本地文学书源」直接导入、启用/停用、删除或打开配置目录（位于 Windows 的 `%APPDATA%\media-fetcher\book-sources`，导入后立即生效，无需重启），再在首页粘贴作品的完整 HTTPS 链接。重叠规则须先明确选定一份。命令行直接用 `-source` 指定同一格式的文件。
 
 ```json
 {
@@ -88,9 +88,12 @@ go run ./cmd/media-fetcher-cli download -chapters 1-3 -format epub -output ".\do
 }
 ```
 
-示例域名和选择器需要替换为实际作品站点。选择器支持标签、类、ID、组合和简单后代关系。可选 `toc` 从作品页提取单独目录的链接，`chapterPath` 限定目录中的章节路径，`exclude` 排除正文容器内的导航或编辑节点，`blocked` 标记站点的拒绝页面，`encoding` 可指定 UTF-8、GBK 或 GB18030，`edition` 与 `alternates` 可显式声明版本说明及原始作品的备选绑定。若本机使用 TUN 虚拟网卡导致 DNS 返回 Fake IP（`198.18.0.0/15`），可在桌面设置或 CLI 显式传入 `-allow-tun-fakeip` 启用兼容（仍拒绝本地与私网地址）。
+示例域名和选择器需要替换为实际作品站点。HTML 选择器支持标签、类、ID、组合和简单后代关系。可选 `toc` 从作品页提取单独目录的链接，`chapterPath` 限定目录中的章节路径，`exclude` 排除正文容器内的导航或编辑节点，`blocked` 标记站点的拒绝页面，`encoding` 可指定 UTF-8、GBK 或 GB18030，`edition` 与 `alternates` 可显式声明版本说明及原始作品的备选绑定。
+
+结构化与动态页面规则支持：设置 `dataFormat: "json"` 后，各字段改用受控点分 JSON 路径（仅字母、数字、下划线与 `.`），可搭配 `bookFragment`（匹配前端 Hash 路由并命名捕获变量）、`bookApi` / `tocApi` / `chapterApi`（独立 JSON 接口模板）、`embedScript` / `embedVar`（提取 HTML 内嵌 JSON，不执行 JS）以及 `chapterId` / `chapterTitle` / `status`。可选 `search` 对象声明单源搜索（支持 `format: "json"` 或 `"html"`、`url` 含 `{query}`、结果提取路径/选择器及 `urlTemplate`），用于在桌面端按需查找备选来源或命令行 `book search`。若本机使用 TUN 虚拟网卡导致 DNS 返回 Fake IP（`198.18.0.0/15`），可在桌面设置或 CLI 显式传入 `-allow-tun-fakeip` 启用兼容（仍拒绝本地与私网地址）。
 
 ```powershell
+go run ./cmd/media-fetcher-cli book search -source .\my-library.json -allow-tun-fakeip "关键词"
 go run ./cmd/media-fetcher-cli book inspect -source .\my-library.json "https://books.example/works/sample"
 go run ./cmd/media-fetcher-cli book download -source .\my-library.json -allow-tun-fakeip -chapters 1,4-7 -format epub -output .\downloads -resume "https://books.example/works/sample"
 ```

@@ -1,0 +1,317 @@
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { FolderOpen, Plus, Trash2 } from "@lucide/vue";
+import { DesktopService, type SourceInfo } from "../../mygo";
+
+const sources = ref<SourceInfo[]>([]);
+const loading = ref(false);
+const busy = ref(false);
+const message = ref("");
+const failed = ref(false);
+
+async function refresh() {
+  loading.value = true;
+  try {
+    sources.value = (await DesktopService.listBookSources()) ?? [];
+  } catch {
+    failed.value = true;
+    message.value = "无法读取本地书源列表";
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(() => {
+  void refresh();
+});
+
+async function handleImport() {
+  if (busy.value) return;
+  busy.value = true;
+  message.value = "";
+  failed.value = false;
+  try {
+    const imported = await DesktopService.importBookSource();
+    if (imported?.id) {
+      await refresh();
+      message.value = `已导入「${imported.name}」`;
+    }
+  } catch (error) {
+    failed.value = true;
+    message.value = error instanceof Error ? error.message : "导入书源失败";
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function handleToggle(item: SourceInfo) {
+  if (busy.value) return;
+  busy.value = true;
+  message.value = "";
+  failed.value = false;
+  try {
+    await DesktopService.setBookSourceEnabled(item.id, !item.enabled);
+    await refresh();
+  } catch (error) {
+    failed.value = true;
+    message.value = error instanceof Error ? error.message : "更新书源状态失败";
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function handleDelete(item: SourceInfo) {
+  if (busy.value) return;
+  busy.value = true;
+  message.value = "";
+  failed.value = false;
+  try {
+    await DesktopService.deleteBookSource(item.id);
+    await refresh();
+    message.value = `已删除「${item.name}」`;
+  } catch (error) {
+    failed.value = true;
+    message.value = error instanceof Error ? error.message : "删除书源失败";
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function handleOpenDir() {
+  message.value = "";
+  failed.value = false;
+  try {
+    await DesktopService.openBookSourceDirectory();
+  } catch (error) {
+    failed.value = true;
+    message.value = error instanceof Error ? error.message : "无法打开书源目录";
+  }
+}
+
+function hostOf(raw: string) {
+  try {
+    return new URL(raw).host;
+  } catch {
+    return raw;
+  }
+}
+</script>
+
+<template>
+  <div class="book-source-settings">
+    <div class="bs-actions">
+      <button type="button" class="bs-btn bs-btn--primary" :disabled="busy" @click="handleImport">
+        <Plus :size="14" />
+        <span>导入书源 JSON</span>
+      </button>
+      <button type="button" class="bs-btn" :disabled="busy" @click="handleOpenDir">
+        <FolderOpen :size="14" />
+        <span>打开目录</span>
+      </button>
+    </div>
+
+    <p v-if="!loading && sources.length === 0" class="bs-empty">
+      暂未导入本地书源。支持导入受控 JSON 规则用于解析公开站点与按需查找备选来源。
+    </p>
+
+    <ul v-else class="bs-list">
+      <li v-for="item in sources" :key="item.id" class="bs-item" :class="{ 'bs-item--off': !item.enabled }">
+        <div class="bs-item__info">
+          <div class="bs-item__title">
+            <strong>{{ item.name }}</strong>
+            <span v-if="item.searchable" class="bs-tag">可搜索</span>
+            <span v-if="!item.enabled" class="bs-tag bs-tag--muted">已停用</span>
+          </div>
+          <div class="bs-item__meta">
+            <span>{{ hostOf(item.base) }}</span>
+            <span v-if="item.edition">· {{ item.edition }}</span>
+          </div>
+        </div>
+        <div class="bs-item__controls">
+          <button
+            type="button"
+            role="switch"
+            class="bs-switch"
+            :class="{ 'bs-switch--on': item.enabled }"
+            :aria-checked="item.enabled"
+            :aria-label="`切换书源 ${item.name}`"
+            :disabled="busy"
+            @click="handleToggle(item)"
+          >
+            <span class="bs-switch__thumb"></span>
+          </button>
+          <button
+            type="button"
+            class="bs-delete"
+            :aria-label="`删除书源 ${item.name}`"
+            title="删除书源"
+            :disabled="busy"
+            @click="handleDelete(item)"
+          >
+            <Trash2 :size="14" />
+          </button>
+        </div>
+      </li>
+    </ul>
+
+    <p v-if="message" class="bs-message" :class="{ 'bs-message--error': failed }" :role="failed ? 'alert' : 'status'">
+      {{ message }}
+    </p>
+  </div>
+</template>
+
+<style scoped>
+.book-source-settings {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+}
+.bs-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bs-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--input-bg);
+  color: var(--text-main);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.bs-btn:hover:not(:disabled) {
+  background: var(--hover-bg);
+}
+.bs-btn--primary:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.bs-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.bs-empty {
+  margin: 0;
+  color: var(--text-sub);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.bs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 7px;
+}
+.bs-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--input-bg);
+}
+.bs-item--off {
+  opacity: 0.68;
+}
+.bs-item__info {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.bs-item__title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bs-item__title strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-main);
+}
+.bs-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--text-sub);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.bs-tag {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--selection-soft);
+  color: var(--primary);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+.bs-tag--muted {
+  background: var(--hover-bg);
+  color: var(--text-sub);
+}
+.bs-item__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.bs-switch {
+  position: relative;
+  width: 34px;
+  height: 19px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--border);
+  cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+.bs-switch--on {
+  background: var(--primary);
+}
+.bs-switch__thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.16s ease;
+}
+.bs-switch--on .bs-switch__thumb {
+  transform: translateX(15px);
+}
+.bs-delete {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-sub);
+  cursor: pointer;
+}
+.bs-delete:hover:not(:disabled) {
+  color: var(--danger-text);
+  background: var(--hover-bg);
+}
+.bs-message {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-sub);
+}
+.bs-message--error {
+  color: var(--danger-text);
+}
+</style>

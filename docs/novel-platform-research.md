@@ -64,3 +64,23 @@ MFetch 共享作品身份、题名、作者、来源、简介、语言、封面�
 - **网络与公共预算**：`httpguard` 细分 `ErrTunFakeIP` 与一般非公网错误并复用环境变量/系统只读代理；自定义书源默认拒绝 TUN Fake IP，提供桌面设置与 CLI `-allow-tun-fakeip` 显式开启（仍禁止本地域名与私网 IP）。番茄与自定义书源正文请求均接入公共 `downloader.Do` 连接预算、限速与流量统计。
 - **工程与体积**：Go 全量测试、前端 9 项契约测试、`go vet ./core/... ./pkg/... ./cmd/...`、`CGO_ENABLED=0 go build ./...`、`mygo generate`、TypeScript + Vite 构建与 Windows amd64 桌面构建均通过。未新增任何 Go 或前端运行依赖；`MFetch.exe` 从 `18,267,136` 字节增至 `18,383,360` 字节（约 `+113.5 KiB`）。
 - **剩余事项**：AO3、晋江、起点、长佩仍维持既有边界；官方番茄分享短链待取得真实可用样本后再补充；真实同作双源实网切换与桌面视觉细节待用户验收。
+
+## 04.1.N.2 动态书源解析与备选来源发现 · 2026-12-05
+
+- **动态文学站点结构调研**：调研四类常见结构并核对前端 Hash 路由样本（`https://www.bqg693.cc/#/book/341/`，仅作架构研究，不建规则、不抓正文）：
+  1. 服务端静态 HTML（如维基文库、Standard Ebooks）——由既有 CSS 选择器覆盖；
+  2. 静态 HTML 内嵌 JSON（`<script type="application/json">` 或 `window.__INITIAL_STATE__ = {...}`）——纯 Go 可在无 JS 运行时条件下安全定位与解析；
+  3. 独立 JSON API（作品/目录/正文分别返回结构化 JSON）——纯 Go 有限点分路径可直接提取；
+  4. 前端 Hash 路由 SPA（页面主入口为最小壳 HTML 如 `<div id="app"></div>`，通过 `#/book/{id}/` 驱动客户端请求后端接口）。样本 `/js/read.js` 确认其采用 `#/book/{id}/` 路由并打包了 `CryptoJS`（含 `Hasher`/`SHA1`）用于前端接口处理。结论：**明文 JSON 接口的 Hash 路由 SPA、内嵌 JSON 与独立 JSON API 均可在纯 Go 规则内受控覆盖**；需要执行客户端混淆 JS、加密算法、无头浏览器或绕过反爬/验证的站点明确划在纯 Go 书源边界之外，不引入 JS 引擎与浏览器运行时。
+- **规则最小扩展（独立实现，未复制 AGPL/GPL 源码）**：继续以受控 JSON 规则为基线（沿用既有参考快照 `go-novel-dl · fa5f177`、`Legado · 330e606`、`zsyo/go-novel · cc92397`、`novel-downloader · fd5fa5a` 的架构分层经验，独立编写全部 Go/TS 代码），新增：
+  - 有限点分 JSON 路径（仅字母/数字/下划线与 `.` 分隔，拒绝函数调用、通配符与完整 JSONPath，响应体积 ≤ 4 MiB、嵌套深度 ≤ 32）；
+  - `dataFormat: "json"`、`embedScript` / `embedVar` 内嵌 JSON 提取、`bookFragment` Hash 路由命名捕获、`bookApi` / `tocApi` / `chapterApi`、模板安全渲染（拒绝路径穿越与协议注入）及 `chapterId` / `chapterTitle` / `status`；
+  - 可选 `search` 区块（支持 JSON / HTML 搜索与 `urlTemplate`，单源最多 12 条，严格经 `Matches()` 与同域 HTTPS 守卫过滤）。
+- **按需备选来源发现与诚实作品匹配**：新增 `core/media/book_source_discovery.go` 与 `DesktopService.DiscoverBookSources` / `CancelBookSourceDiscovery`。严格**按需触发、可随时取消**（最多查 8 个已启用可搜索书源，并发上限 2，单源 10 秒超时，单源失败隔离）；解析作品时绝不自动全网扫描。匹配分级严格区分 `high`（书名与作者一致）、`insufficient`（标题一致但缺作者，提示待核对）、`mismatch`（同名异作者，显式告警存在差异）与 `unrelated`（过滤），绝不把仅同名等同为同一作品。切换至发现的备选源后强制重新读取目标真实目录，绝不复用原平台目录，历史与下载固定实际正文来源。
+- **桌面轻量书源管理与 UI**：设置抽屉新增「本地文学书源」区块，支持导入 `.json`（复用 `booksource.LoadWithOptions` 严格校验与热重载）、列表展示启用/搜索状态、启用/停用切换（`.state.json` 持久化，停用后立即退出匹配/搜索/下载）、删除本地配置与打开目录；不做在线书源市场、不内置第三方规则、不做可视化规则编辑器。`BookSourcePicker.vue` 保留单源隐藏多源区块规则，仅在存在可搜索书源时展示「查找备选来源」按需入口，并沿用固定文案「原始平台 / 来自作品原始发布平台」与「备选来源 / 来自网络数据，请自行甄别」及匹配置信度徽章。
+- **真实开放许可跨站双源实网验证**：
+  - 中文维基文库（`zh.wikisource.org`，MediaWiki JSON 搜索 API）：CLI `book search` 实网搜“朝花夕拾”返回《朝花夕拾》条目；
+  - 真实开放许可双源（`Standard Ebooks (CC0)` HTML 搜索 + XHTML 章节 与 `English Wikisource (Public Domain)` JSON 搜索 API + HTML 章节，同一公有领域作品《Dracula》）：实网解析 Standard Ebooks 27 章目录 -> 在线按需发现 English Wikisource 候选并因缺少作者诚实标为 `insufficient` -> 互斥切换并重新加载英文维基文库 27 章真实目录 -> 双源各自归档第 1-2 章生成 EPUB（`27,496 B` 与 `27,590 B`），两份 EPUB 均以 `0 fatals / 0 errors / 0 warnings / 0 infos` 通过 EPUBCheck 5.3.0，并被 MFetch 本地阅读器（`core/ebook.Open`）正常解析目录与正文；
+  - 默认 TUN Fake IP 保护实网复核：未显式传入 `-allow-tun-fakeip` 时明确拦截，不放宽任何 SSRF/本地/私网保护；番茄小说单元测试回归通过。
+- **本地可控夹具验证**：新增 `core/booksource/structured_test.go`、`core/media/book_source_test.go` 与 `internal/desktop/book_source_test.go`，覆盖 Hash 路由 SPA + 独立 JSON API、`<script>` 与 `window.__STATE__` 内嵌 JSON、目录/正文分页、路径穿越拒绝、嵌套深度上限、搜索取消、单源失败隔离、同名异作者与缺作者分类、规则变更拒绝、来源缓存隔离、导入/停用/删除热重载。
+- **工程检查与产物对比**：`gofmt`、全量 `go test -count=1 ./...`、`go vet ./core/... ./pkg/... ./cmd/...`、`CGO_ENABLED=0 go build ./...`、前端 9 项契约测试、`mygo generate`、`vue-tsc` + Vite 构建、Playwright 明暗主题交互与截图验收、Windows amd64 `pnpm run mygo:build` 全部通过。未新增任何 Go 或前端运行时依赖；`build/windows-amd64/MFetch.exe` 从 `18,383,360` 字节增至 `18,500,096` 字节（约 `+114 KiB`）。

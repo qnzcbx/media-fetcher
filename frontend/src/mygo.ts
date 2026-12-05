@@ -47,6 +47,12 @@ export interface BookContentsItem {
   anchor: string;
 }
 
+/** BookDiscoveryResult 描述按需查询已配置书源后的候选列表与部分失败统计。 */
+export interface BookDiscoveryResult {
+  sources: BookTextSource[];
+  failedSources: number;
+}
+
 export interface BookSourceChapter {
   id: string;
   title: string;
@@ -72,6 +78,7 @@ export interface BookSourceWork {
   sourceUrl: string;
   revision: string;
   activeSourceKind?: string;
+  hasSearchableSources?: boolean;
   origin?: BookWorkOrigin;
   sources?: BookTextSource[];
   matchWarning?: string;
@@ -86,6 +93,7 @@ export interface BookTextSource {
   edition?: string;
   revision: string;
   active: boolean;
+  matchConfidence?: string;
   matchNote?: string;
 }
 
@@ -412,6 +420,17 @@ export interface SafeAccount {
   isActive: boolean;
 }
 
+export interface SourceInfo {
+  id: string;
+  name: string;
+  edition?: string;
+  base: string;
+  enabled: boolean;
+  searchable: boolean;
+  filename: string;
+  revision: string;
+}
+
 export interface VideoStream {
   has_audio?: boolean;
   animated?: boolean;
@@ -441,6 +460,8 @@ export interface Window {}
 // ---- Services ----
 
 export const DesktopService = {
+  /** CancelBookSourceDiscovery 取消当前进行中的备选来源查询。 */
+  cancelBookSourceDiscovery: bind<[], void>("DesktopService.CancelBookSourceDiscovery", () => []),
   cancelDownload: bind<[string], void>("DesktopService.CancelDownload", (taskID: string) => [taskID]),
   cancelLofterCollectionImages: bind<[string], void>("DesktopService.CancelLofterCollectionImages", (requestID: string) => [requestID]),
   /** ClearExtractSnapshot 主动清除当前内存解析快照（关闭资源选择弹窗或切换资源时调用）。 */
@@ -448,6 +469,10 @@ export const DesktopService = {
   closeLocalView: bind<[string], void>("DesktopService.CloseLocalView", (token: string) => [token]),
   /** ConfirmForceQuit 在用户明确确认退出活跃下载后取消任务、等待清理并退出应用。 */
   confirmForceQuit: bind<[], void>("DesktopService.ConfirmForceQuit", () => []),
+  /** DeleteBookSource 删除本地书源目录内对应配置并同步热重载。 */
+  deleteBookSource: bind<[string], void>("DesktopService.DeleteBookSource", (sourceID: string) => [sourceID]),
+  /** DiscoverBookSources 根据当前作品原始元数据，按需查询已启用的可搜索本地书源；可随时取消。 */
+  discoverBookSources: bind<[string], BookDiscoveryResult>("DesktopService.DiscoverBookSources", (originURL: string) => [originURL]),
   /** DismissDownload 回收已从界面移除的终态任务，保留需要恢复的回执。 */
   dismissDownload: bind<[string], void>("DesktopService.DismissDownload", (taskID: string) => [taskID]),
   /** DownloadDuration 按需补读旧记录，工具或文件不可用时仍保留历史。 */
@@ -472,12 +497,18 @@ export const DesktopService = {
   getRuntimeStatus: bind<[], RuntimeStatusResponse>("DesktopService.GetRuntimeStatus", () => []),
   /** HideToTray 将主窗口隐藏至系统托盘；若托盘不可用则拒绝隐藏并返回 false。 */
   hideToTray: bind<[], boolean>("DesktopService.HideToTray", () => []),
+  /** ImportBookSource 通过系统文件选择框导入并校验单个本地书源 JSON。 */
+  importBookSource: bind<[], SourceInfo>("DesktopService.ImportBookSource", () => []),
   /** InitTray 在 mygo.App.WhenReady 内创建原生系统托盘；创建失败时优雅降级并禁止隐藏主窗口。 */
   initTray: bind<[], void>("DesktopService.InitTray", () => []),
+  /** ListBookSources 返回已配置的本地书源摘要列表（包含启用/停用状态与搜索能力）。 */
+  listBookSources: bind<[], SourceInfo[]>("DesktopService.ListBookSources", () => []),
   /** LogoutAccount 仅清理 Media Fetcher 本地指定账号，不触发平台远程注销。 */
   logoutAccount: bind<[string, string], void>("DesktopService.LogoutAccount", (siteID: string, accountID: string) => [siteID, accountID]),
   /** MatchBookSource 只匹配本地配置，手动输入时不发出网络请求。 */
   matchBookSource: bind<[string], boolean>("DesktopService.MatchBookSource", (raw: string) => [raw]),
+  /** OpenBookSourceDirectory 在系统文件管理器中打开本地书源目录。 */
+  openBookSourceDirectory: bind<[], void>("DesktopService.OpenBookSourceDirectory", () => []),
   openDownloadDirectory: bind<[string], void>("DesktopService.OpenDownloadDirectory", (path: string) => [path]),
   openDownloadRecord: bind<[string, string], void>("DesktopService.OpenDownloadRecord", (id: string, action: string) => [id, action]),
   openLocalBook: bind<[string], LocalBook>("DesktopService.OpenLocalBook", (token: string) => [token]),
@@ -504,6 +535,8 @@ export const DesktopService = {
   resumeDownload: bind<[string], void>("DesktopService.ResumeDownload", (taskID: string) => [taskID]),
   retryDownload: bind<[string], void>("DesktopService.RetryDownload", (taskID: string) => [taskID]),
   selectDownloadDirectory: bind<[string], string>("DesktopService.SelectDownloadDirectory", (current: string) => [current]),
+  /** SetBookSourceEnabled 启用或停用已导入的本地书源，停用后不参与链接匹配、搜索或下载。 */
+  setBookSourceEnabled: bind<[string, boolean], void>("DesktopService.SetBookSourceEnabled", (sourceID: string, enabled: boolean) => [sourceID, enabled]),
   setDownloadSettings: bind<[DownloadSettings], void>("DesktopService.SetDownloadSettings", (v: DownloadSettings) => [v]),
   /** SetViewContext 同步前端当前所在视图与抽屉状态，用于判断用户是否正停留在下载页。 */
   setViewContext: bind<[string, boolean], void>("DesktopService.SetViewContext", (view: string, drawerOpen: boolean) => [view, drawerOpen]),
@@ -511,7 +544,7 @@ export const DesktopService = {
   /** ShowMainWindow 恢复隐藏或最小化的主窗口并置前聚焦，保持现有页面与任务状态不变。 */
   showMainWindow: bind<[], void>("DesktopService.ShowMainWindow", () => []),
   startDownload: bind<[DownloadParams], void>("DesktopService.StartDownload", (params: DownloadParams) => [params]),
-  /** SwitchBookSource 在原始平台与已显式绑定的备选书源之间互斥切换，始终重新加载目标来源的真实目录。 */
+  /** SwitchBookSource 在原始平台与已显式绑定或发现的备选书源之间互斥切换，始终重新加载目标来源的真实目录。 */
   switchBookSource: bind<[string, string, string], MediaInfoResponse>("DesktopService.SwitchBookSource", (originURL: string, targetSourceID: string, targetURL: string) => [originURL, targetSourceID, targetURL]),
   /** SyncLifecyclePreferences 将前端持久化偏好同步到 Go 侧内存状态。 */
   syncLifecyclePreferences: bind<[LifecyclePreferences], void>("DesktopService.SyncLifecyclePreferences", (prefs: LifecyclePreferences) => [prefs]),

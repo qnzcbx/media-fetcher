@@ -3,6 +3,7 @@ import { X } from "@lucide/vue";
 import BaseSheet from "../common/BaseSheet.vue";
 import DownloadDirectorySetting from "./DownloadDirectorySetting.vue";
 import DownloadEngineSettings from "./DownloadEngineSettings.vue";
+import BookSourceSettings from "./BookSourceSettings.vue";
 import RuntimeStatusSection from "./RuntimeStatusSection.vue";
 import ThemeSelector from "./ThemeSelector.vue";
 import {
@@ -161,6 +162,13 @@ const emit = defineEmits<{
       <section class="settings-section">
         <h3>下载引擎</h3>
         <DownloadEngineSettings v-if="open" />
+      </section>
+
+      <div class="settings-divider"></div>
+
+      <section class="settings-section">
+        <h3>本地文学书源</h3>
+        <BookSourceSettings v-if="open" />
       </section>
 
       <div class="settings-divider"></div>

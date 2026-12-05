@@ -19,8 +19,8 @@ import (
 )
 
 func handleBook(ctx context.Context, args []string) (runErr error) {
-	if len(args) == 0 || args[0] != "inspect" && args[0] != "download" {
-		return errors.New("用法：book inspect|download -source RULE.json [选项] <URL>")
+	if len(args) == 0 || args[0] != "inspect" && args[0] != "download" && args[0] != "search" {
+		return errors.New("用法：book inspect|download|search -source RULE.json [选项] <URL或关键词>")
 	}
 	action := args[0]
 	ctx = downloader.NewBudget(0).Task(ctx, downloader.MaxTaskConnections, true, 0)
@@ -52,6 +52,15 @@ func handleBook(ctx context.Context, args []string) (runErr error) {
 	file.Close()
 	if err != nil {
 		return err
+	}
+	if action == "search" {
+		hits, err := source.Search(ctx, fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(hits)
 	}
 	if action == "inspect" {
 		book, err := source.Inspect(ctx, fs.Arg(0))

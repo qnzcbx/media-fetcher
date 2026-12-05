@@ -101,6 +101,8 @@ const {
   episodeError,
   switchingSource,
   sourceSwitchError,
+  discoveringSources,
+  discoveryNotice,
   episodeOptions,
   selectedEpisodeURL,
   previewMap,
@@ -123,6 +125,8 @@ const {
   handleLofterCollection,
   handleCollectionDownload,
   handleSwitchBookSource,
+  handleDiscoverBookSources,
+  handleCancelBookSourceDiscovery,
   handleUnlock,
 } = workflow;
 
@@ -427,9 +431,13 @@ const openCredentials = () => {
       :book="pickerMedia.bookSource"
       :busy="submitting"
       :switching="switchingSource"
+      :discovering="discoveringSources"
+      :discoveryNotice="discoveryNotice"
       :error="sourceSwitchError || submitError"
       @close="closeResourcePicker"
       @switchSource="handleSwitchBookSource"
+      @discoverSources="handleDiscoverBookSources"
+      @cancelDiscover="handleCancelBookSourceDiscovery"
       @archive="handleStartDownload('archive', '', undefined, $event)"
     />
 

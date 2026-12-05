@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,4 +161,157 @@ func (s staticChapterSource) Body(_ context.Context, ch booksource.Chapter, _ ma
 	p.AppendChild(&html.Node{Type: html.TextNode, Data: "正文：" + ch.Title})
 	doc.AppendChild(p)
 	return doc, nil
+}
+
+type desktopMockRT func(*http.Request) (*http.Response, error)
+
+func (f desktopMockRT) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDesktopBookSourceManageImportToggleDelete(t *testing.T) {
+	srcDir := filepath.Join(t.TempDir(), "book-sources")
+	svc := &DesktopService{
+		bookSourcesDir: srcDir,
+		historyDir:     t.TempDir(),
+	}
+	svc.registry = extractor.NewRegistry()
+	svc.registry.Register(&dynamicBookSources{service: svc})
+
+	if list := svc.ListBookSources(); len(list) != 0 {
+		t.Fatalf("初始书源列表应为空: %+v", list)
+	}
+
+	// 导入非法规则应拒绝且不落盘。
+	badFile := filepath.Join(t.TempDir(), "bad.json")
+	if err := os.WriteFile(badFile, []byte(`{"id":"Bad ID!"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.importBookSourceFile(badFile); err == nil {
+		t.Fatal("非法书源配置应被拒绝")
+	}
+
+	// 导入有效规则应立即热重载并可匹配。
+	goodRule := `{
+		"id":"open-demo","name":"公开示范源","edition":"CC0",
+		"base":"https://demo.example","bookPath":"/books/[0-9]+",
+		"title":"h1","author":".author","entries":"li","chapterLink":"a","body":"article",
+		"search":{"url":"/search?q={query}","format":"json","results":"items","title":"title","author":"author","link":"url"}
+	}`
+	goodFile := filepath.Join(t.TempDir(), "open-demo.json")
+	if err := os.WriteFile(goodFile, []byte(goodRule), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := svc.importBookSourceFile(goodFile)
+	if err != nil {
+		t.Fatalf("导入有效书源失败: %v", err)
+	}
+	if info.ID != "open-demo" || !info.Enabled || !info.Searchable {
+		t.Fatalf("导入摘要异常: %+v", info)
+	}
+	if !svc.MatchBookSource("https://demo.example/books/1") {
+		t.Fatal("导入后应立即支持链接匹配")
+	}
+	// 重复导入同 ID 应被拒绝。
+	if _, err := svc.importBookSourceFile(goodFile); err == nil {
+		t.Fatal("重复 ID 导入应被拒绝")
+	}
+
+	// 停用书源后，匹配与列表状态立即更新，且停用状态落盘保留。
+	if err := svc.SetBookSourceEnabled("open-demo", false); err != nil {
+		t.Fatalf("停用书源失败: %v", err)
+	}
+	if svc.MatchBookSource("https://demo.example/books/1") {
+		t.Fatal("停用后不应再匹配链接")
+	}
+	list := svc.ListBookSources()
+	if len(list) != 1 || list[0].Enabled {
+		t.Fatalf("停用后列表状态异常: %+v", list)
+	}
+
+	// 重新启用后恢复匹配。
+	if err := svc.SetBookSourceEnabled("open-demo", true); err != nil {
+		t.Fatalf("启用书源失败: %v", err)
+	}
+	if !svc.MatchBookSource("https://demo.example/books/1") {
+		t.Fatal("重新启用后应恢复匹配")
+	}
+
+	// 删除书源后文件被清除且不再匹配。
+	if err := svc.DeleteBookSource("open-demo"); err != nil {
+		t.Fatalf("删除书源失败: %v", err)
+	}
+	if len(svc.ListBookSources()) != 0 || svc.MatchBookSource("https://demo.example/books/1") {
+		t.Fatal("删除后书源未清除")
+	}
+}
+
+func TestDesktopDiscoverAndSwitchBookSourceEndToEnd(t *testing.T) {
+	srcDir := t.TempDir()
+	altRule := `{
+		"id":"alt-json","name":"公开 JSON 书源","edition":"开放版",
+		"base":"https://alt-json.example","bookPath":"/","bookFragment":"^/book/(?P<bookId>[0-9]+)/?$",
+		"dataFormat":"json","bookApi":"/api/book/{bookId}","tocApi":"/api/toc/{bookId}","chapterApi":"/api/ch/{bookId}/{chapterId}",
+		"title":"book.title","author":"book.author","entries":"chapters","chapterId":"id","chapterTitle":"title","body":"content",
+		"search":{"url":"/api/search?q={query}","format":"json","results":"items","title":"title","author":"author","id":"id","urlTemplate":"/#/book/{id}/"}
+	}`
+	if err := os.WriteFile(filepath.Join(srcDir, "alt-json.json"), []byte(altRule), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rt := desktopMockRT(func(req *http.Request) (*http.Response, error) {
+		resp := func(body string) *http.Response {
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Request:    req,
+			}
+		}
+		switch req.URL.Path {
+		case "/api/search":
+			return resp(`{"items":[{"id":"77","title":"长夜灯火","author":"原作者"}]}`), nil
+		case "/api/book/77":
+			return resp(`{"book":{"title":"长夜灯火","author":"原作者"}}`), nil
+		case "/api/toc/77":
+			return resp(`{"chapters":[{"id":"1","title":"序章"},{"id":"2","title":"第一章"}]}`), nil
+		case "/api/ch/77/1":
+			return resp(`{"content":"序章正文内容"}`), nil
+		}
+		return &http.Response{StatusCode: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+	})
+	srcs, err := mediacore.LoadBookSourcesWithOptions(srcDir, booksource.Options{Transport: rt})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	origBook := extractor.BookSourceWork{
+		ID: "orig-1", Title: "长夜灯火", Author: "原作者",
+		SourceID: "fanqie", SourceName: "番茄小说", SourceURL: "https://fanqienovel.com/page/orig-1",
+		Revision: strings.Repeat("3", 64), ActiveSourceKind: "original", ChapterCount: 1,
+		Origin: &extractor.BookWorkOrigin{
+			SiteID: "fanqie", WorkID: "orig-1", Title: "长夜灯火", Author: "原作者",
+			SourceURL: "https://fanqienovel.com/page/orig-1", SourceName: "番茄小说", ChapterCount: 1,
+		},
+		Chapters: []extractor.BookSourceChapter{{ID: "c-orig", Title: "原平台第1章", Order: 1, AccessStatus: extractor.ChapterAccessAvailable}},
+	}
+	reg := extractor.NewRegistry()
+	reg.Register(&stubBookExtractor{siteID: "fanqie", book: origBook})
+	svc := &DesktopService{registry: reg, bookSources: srcs, historyDir: t.TempDir()}
+
+	disc, err := svc.DiscoverBookSources(origBook.SourceURL)
+	if err != nil {
+		t.Fatalf("按需发现备选来源失败: %v", err)
+	}
+	if disc.FailedSources != 0 || len(disc.Sources) != 2 || disc.Sources[1].SourceID != "alt-json" || disc.Sources[1].MatchConfidence != mediacore.MatchHigh {
+		t.Fatalf("发现结果异常: %+v", disc)
+	}
+
+	switched, err := svc.SwitchBookSource(origBook.SourceURL, "alt-json", "https://alt-json.example/#/book/77/")
+	if err != nil {
+		t.Fatalf("切换至发现的备选书源失败: %v", err)
+	}
+	if switched.BookSource == nil || switched.BookSource.ActiveSourceKind != "alternative" || len(switched.BookSource.Chapters) != 2 {
+		t.Fatalf("切换后返回目录异常: %+v", switched.BookSource)
+	}
+	if switched.BookSource.SourceURL != "https://alt-json.example/#/book/77/" {
+		t.Fatalf("切换后正文来源 URL 未更新: %q", switched.BookSource.SourceURL)
+	}
 }

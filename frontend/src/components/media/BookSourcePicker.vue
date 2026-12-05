@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { AlertTriangle, Circle, CircleCheck, CircleMinus, ExternalLink, LoaderCircle } from "@lucide/vue";
+import { AlertTriangle, Circle, CircleCheck, CircleMinus, ExternalLink, LoaderCircle, Search, X } from "@lucide/vue";
 import {
   DesktopService,
   type BookArchiveOptions,
@@ -14,12 +14,16 @@ const props = defineProps<{
   book: BookSourceWork;
   busy: boolean;
   switching?: boolean;
+  discovering?: boolean;
+  discoveryNotice?: string;
   error: string;
 }>();
 const emit = defineEmits<{
   close: [];
   archive: [value: BookArchiveOptions];
   switchSource: [sourceId: string, sourceUrl: string];
+  discoverSources: [];
+  cancelDiscover: [];
 }>();
 
 const formats = [
@@ -54,6 +58,20 @@ const allSelected = computed(() => available.value.length > 0 && chosenCount.val
 const pageCount = computed(() => Math.ceil(props.book.chapters.length / pageSize));
 const rows = computed(() => props.book.chapters.slice(page.value * pageSize, (page.value + 1) * pageSize));
 const hasMultipleSources = computed(() => (props.book.sources?.length ?? 0) > 1);
+const showDiscoverAction = computed(() => !!props.book.hasSearchableSources);
+
+function confidenceLabel(confidence?: string) {
+  if (confidence === "high") return "高置信匹配";
+  if (confidence === "mismatch") return "存在差异";
+  if (confidence === "insufficient") return "待核对";
+  return "";
+}
+
+function confidenceClass(confidence?: string) {
+  if (confidence === "high") return "confidence-badge--high";
+  if (confidence === "mismatch") return "confidence-badge--mismatch";
+  return "confidence-badge--neutral";
+}
 
 watch(
   () => props.book,
@@ -155,14 +173,63 @@ function download() {
 
     <p v-if="book.description" class="book-intro">{{ book.description }}</p>
 
+    <div
+      v-if="!hasMultipleSources && (showDiscoverAction || discovering || discoveryNotice)"
+      class="source-discover-bar"
+    >
+      <button
+        v-if="!discovering"
+        type="button"
+        class="discover-btn"
+        :disabled="busy || switching"
+        @click="emit('discoverSources')"
+      >
+        <Search :size="14" />
+        <span>查找备选来源</span>
+      </button>
+      <button
+        v-else
+        type="button"
+        class="discover-btn discover-btn--cancel"
+        @click="emit('cancelDiscover')"
+      >
+        <LoaderCircle :size="14" class="spin" />
+        <span>正在查找…</span>
+        <X :size="13" />
+      </button>
+      <span v-if="discoveryNotice" class="discover-notice" role="status">{{ discoveryNotice }}</span>
+    </div>
+
     <section v-if="hasMultipleSources" class="source-section" aria-label="正文来源">
       <div class="source-section__header">
         <strong>正文来源</strong>
-        <span v-if="switching" class="source-switching" role="status">
-          <LoaderCircle :size="14" class="spin" />
-          正在读取来源目录…
-        </span>
+        <div class="source-section__actions">
+          <span v-if="switching" class="source-switching" role="status">
+            <LoaderCircle :size="14" class="spin" />
+            正在读取来源目录…
+          </span>
+          <button
+            v-else-if="discovering"
+            type="button"
+            class="discover-btn discover-btn--compact discover-btn--cancel"
+            @click="emit('cancelDiscover')"
+          >
+            <LoaderCircle :size="13" class="spin" />
+            <span>取消查找</span>
+          </button>
+          <button
+            v-else-if="showDiscoverAction"
+            type="button"
+            class="discover-btn discover-btn--compact"
+            :disabled="busy || switching"
+            @click="emit('discoverSources')"
+          >
+            <Search :size="13" />
+            <span>查找备选来源</span>
+          </button>
+        </div>
       </div>
+      <p v-if="discoveryNotice" class="discover-notice" role="status">{{ discoveryNotice }}</p>
       <div class="source-list" role="radiogroup" aria-label="正文来源">
         <div
           v-for="source in book.sources"
@@ -184,6 +251,13 @@ function download() {
               <span class="source-card__title">
                 <strong>{{ source.kind === "original" ? "原始平台" : "备选来源" }}</strong>
                 <small>{{ source.kind === "original" ? "来自作品原始发布平台" : "来自网络数据，请自行甄别" }}</small>
+                <span
+                  v-if="source.kind === 'alternative' && confidenceLabel(source.matchConfidence)"
+                  class="confidence-badge"
+                  :class="confidenceClass(source.matchConfidence)"
+                >
+                  {{ confidenceLabel(source.matchConfidence) }}
+                </span>
               </span>
               <span class="source-card__meta">
                 <span>{{ source.sourceName }}</span>
@@ -358,6 +432,76 @@ function download() {
   -webkit-box-orient: vertical;
   overflow: hidden;
   flex-shrink: 0;
+}
+
+.source-discover-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  flex-shrink: 0;
+}
+.discover-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--text-main);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+.discover-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--hover-bg);
+}
+.discover-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.discover-btn--compact {
+  padding: 4px 9px;
+  font-size: 12px;
+}
+.discover-btn--cancel {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.discover-notice {
+  margin: 0;
+  color: var(--text-sub);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.source-section__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.confidence-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.confidence-badge--high {
+  background: var(--selection-soft);
+  color: var(--primary);
+}
+.confidence-badge--neutral {
+  background: var(--hover-bg);
+  color: var(--text-sub);
+}
+.confidence-badge--mismatch {
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
 .source-section {

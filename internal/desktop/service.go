@@ -35,12 +35,16 @@ import (
 )
 
 type DesktopService struct {
-	accountMu   sync.Mutex
-	accountUses map[string]int
-	credService *auth.CredentialService
-	registry    *extractor.Registry
-	bookSources *mediacore.BookSources
-	win         *mygo.Window
+	accountMu       sync.Mutex
+	accountUses     map[string]int
+	credService     *auth.CredentialService
+	registry        *extractor.Registry
+	bookSourcesMu   sync.RWMutex
+	bookSources     *mediacore.BookSources
+	bookSourcesDir  string
+	discoveryMu     sync.Mutex
+	discoveryCancel context.CancelFunc
+	win             *mygo.Window
 
 	// 下载状态
 	downloadMu        sync.Mutex
@@ -122,20 +126,22 @@ func NewDesktopService() (*DesktopService, error) {
 	if err != nil {
 		return nil, err
 	}
+	sourcesDir := filepath.Join(filepath.Dir(historyDir), "book-sources")
 	service := &DesktopService{
-		historyDir:  historyDir,
-		credService: credService,
-		registry:    reg,
+		historyDir:     historyDir,
+		bookSourcesDir: sourcesDir,
+		credService:    credService,
+		registry:       reg,
 	}
 	sources, sourceErr := mediacore.LoadBookSourcesWithOptions(
-		filepath.Join(filepath.Dir(historyDir), "book-sources"),
+		sourcesDir,
 		booksource.Options{AllowTunFakeIPFunc: service.allowBookSourceTun},
 	)
 	if sourceErr != nil {
 		log.Printf("读取本地书源失败: %v", sourceErr)
 	}
 	service.bookSources = sources
-	reg.Register(sources)
+	reg.Register(&dynamicBookSources{service: service})
 	if err := service.loadDownloadQueue(); err != nil {
 		log.Printf("读取下载队列失败: %v", err)
 	}
@@ -211,8 +217,10 @@ func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResp
 			if media.LofterWork != nil {
 				lofter.ProbeImageSizes(ctx, media.Images, s.credService.GetAnonymousClient(lofter.SiteID))
 			}
-			if media.BookSource != nil && s.bookSources != nil {
-				s.bookSources.AttachAlternatives(media.BookSource)
+			if media.BookSource != nil {
+				if srcs := s.currentBookSources(); srcs != nil {
+					srcs.AttachAlternatives(media.BookSource)
+				}
 			}
 			s.saveExtractSnapshotForGeneration(generation, urlStr, accountID, media)
 		}
