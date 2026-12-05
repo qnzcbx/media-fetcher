@@ -23,6 +23,39 @@ export const isProcessingStage = (stage?: string) =>
 
 export const stageLabel = (stage?: string) => STAGE_LABELS[stage ?? ""] ?? "下载中";
 
+export const pauseReasonLabel = (reason?: string) => {
+  switch (reason) {
+    case "network":
+      return "网络中断 · 等待恢复";
+    case "rate_limit":
+      return "来源限频 · 等待恢复";
+    case "chapter_failed":
+      return "部分章节失败 · 等待恢复";
+    case "source_changed":
+      return "书源规则已变化";
+    case "disk":
+      return "本地存储异常";
+    default:
+      return "已暂停";
+  }
+};
+
+export const shortPauseLabel = (reason?: string) => {
+  switch (reason) {
+    case "network":
+    case "rate_limit":
+      return "等待恢复";
+    case "chapter_failed":
+      return "部分失败";
+    case "source_changed":
+      return "规则已变";
+    case "disk":
+      return "写入异常";
+    default:
+      return "已暂停";
+  }
+};
+
 // 活动任务不可加入移除选择。
 export const isActiveStatus = (status?: string) =>
   ["queued", "running", "processing", "paused", "pausing", "cancelling"].includes(status ?? "");

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, computed } from "vue";
 import { formatFileSize, formatDuration, resolveSourceBrand } from "../../utils/fileMetadata";
-import { progressText, stageLabel, taskTransferText } from "../../utils/downloadStatus";
+import { pauseReasonLabel, progressText, stageLabel, taskTransferText } from "../../utils/downloadStatus";
 import { isSelectableCard } from "../../composables/useGallerySelection";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
@@ -159,8 +159,13 @@ const joinBrandMeta = (text: string) =>
         </span>
         <span class="meta-text" v-else-if="card.status === 'failed'">{{ joinBrandMeta(card.progress?.message || card.taskProgress?.message || "下载失败") }}</span>
         <span class="meta-text" v-else-if="card.status === 'cancelled'">{{ joinBrandMeta("已取消") }}</span>
-        <span class="meta-text" v-else-if="['queued', 'cancelling', 'processing', 'paused', 'pausing'].includes(card.status)">
-          {{ joinBrandMeta(card.taskProgress?.message || stageLabel(card.status)) }}
+        <span class="meta-text" v-else-if="['queued', 'cancelling', 'processing', 'paused', 'pausing'].includes(card.status)" :title="card.taskProgress?.message || ''">
+          {{
+            joinBrandMeta(
+              card.taskProgress?.message ||
+                (card.status === "paused" ? pauseReasonLabel(card.taskProgress?.pauseReason) : stageLabel(card.status)),
+            )
+          }}
           <span v-if="card.taskProgress?.archiveTotal"> · {{ taskTransferText(card.taskProgress, card.siteId === 'booksource' || card.siteId === 'fanqie') }}</span>
         </span>
         <span class="meta-text" v-else>

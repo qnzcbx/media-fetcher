@@ -31,14 +31,15 @@ type DownloadSettings struct {
 }
 
 type DownloadTask struct {
-	TaskID    string       `json:"taskId"`
-	SiteID    string       `json:"siteId"`
-	Title     string       `json:"title"`
-	SourceURL string       `json:"sourceUrl"`
-	Kind      string       `json:"kind"`
-	CreatedAt time.Time    `json:"createdAt"`
-	Stage     string       `json:"stage"`
-	Progress  ProgressInfo `json:"progress"`
+	TaskID       string       `json:"taskId"`
+	SiteID       string       `json:"siteId"`
+	Title        string       `json:"title"`
+	SourceURL    string       `json:"sourceUrl"`
+	Kind         string       `json:"kind"`
+	CoverPreview string       `json:"coverPreview,omitempty"`
+	CreatedAt    time.Time    `json:"createdAt"`
+	Stage        string       `json:"stage"`
+	Progress     ProgressInfo `json:"progress"`
 }
 
 type queuedDownload struct {
@@ -202,11 +203,24 @@ func (s *DesktopService) loadDownloadQueue() error {
 			}
 			continue
 		}
+		prevProg := t.Task.Progress
 		t.Task.Stage = "paused"
 		if data.Settings.AutoResume && !t.Held {
 			t.Task.Stage = "queued"
 		}
-		t.Task.Progress = ProgressInfo{TaskID: t.Task.TaskID, Stage: t.Task.Stage}
+		t.Task.Progress = ProgressInfo{
+			TaskID:        t.Task.TaskID,
+			Stage:         t.Task.Stage,
+			Message:       prevProg.Message,
+			PauseReason:   prevProg.PauseReason,
+			ArchiveReady:  prevProg.ArchiveReady,
+			ArchiveTotal:  prevProg.ArchiveTotal,
+			ArchiveFailed: prevProg.ArchiveFailed,
+		}
+		if t.Task.Stage == "queued" {
+			t.Task.Progress.Message = ""
+			t.Task.Progress.PauseReason = ""
+		}
 		s.downloadTasks = append(s.downloadTasks, t)
 	}
 	var report error
@@ -250,7 +264,14 @@ func (s *DesktopService) persistDownloadQueueLocked(adding bool) error {
 		intent.URL = t.Task.SourceURL
 		intent.PreviewURLs, intent.CoverPreview = nil, ""
 		task := t.Task
-		task.Progress = ProgressInfo{}
+		task.Progress = ProgressInfo{
+			Stage:         task.Stage,
+			Message:       task.Progress.Message,
+			PauseReason:   task.Progress.PauseReason,
+			ArchiveReady:  task.Progress.ArchiveReady,
+			ArchiveTotal:  task.Progress.ArchiveTotal,
+			ArchiveFailed: task.Progress.ArchiveFailed,
+		}
 		data.Tasks = append(data.Tasks, &queuedDownload{Task: task, Intent: intent, Held: t.Held, Owner: t.Owner, Cleanup: t.Cleanup, RecoverHistory: t.RecoverHistory})
 	}
 	b, err := json.Marshal(data)
@@ -320,9 +341,20 @@ func (s *DesktopService) enqueueDownload(params DownloadParams, ext extractor.Ex
 	}
 	t := &queuedDownload{Intent: params, Owner: newDownloadID(), Task: DownloadTask{
 		TaskID: params.TaskID, SiteID: ext.SiteID(), Title: title, Kind: kind,
-		SourceURL: source, CreatedAt: time.Now(), Stage: "queued",
+		SourceURL: source, CoverPreview: boundedCoverPreview(params.CoverPreview), CreatedAt: time.Now(), Stage: "queued",
 		Progress: ProgressInfo{TaskID: params.TaskID, Stage: "queued"},
 	}}
+	// 若已存在经过后端校验的书源目录快照，入队时即冻结写入任务工作区，避免下载与恢复重复拉取分页目录。
+	if params.BookArchive != nil && params.snapshot != nil && params.snapshot.media != nil && params.snapshot.media.BookSource != nil && s.historyDir != "" {
+		snapBook := *params.snapshot.media.BookSource
+		opt := *params.BookArchive
+		if snapBook.ID == params.MediaID && snapBook.SourceID == opt.SourceID && snapBook.Revision == opt.Revision &&
+			(opt.ActiveSourceURL == "" || snapBook.SourceURL == opt.ActiveSourceURL) {
+			if work, werr := s.taskWork(t); werr == nil {
+				_ = saveFrozenBookCatalog(work, snapBook, opt.ChapterIDs)
+			}
+		}
+	}
 	s.downloadTasks = append(s.downloadTasks, t)
 	if err := s.persistDownloadQueueLocked(true); err != nil {
 		s.downloadTasks[len(s.downloadTasks)-1] = nil
@@ -376,6 +408,9 @@ func (s *DesktopService) scheduleDownloadsLocked() {
 
 func (s *DesktopService) runQueuedDownload(ctx context.Context, t *queuedDownload) {
 	params := t.Intent
+	if params.CoverPreview == "" && t.Task.CoverPreview != "" {
+		params.CoverPreview = t.Task.CoverPreview
+	}
 	result := mediacore.BatchResult{Pending: 1}
 	if params.LofterArchive != nil {
 		result.Pending = max(1, len(params.LofterArchive.WorkIDs))
@@ -433,18 +468,51 @@ func (s *DesktopService) runQueuedDownload(ctx context.Context, t *queuedDownloa
 	}
 	if errors.Is(err, mediacore.ErrBookArchivePending) && terminal.Stage != "cancelled" {
 		t.Held = true
-		terminal = ProgressInfo{Stage: "paused", Message: mediacore.ErrBookArchivePending.Error(),
-			ArchiveReady: t.Task.Progress.ArchiveReady, ArchiveTotal: t.Task.Progress.ArchiveTotal}
+		reason := "network"
+		msg := err.Error()
+		ready := t.Task.Progress.ArchiveReady
+		total := t.Task.Progress.ArchiveTotal
+		failed := t.Task.Progress.ArchiveFailed
+		var bf *mediacore.BookArchiveFailure
+		if errors.As(err, &bf) {
+			ready, total, failed = bf.Ready, bf.Total, bf.Failed
+			switch {
+			case bf.RateLimited:
+				reason = "rate_limit"
+			case bf.CircuitBroken:
+				reason = "network"
+			default:
+				reason = "chapter_failed"
+			}
+			msg = bf.Error()
+		} else if errors.Is(err, mediacore.ErrBookSourceChanged) {
+			reason = "source_changed"
+		}
+		terminal = ProgressInfo{
+			Stage:         "paused",
+			PauseReason:   reason,
+			Message:       msg,
+			ArchiveReady:  ready,
+			ArchiveTotal:  total,
+			ArchiveFailed: failed,
+		}
 	}
 	if errors.Is(err, mediacore.ErrLofterArchivePending) && terminal.Stage != "cancelled" {
 		t.Held = true
-		terminal = ProgressInfo{Stage: "paused", Message: mediacore.ErrLofterArchivePending.Error(),
+		terminal = ProgressInfo{Stage: "paused", PauseReason: "network", Message: mediacore.ErrLofterArchivePending.Error(),
 			ArchiveReady: result.Succeeded, ArchiveTotal: result.Succeeded + result.Pending + result.Failed}
 	}
 	if t.Task.Stage == "pausing" && terminal.Stage == "cancelled" {
-		terminal = ProgressInfo{Stage: "paused"}
+		terminal = ProgressInfo{
+			Stage:         "paused",
+			PauseReason:   "user",
+			ArchiveReady:  t.Task.Progress.ArchiveReady,
+			ArchiveTotal:  t.Task.Progress.ArchiveTotal,
+			ArchiveFailed: t.Task.Progress.ArchiveFailed,
+		}
 	}
 	t.Task.Stage = terminal.Stage
+	t.Task.Progress = terminal
 	t.RecoverHistory = terminalDownload(terminal.Stage) && hasTaskReceipts(params.workDir)
 	if terminalDownload(terminal.Stage) && !t.RecoverHistory {
 		if cleanupErr := s.clearTaskWork(t); cleanupErr != nil {
@@ -787,7 +855,14 @@ func (s *DesktopService) changeDownload(taskID, action string) error {
 			// 若此处落盘失败，已经持久化的取消状态会在下次启动完成清理。
 			_ = s.saveDownloadQueueLocked()
 		}
-		s.setDownloadStageLocked(t, ProgressInfo{Stage: stage})
+		nextInfo := ProgressInfo{Stage: stage}
+		if stage == "paused" {
+			nextInfo.PauseReason = "user"
+			nextInfo.ArchiveReady = t.Task.Progress.ArchiveReady
+			nextInfo.ArchiveTotal = t.Task.Progress.ArchiveTotal
+			nextInfo.ArchiveFailed = t.Task.Progress.ArchiveFailed
+		}
+		s.setDownloadStageLocked(t, nextInfo)
 		s.scheduleDownloadsLocked()
 		return nil
 	}

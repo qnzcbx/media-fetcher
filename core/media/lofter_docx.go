@@ -9,6 +9,9 @@ import (
 	docxgo "github.com/mmonterroca/docxgo/v2"
 	"github.com/mmonterroca/docxgo/v2/domain"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+
+	"media-fetcher/core/ebook"
 )
 
 type wordWriter struct {
@@ -32,6 +35,36 @@ func writeDOCX(ctx context.Context, path, dir string, root *html.Node) error {
 		}
 		if err := writer.write(node, wordStyle{}); err != nil {
 			return err
+		}
+	}
+	return writer.doc.SaveAs(path)
+}
+
+func writeBookDOCX(ctx context.Context, path, dir, title, author string, count int, load func(int) (ebook.Chapter, error)) error {
+	writer := wordWriter{doc: docxgo.NewDocument(), dir: dir}
+	if err := writer.doc.SetLanguage(&domain.Language{Val: "zh-CN", EastAsia: "zh-CN"}); err != nil {
+		return err
+	}
+	if err := writer.write(makeNode("h1", atom.H1, title), wordStyle{}); err != nil {
+		return err
+	}
+	if author != "" {
+		if err := writer.write(makeNode("p", atom.P, author), wordStyle{}); err != nil {
+			return err
+		}
+	}
+	for i := 0; i < count; i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ch, err := load(i)
+		if err != nil {
+			return err
+		}
+		for node := ch.Body.FirstChild; node != nil; node = node.NextSibling {
+			if err := writer.write(node, wordStyle{}); err != nil {
+				return err
+			}
 		}
 	}
 	return writer.doc.SaveAs(path)

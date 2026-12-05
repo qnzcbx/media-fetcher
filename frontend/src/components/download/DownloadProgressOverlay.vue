@@ -1,22 +1,35 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { progressPercent, type GalleryCard } from "../../composables/useDownloads";
-import { stageLabel } from "../../utils/downloadStatus";
+import { shortPauseLabel, stageLabel } from "../../utils/downloadStatus";
 
-const props = defineProps<{ card: GalleryCard }>();
+const props = defineProps<{ card: GalleryCard; hasCover?: boolean }>();
 const percent = computed(() => progressPercent(props.card.progress));
+const archiveInfo = computed(() => {
+  const p = props.card.taskProgress ?? props.card.progress;
+  if (!p || !p.archiveTotal) return null;
+  return {
+    ready: p.archiveReady ?? 0,
+    total: p.archiveTotal,
+    failed: p.archiveFailed ?? 0,
+  };
+});
 const label = computed(() => {
-  const { status, progress } = props.card;
+  const { status, progress, taskProgress } = props.card;
   if (status === "failed") return "下载失败";
   if (status === "cancelled") return "已取消";
   if (status === "cancelling") return "取消中";
   if (status === "queued") return "等待下载";
-  return stageLabel(["paused", "pausing", "processing"].includes(status) ? status : progress?.stage);
+  if (status === "paused") return shortPauseLabel(taskProgress?.pauseReason ?? progress?.pauseReason);
+  return stageLabel(["pausing", "processing"].includes(status) ? status : progress?.stage);
 });
 </script>
 
 <template>
-  <div v-if="card.status !== 'done'" class="shade" role="status" :aria-label="label">
+  <div v-if="card.status !== 'done'" class="shade" :class="{ 'shade--doc-plain': card.kind === 'document' && !hasCover }" role="status" :aria-label="label">
+    <span v-if="card.kind === 'document' && !hasCover && card.title" class="shade-title" aria-hidden="true">
+      {{ card.title }}
+    </span>
     <strong v-if="card.status === 'running' && percent !== undefined">
       {{ percent }}%
     </strong>
@@ -31,7 +44,15 @@ const label = computed(() => {
       max="100"
       :aria-label="label"
     />
-    <span v-if="['queued', 'failed', 'cancelled', 'cancelling', 'paused', 'pausing', 'processing'].includes(card.status)">{{ label }}</span>
+    <span
+      v-if="['queued', 'failed', 'cancelled', 'cancelling', 'paused', 'pausing', 'processing'].includes(card.status)"
+      class="shade-status"
+    >
+      {{ label }}
+    </span>
+    <span v-if="archiveInfo && card.status !== 'cancelled'" class="shade-sub">
+      {{ archiveInfo.ready }} / {{ archiveInfo.total }} 章
+    </span>
   </div>
 </template>
 
@@ -39,19 +60,50 @@ const label = computed(() => {
 .shade {
   position: absolute;
   inset: 0;
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 10px;
   color: #fff;
   background: #151922a8;
-  font-size: 14px;
+  font-size: 13px;
   pointer-events: none;
+  text-align: center;
+}
+.shade--doc-plain {
+  background: #151922bd;
+  padding-top: 32px;
+}
+.shade-title {
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.94);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.shade-status {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.shade-sub {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.82);
+  font-variant-numeric: tabular-nums;
 }
 strong {
-  font-size: clamp(24px, 4.4vw, 42px);
+  font-size: clamp(22px, 4vw, 38px);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  line-height: 1.1;
 }
 progress {
   width: 56%;
@@ -59,8 +111,8 @@ progress {
   accent-color: white;
 }
 .spinner {
-  width: 38px;
-  height: 38px;
+  width: 32px;
+  height: 32px;
   border: 3px solid #ffffff35;
   border-top-color: white;
   border-right-color: white;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { AlertTriangle, Circle, CircleCheck, CircleMinus, ExternalLink, LoaderCircle, Search, X } from "@lucide/vue";
+import { AlertTriangle, ChevronDown, ChevronRight, Circle, CircleCheck, CircleMinus, ExternalLink, LoaderCircle, Search, X } from "@lucide/vue";
 import {
   DesktopService,
   type BookArchiveOptions,
@@ -59,6 +59,32 @@ const pageCount = computed(() => Math.ceil(props.book.chapters.length / pageSize
 const rows = computed(() => props.book.chapters.slice(page.value * pageSize, (page.value + 1) * pageSize));
 const hasMultipleSources = computed(() => (props.book.sources?.length ?? 0) > 1);
 const showDiscoverAction = computed(() => !!props.book.hasSearchableSources);
+const showOtherCandidates = ref(false);
+
+const originalSource = computed(() =>
+  (props.book.sources ?? []).find((item) => item.kind === "original"),
+);
+const allAlternatives = computed(() =>
+  (props.book.sources ?? []).filter((item) => item.kind === "alternative"),
+);
+const primaryAlternatives = computed(() =>
+  allAlternatives.value.filter(
+    (item) => item.matchConfidence === "high" || !item.matchConfidence || item.active,
+  ),
+);
+const otherAlternatives = computed(() =>
+  allAlternatives.value.filter(
+    (item) => item.matchConfidence && item.matchConfidence !== "high" && !item.active,
+  ),
+);
+const hasPrimaryAlternatives = computed(() => primaryAlternatives.value.length > 0);
+
+watch(
+  () => props.book.origin?.sourceUrl || props.book.sourceUrl,
+  () => {
+    showOtherCandidates.value = false;
+  },
+);
 
 function confidenceLabel(confidence?: string) {
   if (confidence === "high") return "高置信匹配";
@@ -232,7 +258,50 @@ function download() {
       <p v-if="discoveryNotice" class="discover-notice" role="status">{{ discoveryNotice }}</p>
       <div class="source-list" role="radiogroup" aria-label="正文来源">
         <div
-          v-for="source in book.sources"
+          v-if="originalSource"
+          class="source-card"
+          :class="{ 'source-card--active': originalSource.active }"
+        >
+          <button
+            type="button"
+            class="source-card__select"
+            role="radio"
+            :aria-checked="originalSource.active"
+            :disabled="switching || busy"
+            @click="pickSource(originalSource)"
+          >
+            <CircleCheck v-if="originalSource.active" :size="18" class="selected-mark" />
+            <Circle v-else :size="18" class="unselected-mark" />
+            <span class="source-card__body">
+              <span class="source-card__title">
+                <strong>原始平台</strong>
+                <small>来自作品原始发布平台</small>
+              </span>
+              <span class="source-card__meta">
+                <span>{{ originalSource.sourceName }}</span>
+                <span v-if="originalSource.edition">· {{ originalSource.edition }}</span>
+                <span v-if="originalSource.chapterCount">· {{ originalSource.chapterCount }} 章</span>
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="source-card__open"
+            :title="originalSource.sourceUrl"
+            aria-label="在浏览器中查看来源"
+            @click.stop="DesktopService.openLocalDocumentLink(originalSource.sourceUrl)"
+          >
+            <ExternalLink :size="14" />
+          </button>
+        </div>
+
+        <div v-if="allAlternatives.length > 0" class="alt-group-header">
+          <strong>备选来源</strong>
+          <small>来自网络数据，请自行甄别</small>
+        </div>
+
+        <div
+          v-for="source in primaryAlternatives"
           :key="source.sourceId + ':' + source.sourceUrl"
           class="source-card"
           :class="{ 'source-card--active': source.active }"
@@ -249,10 +318,9 @@ function download() {
             <Circle v-else :size="18" class="unselected-mark" />
             <span class="source-card__body">
               <span class="source-card__title">
-                <strong>{{ source.kind === "original" ? "原始平台" : "备选来源" }}</strong>
-                <small>{{ source.kind === "original" ? "来自作品原始发布平台" : "来自网络数据，请自行甄别" }}</small>
+                <strong>{{ source.sourceName }}</strong>
                 <span
-                  v-if="source.kind === 'alternative' && confidenceLabel(source.matchConfidence)"
+                  v-if="confidenceLabel(source.matchConfidence)"
                   class="confidence-badge"
                   :class="confidenceClass(source.matchConfidence)"
                 >
@@ -260,9 +328,8 @@ function download() {
                 </span>
               </span>
               <span class="source-card__meta">
-                <span>{{ source.sourceName }}</span>
-                <span v-if="source.kind === 'alternative' && source.title">· 《{{ source.title }}》</span>
-                <span v-if="source.kind === 'alternative' && source.author">· {{ source.author }}</span>
+                <span v-if="source.title">《{{ source.title }}》</span>
+                <span v-if="source.author">· {{ source.author }}</span>
                 <span v-if="source.edition">· {{ source.edition }}</span>
                 <span v-if="source.chapterCount">· {{ source.chapterCount }} 章</span>
                 <span v-if="source.matchNote">· {{ source.matchNote }}</span>
@@ -278,6 +345,68 @@ function download() {
           >
             <ExternalLink :size="14" />
           </button>
+        </div>
+
+        <div v-if="otherAlternatives.length > 0" class="other-candidates">
+          <button
+            v-if="hasPrimaryAlternatives"
+            type="button"
+            class="other-candidates__toggle"
+            :aria-expanded="showOtherCandidates"
+            @click="showOtherCandidates = !showOtherCandidates"
+          >
+            <ChevronDown v-if="showOtherCandidates" :size="14" />
+            <ChevronRight v-else :size="14" />
+            <span>其他待核对候选（{{ otherAlternatives.length }}）</span>
+          </button>
+          <div v-if="!hasPrimaryAlternatives || showOtherCandidates" class="source-list">
+            <div
+              v-for="source in otherAlternatives"
+              :key="source.sourceId + ':' + source.sourceUrl"
+              class="source-card"
+              :class="{ 'source-card--active': source.active }"
+            >
+              <button
+                type="button"
+                class="source-card__select"
+                role="radio"
+                :aria-checked="source.active"
+                :disabled="switching || busy"
+                @click="pickSource(source)"
+              >
+                <CircleCheck v-if="source.active" :size="18" class="selected-mark" />
+                <Circle v-else :size="18" class="unselected-mark" />
+                <span class="source-card__body">
+                  <span class="source-card__title">
+                    <strong>{{ source.sourceName }}</strong>
+                    <span
+                      v-if="confidenceLabel(source.matchConfidence)"
+                      class="confidence-badge"
+                      :class="confidenceClass(source.matchConfidence)"
+                    >
+                      {{ confidenceLabel(source.matchConfidence) }}
+                    </span>
+                  </span>
+                  <span class="source-card__meta">
+                    <span v-if="source.title">《{{ source.title }}》</span>
+                    <span v-if="source.author">· {{ source.author }}</span>
+                    <span v-if="source.edition">· {{ source.edition }}</span>
+                    <span v-if="source.chapterCount">· {{ source.chapterCount }} 章</span>
+                    <span v-if="source.matchNote">· {{ source.matchNote }}</span>
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                class="source-card__open"
+                :title="source.sourceUrl"
+                aria-label="在浏览器中查看来源"
+                @click.stop="DesktopService.openLocalDocumentLink(source.sourceUrl)"
+              >
+                <ExternalLink :size="14" />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
       <p v-if="book.matchWarning" class="source-warning" role="status">
@@ -533,6 +662,40 @@ function download() {
 .source-list {
   display: grid;
   gap: 7px;
+}
+.alt-group-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-top: 2px;
+}
+.alt-group-header strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+.alt-group-header small {
+  font-size: 11.5px;
+  color: var(--text-sub);
+}
+.other-candidates {
+  display: grid;
+  gap: 6px;
+}
+.other-candidates__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 12px;
+  cursor: pointer;
+}
+.other-candidates__toggle:hover {
+  color: var(--primary);
 }
 .source-card {
   display: flex;

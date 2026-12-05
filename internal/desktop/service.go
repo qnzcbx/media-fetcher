@@ -496,6 +496,7 @@ type ProgressInfo struct {
 	FinalPath         string                 `json:"finalPath"`
 	Result            *mediacore.BatchResult `json:"result,omitempty"`
 	ErrorCode         string                 `json:"errorCode,omitempty"`
+	PauseReason       string                 `json:"pauseReason,omitempty"` // "user" | "network" | "rate_limit" | "chapter_failed" | "source_changed" | "disk"
 }
 
 func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
@@ -556,7 +557,13 @@ func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
 		}
 	}
 	params.previews = previews
-	params.snapshot = s.lookupExtractSnapshot(ext.SiteID(), params.URL, params.AccountID)
+	if params.BookArchive != nil {
+		if m, _ := s.cachedBookSnapshot(params.URL); m != nil {
+			params.snapshot = &extractSnapshot{siteID: ext.SiteID(), canonicalURL: m.SourceURL, media: m}
+		}
+	} else {
+		params.snapshot = s.lookupExtractSnapshot(ext.SiteID(), params.URL, params.AccountID)
+	}
 	if params.MediaID == "" && params.snapshot != nil {
 		params.MediaID = params.snapshot.media.ID
 	}

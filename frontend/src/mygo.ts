@@ -211,6 +211,7 @@ export interface DownloadTask {
   title: string;
   sourceUrl: string;
   kind: string;
+  coverPreview?: string;
   createdAt: string;
   stage: string;
   progress: ProgressInfo;
@@ -380,6 +381,8 @@ export interface ProgressInfo {
   finalPath: string;
   result?: BatchResult;
   errorCode?: string;
+  /** "user" | "network" | "rate_limit" | "chapter_failed" | "source_changed" | "disk" */
+  pauseReason?: string;
 }
 
 export interface ReaderSection {
@@ -549,7 +552,10 @@ export const DesktopService = {
   /** ShowMainWindow 恢复隐藏或最小化的主窗口并置前聚焦，保持现有页面与任务状态不变。 */
   showMainWindow: bind<[], void>("DesktopService.ShowMainWindow", () => []),
   startDownload: bind<[DownloadParams], void>("DesktopService.StartDownload", (params: DownloadParams) => [params]),
-  /** SwitchBookSource 在原始平台与已显式绑定或发现的备选书源之间互斥切换，始终重新加载目标来源的真实目录。 */
+  /**
+   * SwitchBookSource 在原始平台与已显式绑定或发现的备选书源之间互斥切换；
+   * 优先复用后端已验证的原始作品元数据减少重复请求，且切源失败时不破坏此前已可用的快照。
+   */
   switchBookSource: bind<[string, string, string], MediaInfoResponse>("DesktopService.SwitchBookSource", (originURL: string, targetSourceID: string, targetURL: string) => [originURL, targetSourceID, targetURL]),
   /** SyncLifecyclePreferences 将前端持久化偏好同步到 Go 侧内存状态。 */
   syncLifecyclePreferences: bind<[LifecyclePreferences], void>("DesktopService.SyncLifecyclePreferences", (prefs: LifecyclePreferences) => [prefs]),

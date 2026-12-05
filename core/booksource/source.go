@@ -358,8 +358,8 @@ func (s *Source) get(ctx context.Context, target *url.URL, accept string, limit 
 		return nil, "", nil, err
 	}
 	if delay := time.Until(s.next); delay > 0 {
-		// 退避过长时交回调用方，保留下载检查点供之后重试。
-		if delay > time.Second {
+		// 短暂退避（<=10s）在上下文内可取消等待；更长退避交回调用方保留检查点暂停。
+		if delay > 10*time.Second {
 			return nil, "", nil, fmt.Errorf("%w: 书源要求稍后重试", extractor.ErrNetworkFailed)
 		}
 		timer := time.NewTimer(delay)

@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/net/html"
 
@@ -350,5 +352,174 @@ func TestDesktopDiscoverAndSwitchBookSourceEndToEnd(t *testing.T) {
 	}
 	if switched.BookSource.SourceURL != "https://alt-json.example/#/book/77/" {
 		t.Fatalf("切换后正文来源 URL 未更新: %q", switched.BookSource.SourceURL)
+	}
+}
+
+func TestDesktopCatalogSnapshotReusePauseRestartCoverAndSwitchGuard(t *testing.T) {
+	srcDir := t.TempDir()
+	altRule := `{
+		"id":"alt-reuse","name":"可复用目录源",
+		"base":"https://reuse.example","bookPath":"/b/[0-9]+",
+		"title":"h1","author":".author","entries":"li","chapterLink":"a","body":"article",
+		"search":{"url":"/search?q={query}","format":"json","results":"items","title":"title","author":"author","link":"url"}
+	}`
+	if err := os.WriteFile(filepath.Join(srcDir, "alt-reuse.json"), []byte(altRule), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var tocCalls, ch1Calls, ch2Calls atomic.Int32
+	var failCh2 atomic.Bool
+	failCh2.Store(true)
+
+	rt := desktopMockRT(func(req *http.Request) (*http.Response, error) {
+		resp := func(status int, body string) *http.Response {
+			return &http.Response{
+				StatusCode: status,
+				Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Request:    req,
+			}
+		}
+		switch req.URL.Path {
+		case "/b/1":
+			tocCalls.Add(1)
+			return resp(200, `<html><body><h1>长篇快照</h1><span class="author">作者A</span><ul><li><a href="/c/1">第一章</a></li><li><a href="/c/2">第二章</a></li></ul></body></html>`), nil
+		case "/c/1":
+			ch1Calls.Add(1)
+			return resp(200, `<html><body><article>第一章完整正文内容</article></body></html>`), nil
+		case "/c/2":
+			ch2Calls.Add(1)
+			if failCh2.Load() {
+				return resp(503, `temporarily unavailable`), nil
+			}
+			return resp(200, `<html><body><article>第二章完整正文内容</article></body></html>`), nil
+		}
+		return resp(404, "not found"), nil
+	})
+
+	origBook := extractor.BookSourceWork{
+		ID: "orig-snap", Title: "长篇快照", Author: "作者A",
+		CoverPreview: "data:image/png;base64,iVBORw0KGgo=",
+		SourceID:     "fanqie", SourceName: "番茄小说", SourceURL: "https://fanqienovel.com/page/999001",
+		Revision: strings.Repeat("5", 64), ActiveSourceKind: "original", ChapterCount: 2,
+		Origin: &extractor.BookWorkOrigin{
+			SiteID: "fanqie", WorkID: "orig-snap", Title: "长篇快照", Author: "作者A",
+			SourceURL: "https://fanqienovel.com/page/999001", SourceName: "番茄小说", ChapterCount: 2,
+		},
+		Chapters: []extractor.BookSourceChapter{{ID: "1", Title: "原第1章", Order: 1, AccessStatus: extractor.ChapterAccessAvailable}},
+	}
+
+	historyDir := t.TempDir()
+	outDir := t.TempDir()
+	newService := func() *DesktopService {
+		srcs, err := mediacore.LoadBookSourcesWithOptions(srcDir, booksource.Options{Transport: rt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg := extractor.NewRegistry()
+		reg.Register(&stubBookExtractor{siteID: "fanqie", book: origBook})
+		svc := &DesktopService{registry: reg, bookSources: srcs, bookSourcesDir: srcDir, historyDir: historyDir}
+		reg.Register(&dynamicBookSources{service: svc})
+		return svc
+	}
+
+	svc := newService()
+	// 1. 先解析并切换到备选来源，随后故意切向一个不存在的来源 -> 验证失败不破坏已有快照。
+	gen := svc.resetExtractSnapshot()
+	svc.saveExtractSnapshotForGeneration(gen, origBook.SourceURL, "", &extractor.MediaInfo{
+		ID: origBook.ID, SiteID: "fanqie", Title: origBook.Title, Author: origBook.Author,
+		Type: extractor.MediaTypeDocument, SourceURL: origBook.SourceURL, IsAnonymous: true, BookSource: &origBook,
+	})
+	sw, err := svc.SwitchBookSource(origBook.SourceURL, "alt-reuse", "https://reuse.example/b/1")
+	if err != nil || sw.BookSource == nil || len(sw.BookSource.Chapters) != 2 {
+		t.Fatalf("切源失败: %+v %v", sw, err)
+	}
+	if _, err := svc.SwitchBookSource(origBook.SourceURL, "missing-source", "https://reuse.example/b/999"); err == nil {
+		t.Fatal("切换到不存在来源应当失败")
+	}
+	if _, cached := svc.cachedBookSnapshot(origBook.SourceURL); cached == nil || cached.SourceID != "alt-reuse" {
+		t.Fatalf("切源失败不应破坏已有可用快照: %+v", cached)
+	}
+
+	// 2. 启动下载：由于已冻结 catalog.json，开始下载时不再重复抓取 /b/1 目录；第 2 章 503 后进入带真实错误与封面的 paused 状态。
+	beforeStartTOC := tocCalls.Load()
+	taskID := "abcdef0123456789abcdef0123456789"
+	err = svc.StartDownload(DownloadParams{
+		TaskID:       taskID,
+		URL:          origBook.SourceURL,
+		MediaID:      sw.BookSource.ID,
+		Title:        sw.BookSource.Title,
+		Mode:         "archive",
+		OutputDir:    outDir,
+		VideoID:      -1,
+		AudioID:      -1,
+		CoverPreview: sw.BookSource.CoverPreview,
+		BookArchive: &mediacore.BookArchiveOptions{
+			SourceID:         sw.BookSource.SourceID,
+			Revision:         sw.BookSource.Revision,
+			Format:           "epub",
+			ActiveSourceURL:  sw.BookSource.SourceURL,
+			ActiveSourceKind: "alternative",
+			ChapterIDs:       []string{sw.BookSource.Chapters[0].ID, sw.BookSource.Chapters[1].ID},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartDownload 失败: %v", err)
+	}
+	waitUntil := time.Now().Add(10 * time.Second)
+	var pausedTask DownloadTask
+	for time.Now().Before(waitUntil) {
+		tasks := svc.GetDownloadTasks()
+		if len(tasks) == 1 && tasks[0].Stage == "paused" {
+			pausedTask = tasks[0]
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if pausedTask.Stage != "paused" {
+		t.Fatalf("预期第 2 章持续 503 后进入暂停待恢复，实际: %+v", svc.GetDownloadTasks())
+	}
+	if tocCalls.Load() != beforeStartTOC {
+		t.Fatalf("冻结目录快照未生效，开始下载又重复请求了目录: before=%d after=%d", beforeStartTOC, tocCalls.Load())
+	}
+	if pausedTask.CoverPreview == "" || pausedTask.Progress.PauseReason == "" || pausedTask.Progress.PauseReason == "user" {
+		t.Fatalf("暂停后封面或非用户暂停原因丢失: %+v", pausedTask)
+	}
+	if pausedTask.Progress.ArchiveReady != 1 || pausedTask.Progress.ArchiveTotal != 2 || pausedTask.Progress.ArchiveFailed != 1 {
+		t.Fatalf("暂停后章节进度统计不准确: %+v", pausedTask.Progress)
+	}
+
+	// 3. 模拟应用重启：新建 DesktopService 加载 queue.json，确认封面、暂停原因与冻结目录均被恢复；恢复后只补抓第 2 章完成归档。
+	failCh2.Store(false)
+	restarted := newService()
+	if err := restarted.loadDownloadQueue(); err != nil {
+		t.Fatalf("重启加载队列失败: %v", err)
+	}
+	restored := restarted.GetDownloadTasks()
+	if len(restored) != 1 || restored[0].CoverPreview == "" || restored[0].Progress.ArchiveReady != 1 || restored[0].Progress.PauseReason == "" {
+		t.Fatalf("重启后任务封面或进度语义丢失: %+v", restored)
+	}
+	if err := restarted.ResumeDownload(taskID); err != nil {
+		t.Fatalf("恢复下载失败: %v", err)
+	}
+	waitFinish := time.Now().Add(10 * time.Second)
+	for time.Now().Before(waitFinish) {
+		if len(restarted.GetDownloadTasks()) == 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(restarted.GetDownloadTasks()) != 0 {
+		t.Fatalf("恢复后任务未完成: %+v", restarted.GetDownloadTasks())
+	}
+	if tocCalls.Load() != beforeStartTOC {
+		t.Fatalf("恢复后不应重新拉取目录: before=%d after=%d", beforeStartTOC, tocCalls.Load())
+	}
+	if ch1Calls.Load() != 1 {
+		t.Fatalf("已完成的第一章恢复后不应被重抓，实际 calls=%d", ch1Calls.Load())
+	}
+	files, _ := filepath.Glob(filepath.Join(outDir, "*.epub"))
+	if len(files) != 1 {
+		t.Fatalf("预期生成 1 份完整 EPUB，实际: %v", files)
 	}
 }

@@ -25,6 +25,24 @@ const (
 	perSourceSearchTimeout  = 10 * time.Second
 )
 
+var nonNovelTitleHints = []string{
+	"百度百科", "维基百科", "百科", "作品简介", "剧情简介", "人物志", "人物介绍",
+	"角色介绍", "书评", "影评", "剧透", "读后感", "解析", "攻略", "同人", "番外合集", "设定集",
+}
+
+func hasNonNovelSuffix(origBase, targetBase string) bool {
+	if targetBase == origBase || len(targetBase) <= len(origBase) {
+		return false
+	}
+	extra := strings.ReplaceAll(targetBase, origBase, "")
+	for _, hint := range nonNovelTitleHints {
+		if strings.Contains(extra, hint) {
+			return true
+		}
+	}
+	return false
+}
+
 // ClassifyWorkMatch 综合规范化书名（剥离分类前缀与版本后缀）及作者区分匹配级别，不因书名相同就认定为同一作品。
 func ClassifyWorkMatch(origin extractor.BookWorkOrigin, candTitle, candAuthor string) (string, string) {
 	origTitle := normalizeWorkTitle(origin.Title)
@@ -41,14 +59,17 @@ func ClassifyWorkMatch(origin extractor.BookWorkOrigin, candTitle, candAuthor st
 	if !exactTitle && !baseTitle && !contained {
 		return MatchUnrelated, ""
 	}
+	if !exactTitle && !baseTitle && hasNonNovelSuffix(origBase, targetBase) {
+		return MatchUnrelated, ""
+	}
 
 	origAuthor := normalizeWorkAuthor(origin.Author)
 	targetAuthor := normalizeWorkAuthor(candAuthor)
 
 	if origAuthor != "" && targetAuthor != "" {
-		authorMatch := origAuthor == targetAuthor ||
-			(len([]rune(origAuthor)) >= 2 && (strings.Contains(targetAuthor, origAuthor) || strings.Contains(origAuthor, targetAuthor)))
-		if !authorMatch {
+		// 高置信匹配要求归一化作者严格一致，不通过宽松子串产生高置信结论。
+		authorExact := origAuthor == targetAuthor
+		if !authorExact {
 			// 纯同名但不同作者明确标为 mismatch 提示用户；仅部分包含且作者不同（如衍生/同人）直接过滤。
 			if exactTitle || baseTitle {
 				return MatchMismatch, fmt.Sprintf("作者不同（候选：%s）", strings.TrimSpace(candAuthor))

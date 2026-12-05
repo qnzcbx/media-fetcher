@@ -109,3 +109,22 @@ MFetch 共享作品身份、题名、作者、来源、简介、语言、封面�
   - `biquge345` 的 `/s.php` 存在会话级软限流冷却（短时间连续检索可能返回空结果，其他渠道不受影响）；
   - 本机使用 TUN 虚拟网卡（Fake IP `198.18.0.0/15`）时，需在设置中显式开启「本地书源兼容 TUN 网卡」或配置代理；
   - 本轮不收录付费/登录站，不对未确认授权的作品执行正文全本抓取。
+
+## 04.1.N.3.Z 文学归档稳定性与章节下载调度修复 · 2026-12-05
+
+- **真实问题定位（番茄《我在精神病院学斩神》2,033 章桌面实测诊断）**：
+  - **目录切换出错与超时**：旧 `builtinHTTP` 内部 `gate=1` 将 21 页目录强制串行（`biquge5` 12.07s、`fsshu` 52.29s 超时）；同时 `fsshu` 章节链接带字母前缀 `c`（`/biquge/0_956/c993195.html`），被旧纯数字正则全部过滤；
+  - **异常暂停与丢错**：`ArchiveBookSource` 串行且无瞬时重试/局部失败隔离，任一章瞬时失败即中止整书归档，且 `download_queue.go` 统一用固定文案覆盖真实错误并丢失暂停原因；同时 `snapshot.go` 未保存 `BookSource` 快照导致切源与下载每次重拉目录；
+  - **分页正文截断风险**：`biqugePagedProvider.Body` 后续分页失败直接 `break` 返回部分正文并可能写入成功缓存；
+  - **长篇限制与内存**：旧 300,000 DOM 节点一刀切会拦断 2,000+ 章长篇且将全部章节 DOM 驻留内存；
+  - **候选与卡片 UI**：《我在精神病院学斩神百度百科》进入候选列表；`useDownloads.ts` 创建书源卡片漏传封面且 `download_queue.go` 暂停/重启未持久化封面；无封面文档卡片居中标题与居中状态遮罩重叠。
+- **核心修复**：
+  - **分页正文完整性与旧缓存隔离**：`biqugePagedProvider` / `biquge345Provider` 规则指纹升级至 `v2` 自动隔离旧版不完整缓存；分页正文严格从 DOM `<a>` 追踪下一页，后续页失败/空正文/正文重复/容器缺失/超过 16 页上限一律显式报错，绝不写入成功检查点；目录分页超限（120 页）与章节超限（5,000 章）明确报错绝不静默截断，修复 `fsshu` 的 `c` 前缀章节链接匹配；
+  - **公共章节归档流水线（`core/media/book_source.go` + `core/ebook/write.go` + `lofter_docx.go`）**：保留 MFetch 逐章检查点、完整成品门槛与重启恢复优势，新增：持久检查点预扫描（恢复零重复请求）、仅对可恢复瞬时网络错误有限重试（最多 2 次，遵守 `Retry-After` 且可取消）、局部失败隔离 + 连续 5 次网络故障/3 次限频自动熔断、有界并发（`biquge*` 2 worker，严格服从 `downloader.Do` 公共预算与限速）、按原目录严格保序，以及 `ebook.Work.ChapterLoader` 流式 EPUB / `bufio.Writer` 流式 TXT & Markdown / 按需 DOCX 导出（单册纯文本上限 128 MiB），并增加 EPUB 封面预校验防止损坏封面阻塞正文归档；
+  - **目录快照复用与错误语义**：修复 `snapshot.go` 保存文学目录快照、`SwitchBookSource` 非破坏性切源（失败保留原快照）、任务入队冻结后端校验的 `catalog.json`（含 SHA-256 校验，恢复前仍强制复核书源启用与规则指纹），并新增 `ProgressInfo.PauseReason` 区分用户主动暂停与网络/限频/章节失败暂停，完整保留原始错误链；
+  - **候选筛选与卡片修复**：过滤百科/简介/书评/同人等非正文条目，高置信要求归一化作者严格相等；`BookSourcePicker.vue` 收敛公共备选说明并默认折叠「其他待核对候选」；修复 `useDownloads.ts` 与 `DownloadTask.CoverPreview` 封面持久化，重构 `DownloadCard.vue` / `DownloadProgressOverlay.vue` 消除无封面文档卡片标题与状态遮罩重叠。
+- **验证与实测结果**：
+  - **实网复测《我在精神病院学斩神》**（仅公开书目与目录，未抓商业正文）：`biquge345` `1.346s`（2,045 章）、`biquge5` `7.669s`（2,033 章）、`fsshu` `4.869s`（2,033 章），《我在精神病院学斩神百度百科》已过滤；
+  - **可控故障注入与 2,000 章实测**：新增 [book_archive_resilience_test.go](file:///C:/Code_Home/2_projects/media-fetcher/core/media/book_archive_resilience_test.go) 与桌面端重启恢复测试，覆盖瞬时重试、局部失败隔离、断网熔断、`Retry-After` 等待与取消、分页残缺/重复拒绝、目录失败与超限、损坏缓存重取、文件名冲突顺延、暂停重启零重复拉目录；性能对照（100 章 × 15ms 延迟）：串行 `2.999s` vs 2 并发 `1.442s`（~2.08×），全缓存复用 `292ms`/`319ms` 且零网络请求；2,000 章长篇流式 EPUB（`1,042,118 B`，7.73 MB 原文）堆内存仅 `4.4 MiB`（峰值系统内存 `21.0 MiB`），以 `0 fatals / 0 errors / 0 warnings / 0 infos` 通过 **EPUBCheck 5.3.0** 与 `core/ebook.Open` 首/中/末章校验，并复用缓存完成 TXT/Markdown/DOCX 验证与 5,000 章边界检查；
+  - **竞态检测说明**：本机 Windows 环境未安装 `gcc`（`cgo: C compiler "gcc" not found`），因此未能在本地执行 `go test -race`，已在代码层面通过互斥锁与不可变快照保护共享状态；
+  - **工程检查与构建**：`gofmt`、全量 19 个 Go 包测试、`go vet ./core/... ./pkg/... ./cmd/...`、`CGO_ENABLED=0 go build ./...`、9 项前端契约测试、`mygo generate`、`vue-tsc` + Vite、Playwright 无封面卡片防重叠/暂停原因/折叠候选截图验收与 Windows amd64 `pnpm run mygo:build` 全部通过；零新增依赖，`MFetch.exe` 从 `18,599,936` 字节增至 `18,674,688` 字节（约 `+73 KiB`）。

@@ -12,7 +12,7 @@ import { decodeMediaError } from "../utils/parseError";
 import type { MediaPreviews } from "./useMediaPreview";
 
 type Request = Omit<DownloadParams, "TaskID">;
-type CardSeed = Pick<GalleryCard, "kind" | "title" | "siteId" | "preview" | "resourceId" | "animated" | "itemId">;
+type CardSeed = Pick<GalleryCard, "kind" | "title" | "siteId" | "preview" | "resourceId" | "animated" | "itemId" | "format">;
 export type GalleryCard = DownloadRecord & {
   itemId?: string;
   restoredTask?: boolean;
@@ -59,6 +59,7 @@ export function createDownloads(api = downloadAPI) {
         id: task.taskId, taskId: task.taskId, siteId: task.siteId,
         title: task.title, kind: task.kind, sourceUrl: task.sourceUrl,
         createdAt: task.createdAt, completedAt: "", finalPath: "", thumbnail: "",
+        preview: task.coverPreview || "",
         status: task.stage, resourceId: 0, codec: "", restoredTask: true,
       };
       active.value.set(task.taskId, { terminal: false, cards: [card] });
@@ -210,7 +211,16 @@ export function createDownloads(api = downloadAPI) {
   ) => {
     params = { ...params, Title: media.title, MediaID: media.id };
     if (params.BookArchive) {
-      return !!(await start(params, [{ siteId: media.siteId, title: media.title, kind: "document", resourceId: 1, itemId: "document" }]));
+      const preview = params.CoverPreview || media.bookSource?.coverPreview || previews[media.coverUrl] || "";
+      return !!(await start(params, [{
+        siteId: media.siteId,
+        title: media.title,
+        kind: "document",
+        format: params.BookArchive.Format,
+        preview,
+        resourceId: 1,
+        itemId: "document",
+      }]));
     }
     const archive = params.LofterArchive;
     if (archive) {

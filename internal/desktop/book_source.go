@@ -2,13 +2,199 @@ package desktop
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"media-fetcher/core/booksource"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/fanqie"
 	"media-fetcher/core/media"
+	"media-fetcher/pkg/fsutil"
 )
+
+const (
+	frozenCatalogFile     = "catalog.json"
+	maxFrozenCatalogBytes = 8 << 20
+)
+
+type frozenCatalogEnvelope struct {
+	Data   json.RawMessage `json:"data"`
+	Digest [32]byte        `json:"digest"`
+}
+
+type frozenBookCatalog struct {
+	SourceID         string                     `json:"sourceId"`
+	Revision         string                     `json:"revision"`
+	WorkID           string                     `json:"workId"`
+	Title            string                     `json:"title"`
+	Author           string                     `json:"author,omitempty"`
+	Description      string                     `json:"description,omitempty"`
+	Cover            string                     `json:"cover,omitempty"`
+	CoverPreview     string                     `json:"coverPreview,omitempty"`
+	Language         string                     `json:"language,omitempty"`
+	Edition          string                     `json:"edition,omitempty"`
+	SourceName       string                     `json:"sourceName,omitempty"`
+	SourceURL        string                     `json:"sourceUrl"`
+	ActiveSourceKind string                     `json:"activeSourceKind,omitempty"`
+	Origin           *extractor.BookWorkOrigin  `json:"origin,omitempty"`
+	TotalChapters    int                        `json:"totalChapters"`
+	Chapters         []frozenBookCatalogChapter `json:"chapters"`
+}
+
+type frozenBookCatalogChapter struct {
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Volume       string `json:"volume,omitempty"`
+	Order        int    `json:"order,omitempty"`
+	URL          string `json:"url,omitempty"`
+	AccessStatus string `json:"accessStatus,omitempty"`
+}
+
+func saveFrozenBookCatalog(workDir string, book extractor.BookSourceWork, selectedIDs []string) error {
+	if workDir == "" || book.ID == "" || book.SourceID == "" || book.Revision == "" {
+		return nil
+	}
+	want := make(map[string]bool, len(selectedIDs))
+	for _, id := range selectedIDs {
+		want[id] = true
+	}
+	chapters := make([]frozenBookCatalogChapter, 0, len(selectedIDs))
+	for _, ch := range book.Chapters {
+		if len(want) > 0 && !want[ch.ID] {
+			continue
+		}
+		if ch.Locked || ch.ID == "" {
+			continue
+		}
+		chapters = append(chapters, frozenBookCatalogChapter{
+			ID:           ch.ID,
+			Title:        ch.Title,
+			Volume:       ch.Volume,
+			Order:        ch.Order,
+			URL:          ch.URL,
+			AccessStatus: ch.AccessStatus,
+		})
+	}
+	if len(chapters) == 0 || (len(want) > 0 && len(chapters) != len(want)) {
+		return nil
+	}
+	payload := frozenBookCatalog{
+		SourceID:         book.SourceID,
+		Revision:         book.Revision,
+		WorkID:           book.ID,
+		Title:            book.Title,
+		Author:           book.Author,
+		Description:      book.Description,
+		Cover:            book.Cover,
+		CoverPreview:     boundedCoverPreview(book.CoverPreview),
+		Language:         book.Language,
+		Edition:          book.Edition,
+		SourceName:       book.SourceName,
+		SourceURL:        book.SourceURL,
+		ActiveSourceKind: book.ActiveSourceKind,
+		Origin:           book.Origin,
+		TotalChapters:    max(book.ChapterCount, len(book.Chapters)),
+		Chapters:         chapters,
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(frozenCatalogEnvelope{Data: data, Digest: sha256.Sum256(data)})
+	if err != nil || len(raw) > maxFrozenCatalogBytes {
+		return err
+	}
+	tmp, err := os.CreateTemp(workDir, ".catalog-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err = tmp.Write(raw); err == nil {
+		err = tmp.Sync()
+	}
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		return err
+	}
+	return fsutil.PublishFile(tmpName, filepath.Join(workDir, frozenCatalogFile), fsutil.StrategyReplace)
+}
+
+func loadFrozenBookCatalog(workDir string, opts media.BookArchiveOptions, workID string) (booksource.Book, bool) {
+	if workDir == "" {
+		return booksource.Book{}, false
+	}
+	f, err := os.Open(filepath.Join(workDir, frozenCatalogFile))
+	if err != nil {
+		return booksource.Book{}, false
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxFrozenCatalogBytes+1))
+	if err != nil || len(raw) > maxFrozenCatalogBytes {
+		return booksource.Book{}, false
+	}
+	var env frozenCatalogEnvelope
+	var cat frozenBookCatalog
+	if json.Unmarshal(raw, &env) != nil || sha256.Sum256(env.Data) != env.Digest || json.Unmarshal(env.Data, &cat) != nil {
+		return booksource.Book{}, false
+	}
+	if cat.SourceID != opts.SourceID || cat.Revision != opts.Revision || cat.WorkID != workID {
+		return booksource.Book{}, false
+	}
+	if opts.ActiveSourceURL != "" && cat.SourceURL != opts.ActiveSourceURL {
+		return booksource.Book{}, false
+	}
+	chapters := make([]extractor.BookSourceChapter, 0, len(cat.Chapters))
+	byID := make(map[string]bool, len(cat.Chapters))
+	for _, ch := range cat.Chapters {
+		byID[ch.ID] = true
+		chapters = append(chapters, extractor.BookSourceChapter{
+			ID:           ch.ID,
+			Title:        ch.Title,
+			Volume:       ch.Volume,
+			Order:        ch.Order,
+			URL:          ch.URL,
+			AccessStatus: ch.AccessStatus,
+		})
+	}
+	for _, id := range opts.ChapterIDs {
+		if !byID[id] {
+			return booksource.Book{}, false
+		}
+	}
+	return booksource.Book{
+		ID:               cat.WorkID,
+		Title:            cat.Title,
+		Author:           cat.Author,
+		Description:      cat.Description,
+		Cover:            cat.Cover,
+		CoverPreview:     cat.CoverPreview,
+		Language:         cat.Language,
+		Edition:          cat.Edition,
+		ChapterCount:     max(cat.TotalChapters, len(chapters)),
+		SourceID:         cat.SourceID,
+		SourceName:       cat.SourceName,
+		SourceURL:        cat.SourceURL,
+		Revision:         cat.Revision,
+		ActiveSourceKind: cat.ActiveSourceKind,
+		Origin:           cat.Origin,
+		Chapters:         chapters,
+	}, true
+}
+
+func boundedCoverPreview(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "data:image/") || len(raw) > 256<<10 {
+		return ""
+	}
+	return raw
+}
 
 type dynamicBookSources struct{ service *DesktopService }
 
@@ -46,6 +232,22 @@ type BookDiscoveryResult struct {
 	FailedSources int                        `json:"failedSources"`
 }
 
+func (s *DesktopService) cachedBookSnapshot(originURL string) (*extractor.MediaInfo, *extractor.BookSourceWork) {
+	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
+	if s.snapshot == nil || s.snapshot.media == nil || s.snapshot.media.BookSource == nil {
+		return nil, nil
+	}
+	b := s.snapshot.media.BookSource
+	if s.snapshot.canonicalURL == originURL || (b.Origin != nil && b.Origin.SourceURL == originURL) || b.SourceURL == originURL {
+		cpMedia := *s.snapshot.media
+		cpBook := *b
+		cpMedia.BookSource = &cpBook
+		return &cpMedia, &cpBook
+	}
+	return nil, nil
+}
+
 // DiscoverBookSources 根据当前作品原始元数据，按需查询已启用的可搜索本地书源；可随时取消。
 func (s *DesktopService) DiscoverBookSources(originURL string) (BookDiscoveryResult, error) {
 	if originURL == "" {
@@ -70,17 +272,7 @@ func (s *DesktopService) DiscoverBookSources(originURL string) (BookDiscoveryRes
 		cancel()
 	}()
 
-	var origBook *extractor.BookSourceWork
-	s.snapshotMu.Lock()
-	if s.snapshot != nil && s.snapshot.media != nil && s.snapshot.media.BookSource != nil {
-		b := s.snapshot.media.BookSource
-		if s.snapshot.canonicalURL == originURL || (b.Origin != nil && b.Origin.SourceURL == originURL) || b.SourceURL == originURL {
-			cp := *b
-			origBook = &cp
-		}
-	}
-	s.snapshotMu.Unlock()
-
+	_, origBook := s.cachedBookSnapshot(originURL)
 	if origBook == nil {
 		ext, err := s.registry.Find(originURL)
 		if err != nil {
@@ -118,7 +310,6 @@ func (s *DesktopService) DiscoverBookSources(originURL string) (BookDiscoveryRes
 		return BookDiscoveryResult{}, classifyMediaError(ctx.Err())
 	}
 
-	// 合并：原始平台 + 既有显式绑定/当前激活源 + 新发现的候选（按 sourceId + sourceUrl 去重）。
 	merged := make([]extractor.BookTextSource, 0, len(origBook.Sources)+len(discovered)+1)
 	seen := map[string]bool{}
 	add := func(item extractor.BookTextSource) {
@@ -167,7 +358,8 @@ func (s *DesktopService) CancelBookSourceDiscovery() {
 	}
 }
 
-// SwitchBookSource 在原始平台与已显式绑定或发现的备选书源之间互斥切换，始终重新加载目标来源的真实目录。
+// SwitchBookSource 在原始平台与已显式绑定或发现的备选书源之间互斥切换；
+// 优先复用后端已验证的原始作品元数据减少重复请求，且切源失败时不破坏此前已可用的快照。
 func (s *DesktopService) SwitchBookSource(originURL, targetSourceID, targetURL string) (MediaInfoResponse, error) {
 	if originURL == "" || targetSourceID == "" {
 		return MediaInfoResponse{}, classifyMediaError(extractor.ErrInvalidURL)
@@ -177,49 +369,115 @@ func (s *DesktopService) SwitchBookSource(originURL, targetSourceID, targetURL s
 	if err != nil {
 		return MediaInfoResponse{}, classifyMediaError(err)
 	}
-	generation := s.resetExtractSnapshot()
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 
-	// 先确认原始作品身份与元数据，绝不从任意前端传参凭空伪造原始作品。
-	origMedia, err := ext.Extract(ctx, originURL, extractor.ExtractOptions{})
-	if err != nil {
-		return MediaInfoResponse{}, classifyMediaError(err)
-	}
-	if origMedia.BookSource == nil {
-		return MediaInfoResponse{}, classifyMediaError(extractor.ErrUnsupportedMedia)
-	}
-	origBook := origMedia.BookSource
 	srcs := s.currentBookSources()
-	if srcs != nil {
-		srcs.AttachAlternatives(origBook)
+	cachedMedia, cachedBook := s.cachedBookSnapshot(originURL)
+
+	// 判断是否切换回原始平台。
+	isSwitchingToOrigin := false
+	if cachedBook != nil {
+		origID := cachedBook.SourceID
+		origURL := cachedBook.SourceURL
+		if cachedBook.Origin != nil {
+			if cachedBook.ActiveSourceKind == "alternative" {
+				origID = cachedBook.Origin.SiteID
+				for _, item := range cachedBook.Sources {
+					if item.Kind == "original" && item.SourceID != "" {
+						origID = item.SourceID
+						break
+					}
+				}
+			}
+			origURL = cachedBook.Origin.SourceURL
+		}
+		if targetSourceID == origID && (targetURL == "" || targetURL == origURL) {
+			isSwitchingToOrigin = true
+		}
 	}
-	// 切换回原始平台。
-	if targetSourceID == origBook.SourceID && (targetURL == "" || targetURL == origBook.SourceURL) {
-		s.saveExtractSnapshotForGeneration(generation, originURL, "", origMedia)
-		return mediaResponseFromInfo(origMedia), nil
+
+	// 切换回原始平台时，若当前快照并非原始平台目录，则重新提取原始平台目录。
+	if isSwitchingToOrigin && cachedMedia != nil && cachedBook != nil && cachedBook.ActiveSourceKind != "alternative" {
+		return mediaResponseFromInfo(cachedMedia), nil
 	}
+
+	var (
+		origMedia      *extractor.MediaInfo
+		origBook       *extractor.BookSourceWork
+		origin         extractor.BookWorkOrigin
+		originSourceID string
+		originRevision string
+		originCover    string
+	)
+	if cachedMedia != nil && cachedBook != nil && !isSwitchingToOrigin {
+		// 切换至备选来源时复用已验证的原始作品元数据，不再重复请求原始平台。
+		origMedia = cachedMedia
+		origBook = cachedBook
+		originCover = cachedBook.CoverPreview
+		if cachedBook.Origin != nil {
+			origin = *cachedBook.Origin
+		} else {
+			origin = extractor.BookWorkOrigin{
+				SiteID: cachedMedia.SiteID, WorkID: cachedBook.ID, Title: cachedBook.Title, Author: cachedBook.Author,
+				SourceURL: cachedBook.SourceURL, SourceName: cachedBook.SourceName, ChapterCount: cachedBook.ChapterCount,
+			}
+		}
+		originSourceID = cachedBook.SourceID
+		originRevision = cachedBook.Revision
+		if cachedBook.ActiveSourceKind == "alternative" {
+			originSourceID = origin.SiteID
+			originRevision = ""
+			for _, item := range cachedBook.Sources {
+				if item.Kind == "original" {
+					if item.SourceID != "" {
+						originSourceID = item.SourceID
+					}
+					originRevision = item.Revision
+					break
+				}
+			}
+		}
+	} else {
+		extracted, eerr := ext.Extract(ctx, originURL, extractor.ExtractOptions{})
+		if eerr != nil {
+			return MediaInfoResponse{}, classifyMediaError(eerr)
+		}
+		if extracted.BookSource == nil {
+			return MediaInfoResponse{}, classifyMediaError(extractor.ErrUnsupportedMedia)
+		}
+		origMedia = extracted
+		origBook = extracted.BookSource
+		if srcs != nil {
+			srcs.AttachAlternatives(origBook)
+		}
+		if targetSourceID == origBook.SourceID && (targetURL == "" || targetURL == origBook.SourceURL) {
+			gen := s.resetExtractSnapshot()
+			s.saveExtractSnapshotForGeneration(gen, originURL, "", origMedia)
+			return mediaResponseFromInfo(origMedia), nil
+		}
+		originCover = origBook.CoverPreview
+		originSourceID = origBook.SourceID
+		originRevision = origBook.Revision
+		origin = extractor.BookWorkOrigin{
+			SiteID: origMedia.SiteID, WorkID: origBook.ID, Title: origBook.Title, Author: origBook.Author,
+			SourceURL: origBook.SourceURL, SourceName: origBook.SourceName, ChapterCount: origBook.ChapterCount,
+		}
+		if origBook.Origin != nil {
+			origin = *origBook.Origin
+		}
+	}
+
 	if srcs == nil {
 		return MediaInfoResponse{}, classifyMediaError(errors.New("未加载本地备选书源"))
 	}
-	origin := extractor.BookWorkOrigin{
-		SiteID:       origMedia.SiteID,
-		WorkID:       origBook.ID,
-		Title:        origBook.Title,
-		Author:       origBook.Author,
-		SourceURL:    origBook.SourceURL,
-		SourceName:   origBook.SourceName,
-		ChapterCount: origBook.ChapterCount,
-	}
-	if origBook.Origin != nil {
-		origin = *origBook.Origin
-	}
-	switched, err := srcs.InspectAlternate(ctx, origin, origBook.SourceID, origBook.Revision, targetSourceID, targetURL)
+	switched, err := srcs.InspectAlternate(ctx, origin, originSourceID, originRevision, targetSourceID, targetURL)
 	if err != nil {
+		// 切源失败时不重置已有快照，保留用户原先已加载的目录。
 		return MediaInfoResponse{}, classifyMediaError(err)
 	}
 	if switched.CoverPreview == "" {
-		switched.CoverPreview = origBook.CoverPreview
+		switched.CoverPreview = originCover
 	}
 	switchedMedia := &extractor.MediaInfo{
 		ID:          switched.ID,
@@ -232,7 +490,9 @@ func (s *DesktopService) SwitchBookSource(originURL, targetSourceID, targetURL s
 		IsAnonymous: true,
 		BookSource:  &switched,
 	}
-	s.saveExtractSnapshotForGeneration(generation, originURL, "", switchedMedia)
+	// 仅在切源并成功取得目标目录后更新快照。
+	gen := s.resetExtractSnapshot()
+	s.saveExtractSnapshotForGeneration(gen, originURL, "", switchedMedia)
 	return mediaResponseFromInfo(switchedMedia), nil
 }
 
@@ -276,27 +536,36 @@ func (s *DesktopService) doBookSourceArchive(ctx context.Context, params Downloa
 		err    error
 	)
 
-	// 明确按冻结的 SourceID 与来源类型解析实际正文来源，绝不静默切源或混用版本。
+	// 优先校验已冻结的后端目录快照，避免点击下载或暂停恢复时反复抓取数十页目录。
+	frozen, hasFrozen := loadFrozenBookCatalog(params.workDir, opts, params.MediaID)
+
 	if opts.SourceID == fanqie.SiteID && opts.ActiveSourceKind != "alternative" {
 		fq, ok := ext.(*fanqie.Extractor)
 		if !ok {
 			return extractor.ErrUnsupportedMedia
 		}
 		if fq.Revision() != opts.Revision {
-			return errors.New("番茄解析版本已变化，请重新解析并确认")
+			return media.ErrBookSourceChanged
 		}
-		target, perr := fanqie.ParseURL(params.URL)
-		if perr != nil {
-			return perr
-		}
-		bookID := target.BookID
-		if bookID == "" {
-			bookID = params.MediaID
-		}
-		book, err = fq.InspectBook(ctx, bookID)
-		if err == nil {
+		if hasFrozen {
+			book = frozen
 			source = fq.BookChapterAdapter(book.ID)
 			siteID = fanqie.SiteID
+		} else {
+			target, perr := fanqie.ParseURL(params.URL)
+			if perr != nil {
+				return perr
+			}
+			bookID := target.BookID
+			if bookID == "" {
+				bookID = params.MediaID
+			}
+			book, err = fq.InspectBook(ctx, bookID)
+			if err == nil {
+				source = fq.BookChapterAdapter(book.ID)
+				siteID = fanqie.SiteID
+				_ = saveFrozenBookCatalog(params.workDir, book, opts.ChapterIDs)
+			}
 		}
 	} else {
 		var bookSrcs *media.BookSources
@@ -308,12 +577,27 @@ func (s *DesktopService) doBookSourceArchive(ctx context.Context, params Downloa
 		if bookSrcs == nil {
 			return extractor.ErrUnsupportedMedia
 		}
-		var resolvedSource media.BookChapterSource
-		resolvedSource, book, err = bookSrcs.ResolveDownload(ctx, params.URL, opts)
-		source = resolvedSource
-		siteID = media.BookSourceSite
+		if hasFrozen {
+			prov, _, perr := bookSrcs.ResolveProvider(params.URL, opts)
+			if perr != nil {
+				err = perr
+			} else {
+				source = prov
+				book = frozen
+				siteID = media.BookSourceSite
+			}
+		} else {
+			var resolvedSource media.BookProvider
+			resolvedSource, book, err = bookSrcs.ResolveDownload(ctx, params.URL, opts)
+			if err == nil {
+				source = resolvedSource
+				siteID = media.BookSourceSite
+				_ = saveFrozenBookCatalog(params.workDir, book, opts.ChapterIDs)
+			}
+		}
 	}
 	if err != nil {
+		log.Printf("[book-archive] task=%s stage=catalog source=%s err=%v", params.TaskID, opts.SourceID, err)
 		if errors.Is(err, extractor.ErrNetworkFailed) {
 			return errors.Join(media.ErrBookArchivePending, err)
 		}
@@ -321,6 +605,9 @@ func (s *DesktopService) doBookSourceArchive(ctx context.Context, params Downloa
 	}
 	if book.ID != params.MediaID {
 		return extractor.ErrResourceExpired
+	}
+	if book.CoverPreview == "" && params.CoverPreview != "" {
+		book.CoverPreview = params.CoverPreview
 	}
 	path, err := media.ArchiveBookSource(ctx, source, book, opts.ChapterIDs, params.OutputDir, opts.Format, func(p media.BookArchiveProgress) {
 		stage := "archiving"
@@ -336,6 +623,10 @@ func (s *DesktopService) doBookSourceArchive(ctx context.Context, params Downloa
 		})
 	})
 	if err != nil {
+		log.Printf("[book-archive] task=%s stage=archive source=%s err=%v", params.TaskID, opts.SourceID, err)
+		if errors.Is(err, media.ErrBookArchivePending) {
+			return err
+		}
 		if errors.Is(err, extractor.ErrNetworkFailed) {
 			return errors.Join(media.ErrBookArchivePending, err)
 		}
@@ -350,6 +641,9 @@ func (s *DesktopService) doBookSourceArchive(ctx context.Context, params Downloa
 		Type:      extractor.MediaTypeDocument,
 	}
 	params.URL = book.SourceURL
+	if params.CoverPreview == "" && book.CoverPreview != "" {
+		params.CoverPreview = book.CoverPreview
+	}
 	if s.completeDownload(context.WithoutCancel(ctx), params, data, "document", "document", path, 1, false, s.now()) && params.result != nil {
 		params.result.HistoryWarnings = 1
 	}

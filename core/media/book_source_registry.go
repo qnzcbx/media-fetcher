@@ -472,20 +472,31 @@ func BuildSourceMatchWarning(origin extractor.BookWorkOrigin, switched booksourc
 	return strings.Join(notes, "；") + "，请自行核对作品版本后再归档。"
 }
 
-func (c *BookSources) ResolveDownload(ctx context.Context, raw string, archive BookArchiveOptions) (BookProvider, booksource.Book, error) {
+var ErrBookSourceChanged = errors.New("原书源已停用或规则已变化，请重新解析并确认")
+
+// ResolveProvider 仅校验书源存在、已启用、规则版本一致及链接合法，不发起网络请求，供复用已冻结目录快照前校验。
+func (c *BookSources) ResolveProvider(raw string, archive BookArchiveOptions) (BookProvider, string, error) {
 	if c == nil {
-		return nil, booksource.Book{}, errors.New("本地书源未加载")
+		return nil, "", fmt.Errorf("%w: 本地书源未加载", ErrBookSourceChanged)
 	}
 	targetURL := raw
 	if archive.ActiveSourceURL != "" {
 		targetURL = archive.ActiveSourceURL
 	}
 	if c.disabled[archive.SourceID] {
-		return nil, booksource.Book{}, errors.New("原书源已停用，请重新启用或选择其他来源")
+		return nil, "", fmt.Errorf("%w: 原书源已停用，请重新启用或选择其他来源", ErrBookSourceChanged)
 	}
 	src := c.sources[archive.SourceID]
 	if src == nil || src.Revision() != archive.Revision || !src.Matches(targetURL) {
-		return nil, booksource.Book{}, errors.New("原书源规则已变化，请重新解析并确认")
+		return nil, "", ErrBookSourceChanged
+	}
+	return src, targetURL, nil
+}
+
+func (c *BookSources) ResolveDownload(ctx context.Context, raw string, archive BookArchiveOptions) (BookProvider, booksource.Book, error) {
+	src, targetURL, err := c.ResolveProvider(raw, archive)
+	if err != nil {
+		return nil, booksource.Book{}, err
 	}
 	book, err := src.Inspect(ctx, targetURL)
 	return src, book, err

@@ -168,6 +168,21 @@ func (s *DesktopService) saveExtractSnapshotForGeneration(generation uint64, raw
 		}
 		return
 	}
+	if media != nil && media.BookSource != nil {
+		// 保存后端已验证的文学作品目录快照（不含任何签名媒体凭证），供按需发现、切源与创建下载任务复用。
+		canonical := media.SourceURL
+		if canonical == "" {
+			canonical = rawURL
+		}
+		s.snapshot = &extractSnapshot{
+			siteID:       strings.ToLower(media.SiteID),
+			canonicalURL: canonical,
+			accountID:    accountID,
+			media:        media,
+			expiresAt:    s.now().Add(10 * time.Minute),
+		}
+		return
+	}
 	if media == nil || !isSnapshotEligibleSite(media.SiteID) || (len(media.VideoStreams) == 0 && len(media.AudioStreams) == 0) {
 		return
 	}

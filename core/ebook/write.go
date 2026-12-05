@@ -21,10 +21,11 @@ import (
 	"golang.org/x/net/html"
 )
 
-// Work 接收已清理的作品正文及已下载的本地资源。
+// Work 接收已清理的作品正文及已下载的本地资源；长篇归档可通过 ChapterLoader 按需流式加载章节以降低内存峰值。
 type Work struct {
 	ID, Title, Author, Language, Platform, Source, Description string
 	Chapters                                                   []Chapter
+	ChapterLoader                                              func(index int) (Chapter, error)
 	Images                                                     []Image
 	Cover                                                      *Image
 }
@@ -204,8 +205,16 @@ func Write(ctx context.Context, file string, work Work) (err error) {
 		fmt.Fprintf(&spine, `<itemref idref="%s"/>`, id)
 		fmt.Fprintf(&nav, `<li><a href="%s">%s</a></li>`, name, escape(chapter.Title))
 		var body strings.Builder
+		bodyNode := chapter.Body
+		if bodyNode == nil && work.ChapterLoader != nil {
+			loaded, lerr := work.ChapterLoader(i)
+			if lerr != nil {
+				return lerr
+			}
+			bodyNode = loaded.Body
+		}
 		output := chapterWriter{file: name, images: assets, geometry: geometry, anchors: chapterAnchors}
-		output.writeNode(&body, chapter.Body)
+		output.writeNode(&body, bodyNode)
 		if err = add("EPUB/"+name, xhtmlPage(work.Language, chapter.Title, body.String())); err != nil {
 			return err
 		}

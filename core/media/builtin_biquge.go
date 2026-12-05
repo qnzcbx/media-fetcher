@@ -31,13 +31,30 @@ import (
 const (
 	builtinMaxPageBytes  = 3 << 20
 	builtinMaxCoverBytes = 2 << 20
-	builtinMaxHTMLNodes  = 90000
-	builtinMaxTOCPages   = 60
+	builtinMaxHTMLNodes  = 120000
+	builtinMaxTOCPages   = 120
 	builtinMaxSubPages   = 16
 	builtinMaxSearchHits = 15
 	builtinMaxChapters   = 5000
+	builtinMaxWaitDelay  = 15 * time.Second
 	builtinBrowserUA     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 )
+
+// RateLimitError 携带上游 429/503 与合法 Retry-After 信息，供章节调度器区分限频与普通断连。
+type RateLimitError struct {
+	StatusCode int
+	RetryAfter time.Duration
+	Message    string
+}
+
+func (e *RateLimitError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	return fmt.Sprintf("来源暂缓响应（HTTP %d）", e.StatusCode)
+}
+
+func (e *RateLimitError) Unwrap() error { return extractor.ErrNetworkFailed }
 
 // BuiltinBookProviders 返回随程序开箱即用的内置文学搜索渠道（不抢占首页直链入口，仅作为可停用的备选发现与正文来源）。
 func BuiltinBookProviders(opts booksource.Options) []BookProvider {
@@ -54,16 +71,22 @@ func sha256Hex(s string) string {
 }
 
 type builtinHTTP struct {
-	base   *url.URL
-	client *http.Client
-	gate   chan struct{}
-	next   time.Time
+	base          *url.URL
+	client        *http.Client
+	gate          chan struct{}
+	mu            sync.Mutex
+	cooldownUntil time.Time
+	lastStart     time.Time
+	minSpacing    time.Duration
 }
 
-func newBuiltinHTTP(rawBase string, opts booksource.Options, useCookieJar bool) *builtinHTTP {
+func newBuiltinHTTP(rawBase string, opts booksource.Options, useCookieJar bool, maxInFlight int) *builtinHTTP {
 	base, err := url.Parse(rawBase)
 	if err != nil {
 		panic(fmt.Sprintf("invalid builtin base url %q: %v", rawBase, err))
+	}
+	if maxInFlight < 1 {
+		maxInFlight = 1
 	}
 	allowFakeIP := func(host string) bool {
 		enabled := opts.AllowTunFakeIP
@@ -78,9 +101,15 @@ func newBuiltinHTTP(rawBase string, opts booksource.Options, useCookieJar bool) 
 		proxyBase := httpguard.NewProxyBaseTransport()
 		transport = httpguard.WithProxy(direct, proxyBase)
 	}
+	minSpacing := 80 * time.Millisecond
+	if opts.Transport != nil {
+		// 离线可控测试夹具注入自定义 Transport 时无需人为等待节流间隔。
+		minSpacing = 0
+	}
 	h := &builtinHTTP{
-		base: base,
-		gate: make(chan struct{}, 1),
+		base:       base,
+		gate:       make(chan struct{}, maxInFlight),
+		minSpacing: minSpacing,
 	}
 	var jar http.CookieJar
 	if useCookieJar {
@@ -127,11 +156,86 @@ func (h *builtinHTTP) resolve(from *url.URL, raw string) (*url.URL, error) {
 	return target, nil
 }
 
+func parseRetryAfterHeader(raw string, fallback time.Duration) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fallback
+	}
+	if sec, err := strconv.Atoi(raw); err == nil && sec >= 0 {
+		return time.Duration(sec) * time.Second
+	}
+	if at, err := http.ParseTime(raw); err == nil {
+		if d := time.Until(at); d > 0 {
+			return d
+		}
+		return 0
+	}
+	return fallback
+}
+
+func (h *builtinHTTP) waitSlot(ctx context.Context) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		now := time.Now()
+		h.mu.Lock()
+		wait := time.Duration(0)
+		if h.cooldownUntil.After(now) {
+			wait = h.cooldownUntil.Sub(now)
+			if wait > builtinMaxWaitDelay {
+				h.mu.Unlock()
+				return &RateLimitError{
+					StatusCode: http.StatusTooManyRequests,
+					RetryAfter: wait,
+					Message:    fmt.Sprintf("来源限频冷却中（需等待约 %d 秒）", int(wait.Seconds())+1),
+				}
+			}
+		} else if h.minSpacing > 0 {
+			nextAllowed := h.lastStart.Add(h.minSpacing)
+			if nextAllowed.After(now) {
+				wait = nextAllowed.Sub(now)
+			} else {
+				h.lastStart = now
+			}
+		}
+		if wait == 0 {
+			h.lastStart = now
+			h.mu.Unlock()
+			return nil
+		}
+		h.mu.Unlock()
+
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
+	}
+}
+
+func (h *builtinHTTP) recordCooldown(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	until := time.Now().Add(d)
+	h.mu.Lock()
+	if until.After(h.cooldownUntil) {
+		h.cooldownUntil = until
+	}
+	h.mu.Unlock()
+}
+
 func (h *builtinHTTP) do(ctx context.Context, method string, target *url.URL, body io.Reader, contentType, referer, accept string, limit int64) ([]byte, string, *url.URL, error) {
 	if !h.allowed(target) {
 		return nil, "", nil, extractor.ErrAPIDenied
 	}
 	if err := ctx.Err(); err != nil {
+		return nil, "", nil, err
+	}
+	if err := h.waitSlot(ctx); err != nil {
 		return nil, "", nil, err
 	}
 	select {
@@ -143,23 +247,6 @@ func (h *builtinHTTP) do(ctx context.Context, method string, target *url.URL, bo
 	if err := ctx.Err(); err != nil {
 		return nil, "", nil, err
 	}
-	if delay := time.Until(h.next); delay > 0 {
-		if delay > 2*time.Second {
-			return nil, "", nil, fmt.Errorf("%w: 内置书源要求稍后重试", extractor.ErrNetworkFailed)
-		}
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			return nil, "", nil, ctx.Err()
-		}
-	}
-	defer func() {
-		if time.Until(h.next) < 180*time.Millisecond {
-			h.next = time.Now().Add(180 * time.Millisecond)
-		}
-	}()
 
 	req, err := http.NewRequestWithContext(ctx, method, target.String(), body)
 	if err != nil {
@@ -185,22 +272,33 @@ func (h *builtinHTTP) do(ctx context.Context, method string, target *url.URL, bo
 		if errors.Is(err, httpguard.ErrNonPublicHost) {
 			return nil, "", nil, fmt.Errorf("%w: 书源主机未解析到可用公网地址", extractor.ErrNetworkFailed)
 		}
-		return nil, "", nil, fmt.Errorf("%w: 无法连接内置书源", extractor.ErrNetworkFailed)
+		return nil, "", nil, fmt.Errorf("%w: 连接 %s 失败（%v）", extractor.ErrNetworkFailed, h.base.Host, err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode == 429 || res.StatusCode == 503 {
-		h.next = time.Now().Add(15 * time.Second)
-		return nil, "", nil, fmt.Errorf("%w: 内置书源暂缓响应（HTTP %d）", extractor.ErrNetworkFailed, res.StatusCode)
+	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable {
+		retryAfter := parseRetryAfterHeader(res.Header.Get("Retry-After"), 3*time.Second)
+		if retryAfter > 60*time.Second {
+			retryAfter = 60 * time.Second
+		}
+		h.recordCooldown(retryAfter)
+		return nil, "", nil, &RateLimitError{
+			StatusCode: res.StatusCode,
+			RetryAfter: retryAfter,
+			Message:    fmt.Sprintf("内置书源暂缓响应（HTTP %d）", res.StatusCode),
+		}
 	}
 	if res.StatusCode >= 500 {
 		return nil, "", nil, fmt.Errorf("%w: HTTP %d", extractor.ErrNetworkFailed, res.StatusCode)
 	}
-	if res.StatusCode != 200 {
+	if res.StatusCode != http.StatusOK {
 		return nil, "", nil, fmt.Errorf("%w: 内置书源拒绝访问（HTTP %d）", extractor.ErrAPIDenied, res.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("%w: 读取内置书源响应失败", extractor.ErrNetworkFailed)
+		if ctx.Err() != nil {
+			return nil, "", nil, ctx.Err()
+		}
+		return nil, "", nil, fmt.Errorf("%w: 读取内置书源响应失败（%v）", extractor.ErrNetworkFailed, err)
 	}
 	if int64(len(raw)) > limit {
 		return nil, "", nil, errors.New("内置书源响应超过大小上限")
@@ -418,7 +516,7 @@ func stripCategoryTag(title string) string {
 var (
 	rePagedIndexHref   = regexp.MustCompile(`index_(\d+)\.html$`)
 	rePagedBookPath    = regexp.MustCompile(`^/([0-9]+_[0-9]+)/?$`)
-	rePagedChapterPath = regexp.MustCompile(`^/([0-9]+_[0-9]+)/([0-9]+)(?:_[0-9]+)?\.html$`)
+	rePagedChapterPath = regexp.MustCompile(`^/([0-9]+_[0-9]+)/([A-Za-z]?[0-9]+)(?:_([0-9]+))?\.html$`)
 )
 
 type biqugePagedProvider struct {
@@ -433,23 +531,25 @@ type biqugePagedProvider struct {
 func newBiqugePagedProvider(id, name, baseURL, prefix string, opts booksource.Options) *biqugePagedProvider {
 	cleanPrefix := strings.Trim(prefix, "/")
 	return &biqugePagedProvider{
-		id:       id,
-		name:     name,
-		baseURL:  strings.TrimRight(baseURL, "/"),
-		prefix:   cleanPrefix,
-		revision: sha256Hex("builtin-biquge-paged:v1:" + id + ":" + baseURL + ":" + cleanPrefix),
-		http:     newBuiltinHTTP(baseURL, opts, false),
+		id:      id,
+		name:    name,
+		baseURL: strings.TrimRight(baseURL, "/"),
+		prefix:  cleanPrefix,
+		// v2 隔离旧版本可能残留的不完整分页章节缓存。
+		revision: sha256Hex("builtin-biquge-paged:v2:" + id + ":" + baseURL + ":" + cleanPrefix),
+		http:     newBuiltinHTTP(baseURL, opts, false, 2),
 	}
 }
 
-func (p *biqugePagedProvider) ID() string        { return p.id }
-func (p *biqugePagedProvider) Name() string      { return p.name }
-func (p *biqugePagedProvider) Edition() string   { return "" }
-func (p *biqugePagedProvider) BaseURL() string   { return p.baseURL }
-func (p *biqugePagedProvider) Revision() string  { return p.revision }
-func (p *biqugePagedProvider) Builtin() bool     { return true }
-func (p *biqugePagedProvider) DirectMatch() bool { return false }
-func (p *biqugePagedProvider) HasSearch() bool   { return true }
+func (p *biqugePagedProvider) ID() string              { return p.id }
+func (p *biqugePagedProvider) Name() string            { return p.name }
+func (p *biqugePagedProvider) Edition() string         { return "" }
+func (p *biqugePagedProvider) BaseURL() string         { return p.baseURL }
+func (p *biqugePagedProvider) Revision() string        { return p.revision }
+func (p *biqugePagedProvider) Builtin() bool           { return true }
+func (p *biqugePagedProvider) DirectMatch() bool       { return false }
+func (p *biqugePagedProvider) HasSearch() bool         { return true }
+func (p *biqugePagedProvider) ArchiveConcurrency() int { return 2 }
 func (p *biqugePagedProvider) FindAlternate(string, string, string) (booksource.WorkBinding, bool) {
 	return booksource.WorkBinding{}, false
 }
@@ -604,24 +704,33 @@ func (p *biqugePagedProvider) Inspect(ctx context.Context, raw string) (booksour
 		}
 	}
 
-	// 严格仅解析 <a class="page-link" href="..."> 中的真实目录页码，免疫 <script> 里的 index_99999.html 占位符。
+	// 严格仅解析 <a class="page-link" href="..."> 中的真实目录页码，忽略 >= 9999 的模板占位符；超限时明确报错而非静默截断。
 	maxPage := 1
 	for n := range firstDoc.Descendants() {
 		if n.Type != html.ElementNode || n.Data != "a" || !domHasClass(n, "page-link") {
 			continue
 		}
 		if m := rePagedIndexHref.FindStringSubmatch(domAttr(n, "href")); len(m) == 2 {
-			if num, perr := strconv.Atoi(m[1]); perr == nil && num > maxPage && num <= builtinMaxTOCPages {
-				maxPage = num
+			if num, perr := strconv.Atoi(m[1]); perr == nil && num < 9999 {
+				if num > builtinMaxTOCPages {
+					return booksource.Book{}, fmt.Errorf("目录分页数（%d 页）超过上限（%d 页），已中止以避免不完整目录", num, builtinMaxTOCPages)
+				}
+				if num > maxPage {
+					maxPage = num
+				}
 			}
 		}
 	}
 
 	pageDocs := make([]*html.Node, maxPage)
+	pageURLs := make([]*url.URL, maxPage)
 	pageDocs[0] = firstDoc
+	pageURLs[0] = from
 	if maxPage > 1 {
+		pageCtx, cancelPages := context.WithCancel(ctx)
+		defer cancelPages()
 		var wg sync.WaitGroup
-		sem := make(chan struct{}, 3)
+		sem := make(chan struct{}, 2)
 		errs := make([]error, maxPage)
 		for page := 2; page <= maxPage; page++ {
 			wg.Add(1)
@@ -629,22 +738,38 @@ func (p *biqugePagedProvider) Inspect(ctx context.Context, raw string) (booksour
 				defer wg.Done()
 				select {
 				case sem <- struct{}{}:
-				case <-ctx.Done():
-					errs[idx-1] = ctx.Err()
+				case <-pageCtx.Done():
+					errs[idx-1] = pageCtx.Err()
 					return
 				}
 				defer func() { <-sem }()
 				pu, uerr := p.http.resolve(p.http.base, p.bookPageURL(bookID, idx))
 				if uerr != nil {
 					errs[idx-1] = uerr
+					cancelPages()
 					return
 				}
-				pdoc, _, _, ferr := p.http.fetchHTML(ctx, pu, firstURL.String())
+				// 单页偶发网络错误允许有限重试 1 次，避免整套分页目录轻易失败。
+				var pdoc *html.Node
+				var pfrom *url.URL
+				var ferr error
+				for attempt := 0; attempt < 2; attempt++ {
+					pdoc, _, pfrom, ferr = p.http.fetchHTML(pageCtx, pu, firstURL.String())
+					if ferr == nil || !isRetryableBookError(pageCtx, ferr) {
+						break
+					}
+					if !sleepRetryContext(pageCtx, retryDelayForError(ferr, attempt)) {
+						ferr = pageCtx.Err()
+						break
+					}
+				}
 				if ferr != nil {
-					errs[idx-1] = ferr
+					errs[idx-1] = fmt.Errorf("目录第 %d / %d 页获取失败: %w", idx, maxPage, ferr)
+					cancelPages()
 					return
 				}
 				pageDocs[idx-1] = pdoc
+				pageURLs[idx-1] = pfrom
 			}(page)
 		}
 		wg.Wait()
@@ -657,9 +782,13 @@ func (p *biqugePagedProvider) Inspect(ctx context.Context, raw string) (booksour
 
 	seen := map[string]bool{}
 	var chapters []booksource.Chapter
-	for _, pdoc := range pageDocs {
+	for i, pdoc := range pageDocs {
 		if pdoc == nil {
 			continue
+		}
+		pageFrom := pageURLs[i]
+		if pageFrom == nil {
+			pageFrom = from
 		}
 		for n := range pdoc.Descendants() {
 			if n.Type != html.ElementNode || n.Data != "a" {
@@ -668,7 +797,7 @@ func (p *biqugePagedProvider) Inspect(ctx context.Context, raw string) (booksour
 			if !domHasAncestor(n, func(a *html.Node) bool { return domHasClass(a, "book_list2") }) {
 				continue
 			}
-			chURL, uerr := p.http.resolve(from, domAttr(n, "href"))
+			chURL, uerr := p.http.resolve(pageFrom, domAttr(n, "href"))
 			if uerr != nil {
 				continue
 			}
@@ -677,7 +806,8 @@ func (p *biqugePagedProvider) Inspect(ctx context.Context, raw string) (booksour
 				continue
 			}
 			m := rePagedChapterPath.FindStringSubmatch(rel)
-			if len(m) != 3 || m[1] != bookID {
+			// 仅收集属于当前作品的主章节链接（忽略子分页 _2.html）。
+			if len(m) != 4 || m[1] != bookID || m[3] != "" {
 				continue
 			}
 			chTitle := domText(n)
@@ -689,6 +819,9 @@ func (p *biqugePagedProvider) Inspect(ctx context.Context, raw string) (booksour
 				continue
 			}
 			seen[chID] = true
+			if len(chapters) >= builtinMaxChapters {
+				return booksource.Book{}, fmt.Errorf("目录章节数超过上限（%d 章），已中止以避免静默截断", builtinMaxChapters)
+			}
 			chapters = append(chapters, booksource.Chapter{
 				ID:           chID,
 				Title:        chTitle,
@@ -696,12 +829,6 @@ func (p *biqugePagedProvider) Inspect(ctx context.Context, raw string) (booksour
 				URL:          chURL.String(),
 				AccessStatus: extractor.ChapterAccessAvailable,
 			})
-			if len(chapters) >= builtinMaxChapters {
-				break
-			}
-		}
-		if len(chapters) >= builtinMaxChapters {
-			break
 		}
 	}
 	if len(chapters) == 0 {
@@ -732,44 +859,113 @@ func (p *biqugePagedProvider) Cover(ctx context.Context, raw string) ([]byte, st
 	return p.http.fetchCover(ctx, raw)
 }
 
+func (p *biqugePagedProvider) findNextChapterSubpage(doc *html.Node, pageFrom *url.URL, bookID, chapterNum string, nextPage int) (*url.URL, bool) {
+	wantSub := strconv.Itoa(nextPage)
+	for n := range doc.Descendants() {
+		if n.Type != html.ElementNode || n.Data != "a" {
+			continue
+		}
+		href := domAttr(n, "href")
+		if href == "" {
+			continue
+		}
+		u, err := p.http.resolve(pageFrom, href)
+		if err != nil {
+			continue
+		}
+		rel, ok := p.stripPrefix(u.Path)
+		if !ok {
+			continue
+		}
+		m := rePagedChapterPath.FindStringSubmatch(rel)
+		if len(m) == 4 && m[1] == bookID && m[2] == chapterNum && m[3] == wantSub {
+			return u, true
+		}
+	}
+	return nil, false
+}
+
 func (p *biqugePagedProvider) Body(ctx context.Context, ch booksource.Chapter, _ map[string]bool) (*html.Node, error) {
 	firstURL, err := p.http.resolve(p.http.base, ch.URL)
 	if err != nil || ch.ID != sha256Hex(firstURL.String()) {
 		return nil, errors.New("章节身份无效")
 	}
-	baseNoExt := strings.TrimSuffix(firstURL.String(), ".html")
+	rel, ok := p.stripPrefix(firstURL.Path)
+	if !ok {
+		return nil, errors.New("章节路径不属于当前来源")
+	}
+	m := rePagedChapterPath.FindStringSubmatch(rel)
+	if len(m) != 4 || m[3] != "" {
+		return nil, errors.New("章节路径格式无效")
+	}
+	bookID, chapterNum := m[1], m[2]
+
 	var paragraphs []string
-	for page := 1; page <= builtinMaxSubPages; page++ {
-		pageRaw := firstURL.String()
-		if page > 1 {
-			pageRaw = fmt.Sprintf("%s_%d.html", baseNoExt, page)
+	visitedURLs := map[string]bool{}
+	seenPageHashes := map[string]bool{}
+	currentURL := firstURL
+
+	for page := 1; ; page++ {
+		if visitedURLs[currentURL.String()] {
+			return nil, fmt.Errorf("章节第 %d 分页出现链接循环", page)
 		}
-		target, uerr := p.http.resolve(p.http.base, pageRaw)
-		if uerr != nil {
-			return nil, uerr
-		}
-		doc, rawBytes, _, ferr := p.http.fetchHTML(ctx, target, firstURL.String())
+		visitedURLs[currentURL.String()] = true
+
+		doc, _, finalURL, ferr := p.http.fetchHTML(ctx, currentURL, firstURL.String())
 		if ferr != nil {
+			// 已知后续分页失败绝不返回残缺正文，确保章节完整性。
 			if page == 1 {
 				return nil, ferr
 			}
-			break
+			return nil, fmt.Errorf("章节第 %d 分页获取失败: %w", page, ferr)
 		}
+		if finalURL != nil {
+			finalRel, ok := p.stripPrefix(finalURL.Path)
+			fm := rePagedChapterPath.FindStringSubmatch(finalRel)
+			if !ok || len(fm) != 4 || fm[1] != bookID || fm[2] != chapterNum {
+				return nil, fmt.Errorf("章节第 %d 分页跳转到异常页面（%s）", page, finalURL.Path)
+			}
+		}
+
+		var pageLines []string
+		foundArticle := false
 		for n := range doc.Descendants() {
 			if n.Type != html.ElementNode || n.Data != "article" {
 				continue
 			}
+			foundArticle = true
 			for _, line := range domLines(n) {
 				cleaned := cleanBuiltinLine(line, ch.Title)
 				if cleaned != "" {
-					paragraphs = append(paragraphs, cleaned)
+					pageLines = append(pageLines, cleaned)
 				}
 			}
 		}
-		nextSuffix := fmt.Sprintf("_%d.html", page+1)
-		if !bytes.Contains(rawBytes, []byte(nextSuffix)) {
+		if !foundArticle {
+			return nil, fmt.Errorf("章节第 %d 分页缺少正文容器", page)
+		}
+		if len(pageLines) == 0 {
+			return nil, fmt.Errorf("章节第 %d 分页未返回有效正文", page)
+		}
+		pageHash := sha256Hex(strings.Join(pageLines, "\n"))
+		if seenPageHashes[pageHash] {
+			return nil, fmt.Errorf("章节第 %d 分页重复返回已有正文，拒绝保存异常章节", page)
+		}
+		seenPageHashes[pageHash] = true
+		paragraphs = append(paragraphs, pageLines...)
+
+		pageFrom := finalURL
+		if pageFrom == nil {
+			pageFrom = currentURL
+		}
+		nextURL, hasNext := p.findNextChapterSubpage(doc, pageFrom, bookID, chapterNum, page+1)
+		if !hasNext {
 			break
 		}
+		if page >= builtinMaxSubPages {
+			return nil, fmt.Errorf("章节分页超过上限（%d 页），拒绝截断归档", builtinMaxSubPages)
+		}
+		currentURL = nextURL
 	}
 	if len(paragraphs) == 0 {
 		return nil, errors.New("内置书源未返回有效章节正文")
@@ -792,6 +988,7 @@ type biquge345Provider struct {
 	baseURL  string
 	revision string
 	http     *builtinHTTP
+	searchMu sync.Mutex
 }
 
 func newBiquge345Provider(opts booksource.Options) *biquge345Provider {
@@ -800,19 +997,20 @@ func newBiquge345Provider(opts booksource.Options) *biquge345Provider {
 		id:       "biquge345",
 		name:     "笔趣阁 (xbiquge345)",
 		baseURL:  base,
-		revision: sha256Hex("builtin-biquge345:v1:" + base),
-		http:     newBuiltinHTTP(base, opts, true),
+		revision: sha256Hex("builtin-biquge345:v2:" + base),
+		http:     newBuiltinHTTP(base, opts, true, 2),
 	}
 }
 
-func (p *biquge345Provider) ID() string        { return p.id }
-func (p *biquge345Provider) Name() string      { return p.name }
-func (p *biquge345Provider) Edition() string   { return "" }
-func (p *biquge345Provider) BaseURL() string   { return p.baseURL }
-func (p *biquge345Provider) Revision() string  { return p.revision }
-func (p *biquge345Provider) Builtin() bool     { return true }
-func (p *biquge345Provider) DirectMatch() bool { return false }
-func (p *biquge345Provider) HasSearch() bool   { return true }
+func (p *biquge345Provider) ID() string              { return p.id }
+func (p *biquge345Provider) Name() string            { return p.name }
+func (p *biquge345Provider) Edition() string         { return "" }
+func (p *biquge345Provider) BaseURL() string         { return p.baseURL }
+func (p *biquge345Provider) Revision() string        { return p.revision }
+func (p *biquge345Provider) Builtin() bool           { return true }
+func (p *biquge345Provider) DirectMatch() bool       { return false }
+func (p *biquge345Provider) HasSearch() bool         { return true }
+func (p *biquge345Provider) ArchiveConcurrency() int { return 2 }
 func (p *biquge345Provider) FindAlternate(string, string, string) (booksource.WorkBinding, bool) {
 	return booksource.WorkBinding{}, false
 }
@@ -843,6 +1041,9 @@ func (p *biquge345Provider) Search(ctx context.Context, query string) ([]booksou
 	if err != nil {
 		return nil, err
 	}
+	p.searchMu.Lock()
+	defer p.searchMu.Unlock()
+
 	searchOnce := func() ([]booksource.SearchCandidate, error) {
 		form := url.Values{}
 		form.Set("type", "articlename")
@@ -988,6 +1189,9 @@ func (p *biquge345Provider) Inspect(ctx context.Context, raw string) (booksource
 			continue
 		}
 		seen[chID] = true
+		if len(chapters) >= builtinMaxChapters {
+			return booksource.Book{}, fmt.Errorf("目录章节数超过上限（%d 章），已中止以避免静默截断", builtinMaxChapters)
+		}
 		chapters = append(chapters, booksource.Chapter{
 			ID:           chID,
 			Title:        chTitle,
@@ -995,9 +1199,6 @@ func (p *biquge345Provider) Inspect(ctx context.Context, raw string) (booksource
 			URL:          chURL.String(),
 			AccessStatus: extractor.ChapterAccessAvailable,
 		})
-		if len(chapters) >= builtinMaxChapters {
-			break
-		}
 	}
 	if len(chapters) == 0 {
 		return booksource.Book{}, errors.New("内置书源未解析到章节目录")
@@ -1030,9 +1231,21 @@ func (p *biquge345Provider) Body(ctx context.Context, ch booksource.Chapter, _ m
 	if err != nil || ch.ID != sha256Hex(target.String()) {
 		return nil, errors.New("章节身份无效")
 	}
-	doc, _, _, err := p.http.fetchHTML(ctx, target, p.baseURL+"/")
+	m := re345ChapterPath.FindStringSubmatch(target.Path)
+	if len(m) != 3 {
+		return nil, errors.New("章节路径格式无效")
+	}
+	bookID, chapterNum := m[1], m[2]
+
+	doc, _, finalURL, err := p.http.fetchHTML(ctx, target, p.baseURL+"/")
 	if err != nil {
 		return nil, err
+	}
+	if finalURL != nil {
+		fm := re345ChapterPath.FindStringSubmatch(finalURL.Path)
+		if len(fm) != 3 || fm[1] != bookID || fm[2] != chapterNum {
+			return nil, fmt.Errorf("章节页面跳转到异常地址（%s）", finalURL.Path)
+		}
 	}
 	var container *html.Node
 	for n := range doc.Descendants() {

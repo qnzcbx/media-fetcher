@@ -101,6 +101,13 @@ export function useMediaWorkflow(options: WorkflowOptions) {
       });
     }
     extra.forEach(add);
+    const rank = (item: BookTextSource) => {
+      if (item.kind === "original") return 0;
+      if (item.matchConfidence === "high" || !item.matchConfidence) return 1;
+      if (item.matchConfidence === "insufficient") return 2;
+      return 3;
+    };
+    merged.sort((a, b) => rank(a) - rank(b));
     return merged.length > 1 ? { ...book, sources: merged } : book;
   };
 

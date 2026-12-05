@@ -35,6 +35,13 @@ const {
 });
 const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, rootRef);
 const hasCover = computed(() => !!coverSource.value && !imageFailed.value);
+const coverTooltip = computed(() => {
+  const msg = props.card.taskProgress?.message || props.card.progress?.message;
+  if (props.card.status !== "done" && msg) {
+    return `${props.card.title || "下载资源"} — ${msg}`;
+  }
+  return props.card.title || "下载资源";
+});
 watch(() => props.selecting, (selecting) => { if (selecting) closeMenu(); });
 
 const pick = (action: string) => {
@@ -54,13 +61,13 @@ const pick = (action: string) => {
     <button
       ref="coverRef"
       class="cover"
-      :title="card.title"
+      :title="coverTooltip"
       :aria-label="card.title || '下载资源'"
       @click="!selecting && (card.status === 'done' ? pick('view') : toggleMenu())"
     >
       <img v-if="hasCover" :src="coverSource" alt="" @error="imageFailed = true" />
       <span
-        v-if="card.kind === 'document'"
+        v-if="card.kind === 'document' && (card.status === 'done' || hasCover)"
         class="article-caption"
         :class="{ 'article-caption--image': hasCover }"
         aria-hidden="true"
@@ -70,7 +77,7 @@ const pick = (action: string) => {
           {{ card.format.toUpperCase() }}
         </span>
       </span>
-      <Image v-else-if="!hasCover" class="placeholder" aria-hidden="true" />
+      <Image v-else-if="card.kind !== 'document' && !hasCover" class="placeholder" aria-hidden="true" />
       <span
         v-if="sourceBrand && !selecting"
         class="source-badge"
@@ -98,7 +105,7 @@ const pick = (action: string) => {
       >
         {{ card.fileState === "missing" ? "文件不存在" : "文件不可用" }}
       </span>
-      <Transition name="fade"><DownloadProgressOverlay :card="card" /></Transition>
+      <Transition name="fade"><DownloadProgressOverlay :card="card" :hasCover="hasCover" /></Transition>
     </button>
     <button
       v-if="!hideMore"
