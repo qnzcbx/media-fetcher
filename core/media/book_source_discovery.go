@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode"
 
-	"media-fetcher/core/booksource"
 	"media-fetcher/core/extractor"
 )
 
@@ -26,7 +25,7 @@ const (
 	perSourceSearchTimeout  = 10 * time.Second
 )
 
-// ClassifyWorkMatch 综合规范化书名与作者区分匹配级别，不因书名相同就认定为同一作品。
+// ClassifyWorkMatch 综合规范化书名（剥离分类前缀与版本后缀）及作者区分匹配级别，不因书名相同就认定为同一作品。
 func ClassifyWorkMatch(origin extractor.BookWorkOrigin, candTitle, candAuthor string) (string, string) {
 	origTitle := normalizeWorkTitle(origin.Title)
 	targetTitle := normalizeWorkTitle(candTitle)
@@ -50,25 +49,33 @@ func ClassifyWorkMatch(origin extractor.BookWorkOrigin, candTitle, candAuthor st
 		authorMatch := origAuthor == targetAuthor ||
 			(len([]rune(origAuthor)) >= 2 && (strings.Contains(targetAuthor, origAuthor) || strings.Contains(origAuthor, targetAuthor)))
 		if !authorMatch {
-			return MatchMismatch, fmt.Sprintf("作者不同（候选：%s）", strings.TrimSpace(candAuthor))
-		}
-		if exactTitle || baseTitle {
-			if exactTitle {
-				return MatchHigh, "书名与作者一致"
+			// 纯同名但不同作者明确标为 mismatch 提示用户；仅部分包含且作者不同（如衍生/同人）直接过滤。
+			if exactTitle || baseTitle {
+				return MatchMismatch, fmt.Sprintf("作者不同（候选：%s）", strings.TrimSpace(candAuthor))
 			}
+			return MatchUnrelated, ""
+		}
+		if exactTitle {
+			return MatchHigh, "书名与作者一致"
+		}
+		if baseTitle {
 			return MatchHigh, "书名相近且作者一致"
 		}
-		return MatchInsufficient, "标题部分匹配，请核对版本"
+		return MatchInsufficient, "作者一致但标题存在差异（疑似续集或衍生版），请核对"
 	}
 
 	if exactTitle || baseTitle {
 		return MatchInsufficient, "标题一致，缺少作者信息，请自行核对"
 	}
-	return MatchInsufficient, "标题相近，缺少作者信息，请自行核对"
+	if strings.HasPrefix(targetBase, origBase) {
+		return MatchInsufficient, "标题含原书名且缺少作者（疑似续集或同人），请核对"
+	}
+	return MatchUnrelated, ""
 }
 
 func normalizeWorkTitle(raw string) string {
-	s := strings.ToLower(strings.TrimSpace(raw))
+	s := stripCategoryTag(raw)
+	s = strings.ToLower(strings.TrimSpace(s))
 	s = strings.Trim(s, "《》<>「」『』\"'“”‘’")
 	var sb strings.Builder
 	sb.Grow(len(s))
@@ -106,13 +113,13 @@ func normalizeWorkAuthor(raw string) string {
 	return sb.String()
 }
 
-// DiscoverAlternatives 按需并发查询已启用且具备搜索规则的本地书源，单源失败不影响其他来源。
+// DiscoverAlternatives 按需并发查询已启用且具备搜索能力的书源（内置及自定义），单源失败不影响其他来源。
 func (c *BookSources) DiscoverAlternatives(ctx context.Context, origin extractor.BookWorkOrigin, excludeSourceID string) ([]extractor.BookTextSource, int) {
 	if c == nil || strings.TrimSpace(origin.Title) == "" {
 		return nil, 0
 	}
 	query := strings.TrimSpace(origin.Title)
-	var searchable []*booksource.Source
+	var searchable []BookProvider
 	for _, id := range c.sortedIDs() {
 		if id == excludeSourceID || c.disabled[id] {
 			continue
@@ -139,7 +146,7 @@ func (c *BookSources) DiscoverAlternatives(ctx context.Context, origin extractor
 
 	for i, src := range searchable {
 		wg.Add(1)
-		go func(idx int, s *booksource.Source) {
+		go func(idx int, s BookProvider) {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
@@ -167,6 +174,8 @@ func (c *BookSources) DiscoverAlternatives(ctx context.Context, origin extractor
 					SourceID:        hit.SourceID,
 					SourceName:      hit.SourceName,
 					SourceURL:       hit.BookURL,
+					Title:           hit.Title,
+					Author:          hit.Author,
 					Edition:         hit.Edition,
 					Revision:        hit.Revision,
 					Active:          false,
@@ -187,7 +196,21 @@ func (c *BookSources) DiscoverAlternatives(ctx context.Context, origin extractor
 			failed++
 			continue
 		}
+		hasHigh := false
 		for _, item := range o.items {
+			if item.MatchConfidence == MatchHigh {
+				hasHigh = true
+				break
+			}
+		}
+		extraInsufficient := 0
+		for _, item := range o.items {
+			if hasHigh && item.MatchConfidence == MatchInsufficient {
+				if extraInsufficient >= 1 {
+					continue
+				}
+				extraInsufficient++
+			}
 			key := item.SourceID + "\x00" + item.SourceURL
 			if seen[key] {
 				continue
@@ -209,10 +232,16 @@ func (c *BookSources) DiscoverAlternatives(ctx context.Context, origin extractor
 			return 3
 		}
 	}
+	origNorm := normalizeWorkTitle(origin.Title)
 	sort.SliceStable(results, func(i, j int) bool {
 		ri, rj := rank(results[i].MatchConfidence), rank(results[j].MatchConfidence)
 		if ri != rj {
 			return ri < rj
+		}
+		ei := normalizeWorkTitle(results[i].Title) == origNorm
+		ej := normalizeWorkTitle(results[j].Title) == origNorm
+		if ei != ej {
+			return ei
 		}
 		if results[i].SourceID != results[j].SourceID {
 			return results[i].SourceID < results[j].SourceID

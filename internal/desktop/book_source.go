@@ -135,13 +135,16 @@ func (s *DesktopService) DiscoverBookSources(originURL string) (BookDiscoveryRes
 		}
 	} else {
 		add(extractor.BookTextSource{
-			Kind:       "original",
-			SourceID:   origBook.SourceID,
-			SourceName: origin.SourceName,
-			SourceURL:  origin.SourceURL,
-			Edition:    origBook.Edition,
-			Revision:   origBook.Revision,
-			Active:     true,
+			Kind:         "original",
+			SourceID:     origBook.SourceID,
+			SourceName:   origin.SourceName,
+			SourceURL:    origin.SourceURL,
+			Title:        origin.Title,
+			Author:       origin.Author,
+			ChapterCount: origin.ChapterCount,
+			Edition:      origBook.Edition,
+			Revision:     origBook.Revision,
+			Active:       true,
 		})
 	}
 	for _, item := range discovered {

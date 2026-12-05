@@ -173,11 +173,43 @@ func TestDesktopBookSourceManageImportToggleDelete(t *testing.T) {
 		bookSourcesDir: srcDir,
 		historyDir:     t.TempDir(),
 	}
+	srcs, err := mediacore.LoadDefaultBookSources(srcDir, booksource.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.bookSources = srcs
 	svc.registry = extractor.NewRegistry()
 	svc.registry.Register(&dynamicBookSources{service: svc})
 
-	if list := svc.ListBookSources(); len(list) != 0 {
-		t.Fatalf("初始书源列表应为空: %+v", list)
+	// 全新空目录应开箱即用加载 3 个内置渠道，且不可删除但可停用/启用。
+	initial := svc.ListBookSources()
+	if len(initial) != 3 {
+		t.Fatalf("初始应包含 3 个内置渠道: %+v", initial)
+	}
+	if err := svc.DeleteBookSource("biquge5"); err == nil {
+		t.Fatal("内置书源不应允许物理删除")
+	}
+	if err := svc.SetBookSourceEnabled("biquge5", false); err != nil {
+		t.Fatalf("停用内置书源失败: %v", err)
+	}
+	if err := svc.SetBookSourceEnabled("biquge5", true); err != nil {
+		t.Fatalf("重新启用内置书源失败: %v", err)
+	}
+
+	// 导入与内置 ID 冲突或域名重叠的规则应拒绝。
+	conflictIDFile := filepath.Join(t.TempDir(), "biquge5.json")
+	if err := os.WriteFile(conflictIDFile, []byte(`{"id":"biquge5","name":"冲突","base":"https://other.example","bookPath":"/b/[0-9]+","title":"h1","entries":"li","chapterLink":"a","body":"article"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.importBookSourceFile(conflictIDFile); err == nil {
+		t.Fatal("与内置 ID 冲突的书源应被拒绝")
+	}
+	conflictHostFile := filepath.Join(t.TempDir(), "overlap.json")
+	if err := os.WriteFile(conflictHostFile, []byte(`{"id":"custom-overlap","name":"域名重叠","base":"https://www.biquge5.com","bookPath":"/b/[0-9]+","title":"h1","entries":"li","chapterLink":"a","body":"article"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.importBookSourceFile(conflictHostFile); err == nil {
+		t.Fatal("与内置书源域名重叠的规则应被拒绝")
 	}
 
 	// 导入非法规则应拒绝且不落盘。
@@ -204,7 +236,7 @@ func TestDesktopBookSourceManageImportToggleDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("导入有效书源失败: %v", err)
 	}
-	if info.ID != "open-demo" || !info.Enabled || !info.Searchable {
+	if info.ID != "open-demo" || info.Builtin || !info.Enabled || !info.Searchable {
 		t.Fatalf("导入摘要异常: %+v", info)
 	}
 	if !svc.MatchBookSource("https://demo.example/books/1") {
@@ -222,9 +254,14 @@ func TestDesktopBookSourceManageImportToggleDelete(t *testing.T) {
 	if svc.MatchBookSource("https://demo.example/books/1") {
 		t.Fatal("停用后不应再匹配链接")
 	}
-	list := svc.ListBookSources()
-	if len(list) != 1 || list[0].Enabled {
-		t.Fatalf("停用后列表状态异常: %+v", list)
+	foundCustomOff := false
+	for _, item := range svc.ListBookSources() {
+		if item.ID == "open-demo" && !item.Enabled {
+			foundCustomOff = true
+		}
+	}
+	if !foundCustomOff {
+		t.Fatalf("停用后列表状态异常: %+v", svc.ListBookSources())
 	}
 
 	// 重新启用后恢复匹配。
@@ -235,12 +272,12 @@ func TestDesktopBookSourceManageImportToggleDelete(t *testing.T) {
 		t.Fatal("重新启用后应恢复匹配")
 	}
 
-	// 删除书源后文件被清除且不再匹配。
+	// 删除自定义书源后文件被清除且不再匹配，同时保留 3 个内置渠道。
 	if err := svc.DeleteBookSource("open-demo"); err != nil {
 		t.Fatalf("删除书源失败: %v", err)
 	}
-	if len(svc.ListBookSources()) != 0 || svc.MatchBookSource("https://demo.example/books/1") {
-		t.Fatal("删除后书源未清除")
+	if len(svc.ListBookSources()) != 3 || svc.MatchBookSource("https://demo.example/books/1") {
+		t.Fatal("删除后自定义书源未清除或影响了内置书源")
 	}
 }
 

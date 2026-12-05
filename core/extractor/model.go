@@ -205,6 +205,9 @@ type BookTextSource struct {
 	SourceID        string `json:"sourceId"`
 	SourceName      string `json:"sourceName"`
 	SourceURL       string `json:"sourceUrl"`
+	Title           string `json:"title,omitempty"`
+	Author          string `json:"author,omitempty"`
+	ChapterCount    int    `json:"chapterCount,omitempty"`
 	Edition         string `json:"edition,omitempty"`
 	Revision        string `json:"revision"`
 	Active          bool   `json:"active"`

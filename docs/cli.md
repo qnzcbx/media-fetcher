@@ -65,7 +65,7 @@ go run ./cmd/media-fetcher-cli download -chapters 1-3 -format epub -output ".\do
 
 ## 本地文学书源
 
-把已核对保存权限的网站配置成一个本地 JSON 文件。桌面端可在「设置 → 本地文学书源」直接导入、启用/停用、删除或打开配置目录（位于 Windows 的 `%APPDATA%\media-fetcher\book-sources`，导入后立即生效，无需重启），再在首页粘贴作品的完整 HTTPS 链接。重叠规则须先明确选定一份。命令行直接用 `-source` 指定同一格式的文件。
+把已核对保存权限的网站配置成一个本地 JSON 文件。桌面端默认内置了可直接使用的文学搜索渠道（用于按需查找备选来源），可在「设置 → 文学书源」中查看、停用/启用内置来源，或导入、停用、删除自定义 JSON 书源与打开配置目录（位于 Windows 的 `%APPDATA%\media-fetcher\book-sources`，导入后立即生效，无需重启）。重叠规则须先明确选定一份。命令行直接用 `-source` 指定自定义 JSON 文件。
 
 ```json
 {

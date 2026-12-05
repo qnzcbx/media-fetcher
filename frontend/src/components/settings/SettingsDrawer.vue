@@ -167,7 +167,7 @@ const emit = defineEmits<{
       <div class="settings-divider"></div>
 
       <section class="settings-section">
-        <h3>本地文学书源</h3>
+        <h3>文学书源</h3>
         <BookSourceSettings v-if="open" />
       </section>
 

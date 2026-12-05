@@ -90,6 +90,9 @@ export interface BookTextSource {
   sourceId: string;
   sourceName: string;
   sourceUrl: string;
+  title?: string;
+  author?: string;
+  chapterCount?: number;
   edition?: string;
   revision: string;
   active: boolean;
@@ -425,9 +428,11 @@ export interface SourceInfo {
   name: string;
   edition?: string;
   base: string;
+  builtin: boolean;
+  directMatch: boolean;
   enabled: boolean;
   searchable: boolean;
-  filename: string;
+  filename?: string;
   revision: string;
 }
 
@@ -535,7 +540,7 @@ export const DesktopService = {
   resumeDownload: bind<[string], void>("DesktopService.ResumeDownload", (taskID: string) => [taskID]),
   retryDownload: bind<[string], void>("DesktopService.RetryDownload", (taskID: string) => [taskID]),
   selectDownloadDirectory: bind<[string], string>("DesktopService.SelectDownloadDirectory", (current: string) => [current]),
-  /** SetBookSourceEnabled 启用或停用已导入的本地书源，停用后不参与链接匹配、搜索或下载。 */
+  /** SetBookSourceEnabled 启用或停用内置或自定义书源，停用后不参与链接匹配、搜索或下载。 */
   setBookSourceEnabled: bind<[string, boolean], void>("DesktopService.SetBookSourceEnabled", (sourceID: string, enabled: boolean) => [sourceID, enabled]),
   setDownloadSettings: bind<[DownloadSettings], void>("DesktopService.SetDownloadSettings", (v: DownloadSettings) => [v]),
   /** SetViewContext 同步前端当前所在视图与抽屉状态，用于判断用户是否正停留在下载页。 */

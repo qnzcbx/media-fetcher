@@ -261,7 +261,10 @@ function download() {
               </span>
               <span class="source-card__meta">
                 <span>{{ source.sourceName }}</span>
+                <span v-if="source.kind === 'alternative' && source.title">· 《{{ source.title }}》</span>
+                <span v-if="source.kind === 'alternative' && source.author">· {{ source.author }}</span>
                 <span v-if="source.edition">· {{ source.edition }}</span>
+                <span v-if="source.chapterCount">· {{ source.chapterCount }} 章</span>
                 <span v-if="source.matchNote">· {{ source.matchNote }}</span>
               </span>
             </span>

@@ -36,7 +36,7 @@ func (s *DesktopService) reloadBookSourcesLocked() error {
 	if err != nil {
 		return err
 	}
-	loaded, loadErr := mediacore.LoadBookSourcesWithOptions(dir, booksource.Options{
+	loaded, loadErr := mediacore.LoadDefaultBookSources(dir, booksource.Options{
 		AllowTunFakeIPFunc: s.allowBookSourceTun,
 	})
 	s.bookSources = loaded
@@ -105,8 +105,16 @@ func (s *DesktopService) importBookSourceFile(srcPath string) (mediacore.SourceI
 
 	s.bookSourcesMu.Lock()
 	defer s.bookSourcesMu.Unlock()
-	if s.bookSources != nil && s.bookSources.Filename(parsed.ID()) != "" {
-		return mediacore.SourceInfo{}, errors.New("已存在相同 ID 的本地书源，请先删除旧配置后再导入")
+	if s.bookSources != nil {
+		if s.bookSources.IsBuiltin(parsed.ID()) {
+			return mediacore.SourceInfo{}, errors.New("书源 ID 与内置来源冲突，请修改 ID 后再导入")
+		}
+		if s.bookSources.HasID(parsed.ID()) {
+			return mediacore.SourceInfo{}, errors.New("已存在相同 ID 的书源，请先删除旧配置后再导入")
+		}
+		if conflict, exists := s.bookSources.FindByHost(parsed.BaseURL()); exists {
+			return mediacore.SourceInfo{}, errors.New("已存在相同域名的书源「" + conflict.Name() + "」，避免域名重叠冲突")
+		}
 	}
 
 	dest := filepath.Join(dir, parsed.ID()+".json")
@@ -128,18 +136,20 @@ func (s *DesktopService) importBookSourceFile(srcPath string) (mediacore.SourceI
 	}
 	_ = s.reloadBookSourcesLocked()
 	return mediacore.SourceInfo{
-		ID:         parsed.ID(),
-		Name:       parsed.Name(),
-		Edition:    parsed.Edition(),
-		Base:       parsed.BaseURL(),
-		Enabled:    true,
-		Searchable: parsed.HasSearch(),
-		Filename:   filepath.Base(dest),
-		Revision:   parsed.Revision(),
+		ID:          parsed.ID(),
+		Name:        parsed.Name(),
+		Edition:     parsed.Edition(),
+		Base:        parsed.BaseURL(),
+		Builtin:     false,
+		DirectMatch: true,
+		Enabled:     true,
+		Searchable:  parsed.HasSearch(),
+		Filename:    filepath.Base(dest),
+		Revision:    parsed.Revision(),
 	}, nil
 }
 
-// SetBookSourceEnabled 启用或停用已导入的本地书源，停用后不参与链接匹配、搜索或下载。
+// SetBookSourceEnabled 启用或停用内置或自定义书源，停用后不参与链接匹配、搜索或下载。
 func (s *DesktopService) SetBookSourceEnabled(sourceID string, enabled bool) error {
 	dir, err := s.bookSourcesDirectory()
 	if err != nil {
@@ -147,8 +157,8 @@ func (s *DesktopService) SetBookSourceEnabled(sourceID string, enabled bool) err
 	}
 	s.bookSourcesMu.Lock()
 	defer s.bookSourcesMu.Unlock()
-	if s.bookSources == nil || s.bookSources.Filename(sourceID) == "" {
-		return errors.New("未找到指定的本地书源")
+	if s.bookSources == nil || !s.bookSources.HasID(sourceID) {
+		return errors.New("未找到指定的文学书源")
 	}
 	var disabled []string
 	for _, item := range s.bookSources.ListAll() {
@@ -182,8 +192,11 @@ func (s *DesktopService) DeleteBookSource(sourceID string) error {
 	}
 	s.bookSourcesMu.Lock()
 	defer s.bookSourcesMu.Unlock()
-	if s.bookSources == nil {
+	if s.bookSources == nil || !s.bookSources.HasID(sourceID) {
 		return errors.New("未找到指定的本地书源")
+	}
+	if s.bookSources.IsBuiltin(sourceID) {
+		return errors.New("内置文学书源不支持删除，可在列表中停用")
 	}
 	name := s.bookSources.Filename(sourceID)
 	if name == "" || !filepath.IsLocal(name) || filepath.Base(name) != name || strings.HasPrefix(name, ".") {

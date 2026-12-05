@@ -250,6 +250,17 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     try {
       const switched = await DesktopService.switchBookSource(originURL, targetSourceID, targetURL);
       if (snapshot !== original) return;
+      if (switched.bookSource) {
+        const refreshed = (switched.bookSource.sources ?? []).filter((item) => item.kind === "alternative");
+        if (refreshed.length > 0 && discoveredAlternatives.value.length > 0) {
+          discoveredAlternatives.value = discoveredAlternatives.value.map((prev) => {
+            const match = refreshed.find(
+              (cur) => cur.sourceId === prev.sourceId && cur.sourceUrl === prev.sourceUrl,
+            );
+            return match ? { ...prev, ...match } : prev;
+          });
+        }
+      }
       const merged =
         switched.bookSource && discoveredAlternatives.value.length > 0
           ? { ...switched, bookSource: mergeBookSources(switched.bookSource, discoveredAlternatives.value) }

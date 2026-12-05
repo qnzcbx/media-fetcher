@@ -84,3 +84,28 @@ MFetch 共享作品身份、题名、作者、来源、简介、语言、封面�
   - 默认 TUN Fake IP 保护实网复核：未显式传入 `-allow-tun-fakeip` 时明确拦截，不放宽任何 SSRF/本地/私网保护；番茄小说单元测试回归通过。
 - **本地可控夹具验证**：新增 `core/booksource/structured_test.go`、`core/media/book_source_test.go` 与 `internal/desktop/book_source_test.go`，覆盖 Hash 路由 SPA + 独立 JSON API、`<script>` 与 `window.__STATE__` 内嵌 JSON、目录/正文分页、路径穿越拒绝、嵌套深度上限、搜索取消、单源失败隔离、同名异作者与缺作者分类、规则变更拒绝、来源缓存隔离、导入/停用/删除热重载。
 - **工程检查与产物对比**：`gofmt`、全量 `go test -count=1 ./...`、`go vet ./core/... ./pkg/... ./cmd/...`、`CGO_ENABLED=0 go build ./...`、前端 9 项契约测试、`mygo generate`、`vue-tsc` + Vite 构建、Playwright 明暗主题交互与截图验收、Windows amd64 `pnpm run mygo:build` 全部通过。未新增任何 Go 或前端运行时依赖；`build/windows-amd64/MFetch.exe` 从 `18,383,360` 字节增至 `18,500,096` 字节（约 `+114 KiB`）。
+
+## 04.1.N.3 内置文学搜索渠道与备选来源实用化 · 2026-12-05
+
+- **参考项目专项研究（`go-novel-dl · fa5f1774`，AGPL-3.0，独立实现、未复制源码）**：
+  - 核查 `internal/site/{registry,biquge345,biquge_common,fsshu}.go` 及三个渠道的实网页面结构：
+    - `biquge5`（`https://www.biquge5.com`）与 `fsshu`（`https://www.fsshu.com`，带 `/biquge/` 前缀）：共享同构模板——`GET /search.php?q=...` 返回 `<dl>` 卡片（书名含 `[分类]` 前缀，作者位于 `<dd class="book_other">` 文本前缀）、书页元数据位于 `<meta property="og:novel:*">`、目录按 `index_2..N.html` 分页（注意 `<script>` 中含 `index_99999.html` 占位符，必须仅解析 `<a class="page-link">`）、正文按 `{cid}_2..k.html` 分页并包裹于 `<article>`；
+    - `biquge345`（`https://www.xbiquge345.com`）：使用 `POST /s.php` 表单搜索（附带会话 Cookie 软限流，连续搜索可能进入约 17–35 秒冷却返回空列表）、单页全量目录（`ul.info a`）与 `#txt` 正文（含固定分页提示、站点域名广告与重复章节标题行）。
+  - **规则 vs 原生 Go 边界**：由于 `POST` 表单、独立匿名会话 CookieJar、`og:*` 元数据、分类前缀剥离、多页数字目录分页（需规避脚本里的 `index_99999.html`）与多页正文拼接/去噪超出受控静态 JSON 规则的合理范围，本轮不盲目扩张规则引擎，而是独立编写精简 Go 原生内置提供方，并与自定义 JSON 书源共用统一的 `BookProvider`、`BookSources`、`DiscoverBookSources`、`SwitchBookSource`、缓存隔离与归档流水线。
+- **开箱即用内置搜索渠道与冲突防护**：
+  - 随应用内置 `biquge5`、`fsshu`、`biquge345` 三个后台搜索渠道（`Builtin=true`，`DirectMatch=false`，不抢占首页直链入口，不增加首页平台图标，无需向 AppData 拷贝文件）；
+  - 全新空配置目录启动即默认启用；支持在「设置 → 文学书源」中区分「内置来源 / 自定义来源」、停用/启用任意内置渠道（`.state.json` 持久化），且明确禁止物理删除内置来源；
+  - 导入自定义 JSON 书源时，若与内置/既有书源 ID 冲突或域名重叠，明确报错拒绝，绝不静默覆盖；
+  - 全部内置渠道复用 `httpguard` 同域 HTTPS 守卫、`downloader.Do` 公共预算/限速与默认关闭的 TUN Fake IP 策略，零凭证泄露。
+- **真实候选匹配与排序改进**：
+  - 在 `ClassifyWorkMatch` 中增加分类前缀剥离、续集/衍生/SEO 拼接标题识别（如《凡人修仙传仙界篇》《我不是戏神陈伶赵乙》降级为 `insufficient` 提醒核对；异作者衍生/同人如《十日终焉我成魔》《凡人修仙传之鸿蒙道种》直接过滤；纯同名异作者保留并显式标为 `mismatch`）；单源已命中 `high` 匹配时对该来源额外 `insufficient` 条目做温和收敛（最多保留 1 条），避免 SEO 拼接变体刷屏。
+  - 备选卡片保留固定文案「原始平台 / 来自作品原始发布平台」与「备选来源 / 来自网络数据，请自行甄别」，补充展示候选书名、作者与加载目录后的真实章节数。
+- **实网开箱即用与归档验证**：
+  - **全新空目录开箱即用**：不导入任何 JSON，自动加载 3 个内置渠道并实网解析番茄《我不是戏神》（1,928 章）→ 按需发现 3 个渠道正作（`high` 置顶）→ 切源重读 `biquge345` 1,926 章完整目录；
+  - **真实候选匹配**：《十日终焉》（过滤《十日终焉我成魔》，命中 `biquge5`/`fsshu` 正作）与《凡人修仙传》（命中正作 `high`，续集《凡人修仙传仙界篇》标 `insufficient`，过滤异作者衍生）均符合预期；
+  - **真实公有领域归档**：通过内置渠道 `biquge5` 搜索发现公有领域《西游记》（吴承恩，`/1_1303/`，自动过滤 10+ 衍生同人）→ 切源读取分页目录（101 章正序）→ 归档第 1–2 回生成 `西游记（选集）.epub`（`30,165 B`），通过 **EPUBCheck 5.3.0**（`0 fatals / 0 errors / 0 warnings / 0 infos`）与 MFetch 本地阅读器（`core/ebook.Open`）校验。
+- **工程检查与产物对比**：`gofmt`、全量 `go test -count=1 ./...`、`go vet ./core/... ./pkg/... ./cmd/...`、`CGO_ENABLED=0 go build ./...`、前端 9 项契约测试、`mygo generate`、`vue-tsc` + Vite 构建、Playwright 明暗主题交互与截图验收、Windows amd64 `pnpm run mygo:build` 全部通过。未新增任何 Go 或前端运行时依赖；`build/windows-amd64/MFetch.exe` 从 `18,500,096` 字节增至 `18,599,936` 字节（约 `+97.5 KiB`）。
+- **已知访问与边界限制**：
+  - `biquge345` 的 `/s.php` 存在会话级软限流冷却（短时间连续检索可能返回空结果，其他渠道不受影响）；
+  - 本机使用 TUN 虚拟网卡（Fake IP `198.18.0.0/15`）时，需在设置中显式开启「本地书源兼容 TUN 网卡」或配置代理；
+  - 本轮不收录付费/登录站，不对未确认授权的作品执行正文全本抓取。

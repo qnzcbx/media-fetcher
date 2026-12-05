@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { FolderOpen, Plus, Trash2 } from "@lucide/vue";
 import { DesktopService, type SourceInfo } from "../../mygo";
 
@@ -9,13 +9,16 @@ const busy = ref(false);
 const message = ref("");
 const failed = ref(false);
 
+const builtinSources = computed(() => sources.value.filter((item) => item.builtin));
+const customSources = computed(() => sources.value.filter((item) => !item.builtin));
+
 async function refresh() {
   loading.value = true;
   try {
     sources.value = (await DesktopService.listBookSources()) ?? [];
   } catch {
     failed.value = true;
-    message.value = "无法读取本地书源列表";
+    message.value = "无法读取文学书源列表";
   } finally {
     loading.value = false;
   }
@@ -61,7 +64,7 @@ async function handleToggle(item: SourceInfo) {
 }
 
 async function handleDelete(item: SourceInfo) {
-  if (busy.value) return;
+  if (busy.value || item.builtin) return;
   busy.value = true;
   message.value = "";
   failed.value = false;
@@ -99,60 +102,102 @@ function hostOf(raw: string) {
 
 <template>
   <div class="book-source-settings">
-    <div class="bs-actions">
-      <button type="button" class="bs-btn bs-btn--primary" :disabled="busy" @click="handleImport">
-        <Plus :size="14" />
-        <span>导入书源 JSON</span>
-      </button>
-      <button type="button" class="bs-btn" :disabled="busy" @click="handleOpenDir">
-        <FolderOpen :size="14" />
-        <span>打开目录</span>
-      </button>
+    <div v-if="builtinSources.length > 0" class="bs-group">
+      <div class="bs-group__header">
+        <span class="bs-group__label">内置来源</span>
+        <small>随应用默认启用，仅用于按需查找备选来源</small>
+      </div>
+      <ul class="bs-list">
+        <li v-for="item in builtinSources" :key="item.id" class="bs-item" :class="{ 'bs-item--off': !item.enabled }">
+          <div class="bs-item__info">
+            <div class="bs-item__title">
+              <strong>{{ item.name }}</strong>
+              <span class="bs-tag bs-tag--builtin">内置</span>
+              <span v-if="item.searchable" class="bs-tag">可搜索</span>
+              <span v-if="!item.enabled" class="bs-tag bs-tag--muted">已停用</span>
+            </div>
+            <div class="bs-item__meta">
+              <span>{{ hostOf(item.base) }}</span>
+              <span v-if="item.edition">· {{ item.edition }}</span>
+            </div>
+          </div>
+          <div class="bs-item__controls">
+            <button
+              type="button"
+              role="switch"
+              class="bs-switch"
+              :class="{ 'bs-switch--on': item.enabled }"
+              :aria-checked="item.enabled"
+              :aria-label="`切换内置书源 ${item.name}`"
+              :disabled="busy"
+              @click="handleToggle(item)"
+            >
+              <span class="bs-switch__thumb"></span>
+            </button>
+          </div>
+        </li>
+      </ul>
     </div>
 
-    <p v-if="!loading && sources.length === 0" class="bs-empty">
-      暂未导入本地书源。支持导入受控 JSON 规则用于解析公开站点与按需查找备选来源。
-    </p>
+    <div class="bs-group">
+      <div class="bs-group__header">
+        <span class="bs-group__label">自定义来源</span>
+      </div>
+      <div class="bs-actions">
+        <button type="button" class="bs-btn bs-btn--primary" :disabled="busy" @click="handleImport">
+          <Plus :size="14" />
+          <span>导入书源 JSON</span>
+        </button>
+        <button type="button" class="bs-btn" :disabled="busy" @click="handleOpenDir">
+          <FolderOpen :size="14" />
+          <span>打开目录</span>
+        </button>
+      </div>
 
-    <ul v-else class="bs-list">
-      <li v-for="item in sources" :key="item.id" class="bs-item" :class="{ 'bs-item--off': !item.enabled }">
-        <div class="bs-item__info">
-          <div class="bs-item__title">
-            <strong>{{ item.name }}</strong>
-            <span v-if="item.searchable" class="bs-tag">可搜索</span>
-            <span v-if="!item.enabled" class="bs-tag bs-tag--muted">已停用</span>
+      <p v-if="!loading && customSources.length === 0" class="bs-empty">
+        暂未导入自定义 JSON 书源；普通使用无需导入，可直接通过内置来源按需查找备选。
+      </p>
+
+      <ul v-else class="bs-list">
+        <li v-for="item in customSources" :key="item.id" class="bs-item" :class="{ 'bs-item--off': !item.enabled }">
+          <div class="bs-item__info">
+            <div class="bs-item__title">
+              <strong>{{ item.name }}</strong>
+              <span v-if="item.searchable" class="bs-tag">可搜索</span>
+              <span v-if="!item.enabled" class="bs-tag bs-tag--muted">已停用</span>
+            </div>
+            <div class="bs-item__meta">
+              <span>{{ hostOf(item.base) }}</span>
+              <span v-if="item.edition">· {{ item.edition }}</span>
+            </div>
           </div>
-          <div class="bs-item__meta">
-            <span>{{ hostOf(item.base) }}</span>
-            <span v-if="item.edition">· {{ item.edition }}</span>
+          <div class="bs-item__controls">
+            <button
+              type="button"
+              role="switch"
+              class="bs-switch"
+              :class="{ 'bs-switch--on': item.enabled }"
+              :aria-checked="item.enabled"
+              :aria-label="`切换书源 ${item.name}`"
+              :disabled="busy"
+              @click="handleToggle(item)"
+            >
+              <span class="bs-switch__thumb"></span>
+            </button>
+            <button
+              type="button"
+              class="bs-delete"
+              :aria-label="`删除书源 ${item.name}`"
+              title="删除书源"
+              :disabled="busy"
+              @click="handleDelete(item)"
+            >
+              <Trash2 :size="14" />
+            </button>
           </div>
-        </div>
-        <div class="bs-item__controls">
-          <button
-            type="button"
-            role="switch"
-            class="bs-switch"
-            :class="{ 'bs-switch--on': item.enabled }"
-            :aria-checked="item.enabled"
-            :aria-label="`切换书源 ${item.name}`"
-            :disabled="busy"
-            @click="handleToggle(item)"
-          >
-            <span class="bs-switch__thumb"></span>
-          </button>
-          <button
-            type="button"
-            class="bs-delete"
-            :aria-label="`删除书源 ${item.name}`"
-            title="删除书源"
-            :disabled="busy"
-            @click="handleDelete(item)"
-          >
-            <Trash2 :size="14" />
-          </button>
-        </div>
-      </li>
-    </ul>
+        </li>
+      </ul>
+    </div>
 
     <p v-if="message" class="bs-message" :class="{ 'bs-message--error': failed }" :role="failed ? 'alert' : 'status'">
       {{ message }}
@@ -163,8 +208,28 @@ function hostOf(raw: string) {
 <style scoped>
 .book-source-settings {
   display: grid;
-  gap: 10px;
+  gap: 14px;
   font-size: 13px;
+}
+.bs-group {
+  display: grid;
+  gap: 8px;
+}
+.bs-group__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.bs-group__label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-main);
+}
+.bs-group__header small {
+  font-size: 11.5px;
+  color: var(--text-sub);
 }
 .bs-actions {
   display: flex;
@@ -230,7 +295,7 @@ function hostOf(raw: string) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 .bs-item__title strong {
   font-size: 13px;
@@ -252,6 +317,10 @@ function hostOf(raw: string) {
   color: var(--primary);
   font-size: 10.5px;
   line-height: 1.55;
+}
+.bs-tag--builtin {
+  background: var(--hover-bg);
+  color: var(--text-main);
 }
 .bs-tag--muted {
   background: var(--hover-bg);

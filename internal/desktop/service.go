@@ -133,7 +133,7 @@ func NewDesktopService() (*DesktopService, error) {
 		credService:    credService,
 		registry:       reg,
 	}
-	sources, sourceErr := mediacore.LoadBookSourcesWithOptions(
+	sources, sourceErr := mediacore.LoadDefaultBookSources(
 		sourcesDir,
 		booksource.Options{AllowTunFakeIPFunc: service.allowBookSourceTun},
 	)
