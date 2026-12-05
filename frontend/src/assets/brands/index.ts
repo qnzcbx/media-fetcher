@@ -39,6 +39,15 @@ export const brands = {
       { tag: "path", attrs: { d: "M24 14.5c0-4 2.2-6.8 5.2-8.2M24 14.5c-3.4-.5-6.6-2.4-8.4-5.2M24 14.5c3.2-.5 6.3-2 8.2-4.6" } },
     ],
   },
+  jjwxc: {
+    name: "晋江文学城", viewBox: "0 0 48 48", color: "#0b8b55",
+    source: "Media Fetcher original geometric glyph",
+    license: "MIT", style: "outline", defaultStrokeWidth: 2.8,
+    shapes: [
+      { tag: "path", attrs: { d: "M24 14.5C20.5 11.4 14.8 10.6 9 11.8v23.6c5.8-1.2 11.5-.3 15 2.8m0-23.7c3.5-3.1 9.2-3.9 15-2.7v23.6c-5.8-1.2-11.5-.3-15 2.8m0-23.7v23.7" } },
+      { tag: "path", attrs: { d: "M30.5 12v9.5l3-2.2 3 2.2v-9" } },
+    ],
+  },
   twitter: {
     name: "X", viewBox: "-2.5 -2.5 29 29", color: "var(--text-main)",
     source: "https://simpleicons.org/?q=x", license: "CC0-1.0", style: "solid",

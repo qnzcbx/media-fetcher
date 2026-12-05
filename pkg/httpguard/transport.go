@@ -68,6 +68,7 @@ func NewTransport(trustedFakeIPHost func(string) bool) *http.Transport {
 	// TLS 仍然使用原始主机名校验证书。
 	t.Proxy = nil
 	t.DisableCompression = true
+	t.MaxIdleConnsPerHost = 8
 	t.ResponseHeaderTimeout = 15 * time.Second
 	// Windows TUN 实测中 HTTP/2 请求会等待响应头超时，采用 HTTP/1.1。
 	t.Protocols = new(http.Protocols)

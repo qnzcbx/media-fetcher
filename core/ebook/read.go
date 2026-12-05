@@ -438,7 +438,29 @@ func (b *Book) readNCX(name string) {
 	visit(ncx.Points, 1)
 }
 
-func validImageSize(config image.Config) bool {
+// ValidImageConfig 校验图片宽高及总像素数是否在电子书安全边界内。
+func ValidImageConfig(config image.Config) bool {
 	return config.Width > 0 && config.Height > 0 && config.Width <= MaxImageDimension &&
 		config.Height <= MaxImageDimension && config.Height <= MaxImagePixels/config.Width
+}
+
+// ValidImageBytes 校验图片字节是否满足电子书体积、MIME、宽高与总像素上限。
+func ValidImageBytes(data []byte, mimeType string) bool {
+	if len(data) == 0 || len(data) > MaxImageBytes {
+		return false
+	}
+	switch mimeType {
+	case "image/jpeg", "image/png", "image/gif":
+	default:
+		return false
+	}
+	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || mimeType != "image/"+kind || !ValidImageConfig(cfg) {
+		return false
+	}
+	return true
+}
+
+func validImageSize(config image.Config) bool {
+	return ValidImageConfig(config)
 }

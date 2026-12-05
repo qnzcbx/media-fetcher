@@ -16,6 +16,7 @@ import (
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/fanqie"
 	"media-fetcher/core/extractor/instagram"
+	"media-fetcher/core/extractor/jjwxc"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/tiktok"
 	"media-fetcher/core/extractor/twitter"
@@ -32,6 +33,7 @@ func NewRegistry(credService *auth.CredentialService) *extractor.Registry {
 	reg.Register(tiktok.New())
 	reg.Register(lofter.New(credService))
 	reg.Register(fanqie.New())
+	reg.Register(jjwxc.New())
 	return reg
 }
 
@@ -67,6 +69,9 @@ func CleanSource(raw string) string {
 		return cleaned
 	}
 	if cleaned := fanqie.CleanSource(raw); cleaned != "" {
+		return cleaned
+	}
+	if cleaned := jjwxc.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}
 	if cleaned := twitter.CleanSource(raw); cleaned != "" {

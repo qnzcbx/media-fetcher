@@ -125,8 +125,10 @@ func CheckpointChapter(ctx context.Context, dir, key string, chapter Chapter, im
 		return err
 	}
 	defer os.Remove(f.Name())
+	// 章节检查点通过临时文件写满后原子替换发布，恢复时强制校验 SHA-256 摘要；
+	// 不对每个纯文本检查点逐章调用 f.Sync()，避免千章归档在 NTFS 上触发数千次刷盘阻塞。
 	_, err = f.Write(raw)
-	if err == nil {
+	if err == nil && len(images) > 0 {
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {

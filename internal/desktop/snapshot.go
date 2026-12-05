@@ -27,6 +27,7 @@ type extractSnapshot struct {
 	siteID        string
 	canonicalURL  string
 	accountID     string
+	originCover   string
 	media         *extractor.MediaInfo
 	expiresAt     time.Time
 	tiktokPreview *tiktok.DownloadBatch
@@ -174,10 +175,15 @@ func (s *DesktopService) saveExtractSnapshotForGeneration(generation uint64, raw
 		if canonical == "" {
 			canonical = rawURL
 		}
+		originCover := ""
+		if media.BookSource.ActiveSourceKind != "alternative" {
+			originCover = media.BookSource.CoverPreview
+		}
 		s.snapshot = &extractSnapshot{
 			siteID:       strings.ToLower(media.SiteID),
 			canonicalURL: canonical,
 			accountID:    accountID,
+			originCover:  originCover,
 			media:        media,
 			expiresAt:    s.now().Add(10 * time.Minute),
 		}

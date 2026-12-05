@@ -12,6 +12,7 @@ import (
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/fanqie"
 	"media-fetcher/core/extractor/instagram"
+	"media-fetcher/core/extractor/jjwxc"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/pkg/httpguard"
@@ -31,6 +32,8 @@ func previewHost(site, host string) bool {
 		return host == "pbs.twimg.com"
 	case fanqie.SiteID:
 		return fanqie.CoverHost(host)
+	case jjwxc.SiteID:
+		return jjwxc.CoverHost(host)
 	}
 	return false
 }
@@ -47,6 +50,8 @@ func PreviewURL(site, raw string) string {
 		return lofter.ImageURL(raw)
 	case fanqie.SiteID:
 		return fanqie.NormalizeCover(raw)
+	case jjwxc.SiteID:
+		return jjwxc.NormalizeCover(raw)
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" ||

@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -77,7 +78,9 @@ type builtinHTTP struct {
 	mu            sync.Mutex
 	cooldownUntil time.Time
 	lastStart     time.Time
+	baseSpacing   time.Duration
 	minSpacing    time.Duration
+	consecutiveOK int
 }
 
 func newBuiltinHTTP(rawBase string, opts booksource.Options, useCookieJar bool, maxInFlight int) *builtinHTTP {
@@ -101,15 +104,16 @@ func newBuiltinHTTP(rawBase string, opts booksource.Options, useCookieJar bool, 
 		proxyBase := httpguard.NewProxyBaseTransport()
 		transport = httpguard.WithProxy(direct, proxyBase)
 	}
-	minSpacing := 80 * time.Millisecond
+	baseSpacing := 35 * time.Millisecond
 	if opts.Transport != nil {
 		// 离线可控测试夹具注入自定义 Transport 时无需人为等待节流间隔。
-		minSpacing = 0
+		baseSpacing = 0
 	}
 	h := &builtinHTTP{
-		base:       base,
-		gate:       make(chan struct{}, maxInFlight),
-		minSpacing: minSpacing,
+		base:        base,
+		gate:        make(chan struct{}, maxInFlight),
+		baseSpacing: baseSpacing,
+		minSpacing:  baseSpacing,
 	}
 	var jar http.CookieJar
 	if useCookieJar {
@@ -173,39 +177,87 @@ func parseRetryAfterHeader(raw string, fallback time.Duration) time.Duration {
 	return fallback
 }
 
-func (h *builtinHTTP) waitSlot(ctx context.Context) error {
+// acquireSlot 先在门控外等待限频冷却，进入门控后复核冷却期与起跑间隔，避免并发请求穿透 Retry-After。
+func (h *builtinHTTP) acquireSlot(ctx context.Context) (func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := h.waitCooldown(ctx); err != nil {
+			return nil, err
+		}
+		select {
+		case h.gate <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if err := ctx.Err(); err != nil {
+			<-h.gate
+			return nil, err
+		}
+
+		now := time.Now()
+		h.mu.Lock()
+		if h.cooldownUntil.After(now) {
+			// 等待门控期间其他请求触发了限频冷却，立即让出门控重新等待冷却。
+			h.mu.Unlock()
+			<-h.gate
+			continue
+		}
+		wait := time.Duration(0)
+		if h.minSpacing > 0 {
+			nextAllowed := h.lastStart.Add(h.minSpacing)
+			if nextAllowed.After(now) {
+				wait = nextAllowed.Sub(now)
+				h.lastStart = nextAllowed
+			} else {
+				h.lastStart = now
+			}
+		} else {
+			h.lastStart = now
+		}
+		h.mu.Unlock()
+
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				<-h.gate
+				return nil, ctx.Err()
+			}
+			// 间隔等待后再核对一次是否进入冷却期。
+			h.mu.Lock()
+			inCooldown := h.cooldownUntil.After(time.Now())
+			h.mu.Unlock()
+			if inCooldown {
+				<-h.gate
+				continue
+			}
+		}
+		return func() { <-h.gate }, nil
+	}
+}
+
+func (h *builtinHTTP) waitCooldown(ctx context.Context) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		now := time.Now()
 		h.mu.Lock()
-		wait := time.Duration(0)
-		if h.cooldownUntil.After(now) {
-			wait = h.cooldownUntil.Sub(now)
-			if wait > builtinMaxWaitDelay {
-				h.mu.Unlock()
-				return &RateLimitError{
-					StatusCode: http.StatusTooManyRequests,
-					RetryAfter: wait,
-					Message:    fmt.Sprintf("来源限频冷却中（需等待约 %d 秒）", int(wait.Seconds())+1),
-				}
-			}
-		} else if h.minSpacing > 0 {
-			nextAllowed := h.lastStart.Add(h.minSpacing)
-			if nextAllowed.After(now) {
-				wait = nextAllowed.Sub(now)
-			} else {
-				h.lastStart = now
-			}
-		}
-		if wait == 0 {
-			h.lastStart = now
-			h.mu.Unlock()
+		wait := time.Until(h.cooldownUntil)
+		h.mu.Unlock()
+		if wait <= 0 {
 			return nil
 		}
-		h.mu.Unlock()
-
+		if wait > builtinMaxWaitDelay {
+			return &RateLimitError{
+				StatusCode: http.StatusTooManyRequests,
+				RetryAfter: wait,
+				Message:    fmt.Sprintf("来源限频冷却中（需等待约 %d 秒）", int(wait.Seconds())+1),
+			}
+		}
 		timer := time.NewTimer(wait)
 		select {
 		case <-timer.C:
@@ -225,6 +277,26 @@ func (h *builtinHTTP) recordCooldown(d time.Duration) {
 	if until.After(h.cooldownUntil) {
 		h.cooldownUntil = until
 	}
+	h.consecutiveOK = 0
+	if h.baseSpacing > 0 {
+		next := max(h.minSpacing*2, 150*time.Millisecond)
+		if next > 600*time.Millisecond {
+			next = 600 * time.Millisecond
+		}
+		h.minSpacing = next
+	}
+	h.mu.Unlock()
+}
+
+func (h *builtinHTTP) recordSuccess() {
+	h.mu.Lock()
+	if h.baseSpacing > 0 && h.minSpacing > h.baseSpacing {
+		h.consecutiveOK++
+		if h.consecutiveOK >= 12 {
+			h.consecutiveOK = 0
+			h.minSpacing = max(h.baseSpacing, h.minSpacing/2)
+		}
+	}
 	h.mu.Unlock()
 }
 
@@ -232,21 +304,11 @@ func (h *builtinHTTP) do(ctx context.Context, method string, target *url.URL, bo
 	if !h.allowed(target) {
 		return nil, "", nil, extractor.ErrAPIDenied
 	}
-	if err := ctx.Err(); err != nil {
+	release, err := h.acquireSlot(ctx)
+	if err != nil {
 		return nil, "", nil, err
 	}
-	if err := h.waitSlot(ctx); err != nil {
-		return nil, "", nil, err
-	}
-	select {
-	case h.gate <- struct{}{}:
-	case <-ctx.Done():
-		return nil, "", nil, ctx.Err()
-	}
-	defer func() { <-h.gate }()
-	if err := ctx.Err(); err != nil {
-		return nil, "", nil, err
-	}
+	defer release()
 
 	req, err := http.NewRequestWithContext(ctx, method, target.String(), body)
 	if err != nil {
@@ -255,6 +317,9 @@ func (h *builtinHTTP) do(ctx context.Context, method string, target *url.URL, bo
 	req.Header.Set("User-Agent", builtinBrowserUA)
 	req.Header.Set("Accept", accept)
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	if strings.Contains(accept, "text/html") {
+		req.Header.Set("Accept-Encoding", "gzip")
+	}
 	if referer != "" {
 		req.Header.Set("Referer", referer)
 	}
@@ -293,17 +358,47 @@ func (h *builtinHTTP) do(ctx context.Context, method string, target *url.URL, bo
 	if res.StatusCode != http.StatusOK {
 		return nil, "", nil, fmt.Errorf("%w: 内置书源拒绝访问（HTTP %d）", extractor.ErrAPIDenied, res.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	raw, err := readBoundedBody(res.Body, res.Header.Get("Content-Encoding"), limit)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, "", nil, ctx.Err()
 		}
+		if errors.Is(err, errBodyTooLarge) {
+			return nil, "", nil, errors.New("内置书源响应超过大小上限")
+		}
 		return nil, "", nil, fmt.Errorf("%w: 读取内置书源响应失败（%v）", extractor.ErrNetworkFailed, err)
 	}
-	if int64(len(raw)) > limit {
-		return nil, "", nil, errors.New("内置书源响应超过大小上限")
-	}
+	h.recordSuccess()
 	return raw, res.Header.Get("Content-Type"), res.Request.URL, nil
+}
+
+var errBodyTooLarge = errors.New("response body exceeds limit")
+
+func readBoundedBody(r io.Reader, contentEncoding string, limit int64) ([]byte, error) {
+	wire, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(wire)) > limit {
+		return nil, errBodyTooLarge
+	}
+	isGzip := strings.Contains(strings.ToLower(contentEncoding), "gzip") || (len(wire) >= 2 && wire[0] == 0x1f && wire[1] == 0x8b)
+	if !isGzip {
+		return wire, nil
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(wire))
+	if err != nil {
+		return nil, err
+	}
+	defer gr.Close()
+	decoded, err := io.ReadAll(io.LimitReader(gr, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(decoded)) > limit {
+		return nil, errBodyTooLarge
+	}
+	return decoded, nil
 }
 
 func (h *builtinHTTP) fetchHTML(ctx context.Context, target *url.URL, referer string) (*html.Node, []byte, *url.URL, error) {
@@ -361,21 +456,16 @@ func parseBoundedHTML(raw []byte, contentType string, final *url.URL) (*html.Nod
 	if err != nil || len(decoded) > builtinMaxPageBytes {
 		return nil, nil, nil, errors.New("书源页面编码解析失败")
 	}
-	tok := html.NewTokenizer(bytes.NewReader(decoded))
-	for i := 0; ; i++ {
-		if i == builtinMaxHTMLNodes {
-			return nil, nil, nil, errors.New("书源页面节点数量超过上限")
-		}
-		if tok.Next() == html.ErrorToken {
-			if tok.Err() != io.EOF {
-				return nil, nil, nil, tok.Err()
-			}
-			break
-		}
-	}
 	doc, err := html.Parse(bytes.NewReader(decoded))
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	nodes := 0
+	for range doc.Descendants() {
+		nodes++
+		if nodes > builtinMaxHTMLNodes {
+			return nil, nil, nil, errors.New("书源页面节点数量超过上限")
+		}
 	}
 	return doc, decoded, final, nil
 }
@@ -537,7 +627,7 @@ func newBiqugePagedProvider(id, name, baseURL, prefix string, opts booksource.Op
 		prefix:  cleanPrefix,
 		// v2 隔离旧版本可能残留的不完整分页章节缓存。
 		revision: sha256Hex("builtin-biquge-paged:v2:" + id + ":" + baseURL + ":" + cleanPrefix),
-		http:     newBuiltinHTTP(baseURL, opts, false, 2),
+		http:     newBuiltinHTTP(baseURL, opts, false, 4),
 	}
 }
 
@@ -549,7 +639,7 @@ func (p *biqugePagedProvider) Revision() string        { return p.revision }
 func (p *biqugePagedProvider) Builtin() bool           { return true }
 func (p *biqugePagedProvider) DirectMatch() bool       { return false }
 func (p *biqugePagedProvider) HasSearch() bool         { return true }
-func (p *biqugePagedProvider) ArchiveConcurrency() int { return 2 }
+func (p *biqugePagedProvider) ArchiveConcurrency() int { return 4 }
 func (p *biqugePagedProvider) FindAlternate(string, string, string) (booksource.WorkBinding, bool) {
 	return booksource.WorkBinding{}, false
 }
@@ -998,7 +1088,7 @@ func newBiquge345Provider(opts booksource.Options) *biquge345Provider {
 		name:     "笔趣阁 (xbiquge345)",
 		baseURL:  base,
 		revision: sha256Hex("builtin-biquge345:v2:" + base),
-		http:     newBuiltinHTTP(base, opts, true, 2),
+		http:     newBuiltinHTTP(base, opts, true, 4),
 	}
 }
 
@@ -1010,7 +1100,7 @@ func (p *biquge345Provider) Revision() string        { return p.revision }
 func (p *biquge345Provider) Builtin() bool           { return true }
 func (p *biquge345Provider) DirectMatch() bool       { return false }
 func (p *biquge345Provider) HasSearch() bool         { return true }
-func (p *biquge345Provider) ArchiveConcurrency() int { return 2 }
+func (p *biquge345Provider) ArchiveConcurrency() int { return 4 }
 func (p *biquge345Provider) FindAlternate(string, string, string) (booksource.WorkBinding, bool) {
 	return booksource.WorkBinding{}, false
 }

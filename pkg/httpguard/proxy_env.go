@@ -10,6 +10,7 @@ import (
 // NewProxyBaseTransport 返回遵循环境变量与系统只读代理设置的基础 Transport。
 func NewProxyBaseTransport() *http.Transport {
 	base := http.DefaultTransport.(*http.Transport).Clone()
+	base.MaxIdleConnsPerHost = 8
 	base.Proxy = ProxyFromEnvOrSystem
 	return base
 }

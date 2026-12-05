@@ -558,7 +558,7 @@ func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
 	}
 	params.previews = previews
 	if params.BookArchive != nil {
-		if m, _ := s.cachedBookSnapshot(params.URL); m != nil {
+		if m, _, _ := s.cachedBookSnapshot(params.URL); m != nil {
 			params.snapshot = &extractSnapshot{siteID: ext.SiteID(), canonicalURL: m.SourceURL, media: m}
 		}
 	} else {

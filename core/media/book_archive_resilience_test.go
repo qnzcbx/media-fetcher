@@ -1,10 +1,16 @@
 package media
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -414,5 +420,198 @@ func TestLargeScale2000ChapterArchiveAnd5000Limit(t *testing.T) {
 	}
 	if err := ValidateBookArchive(BookArchiveOptions{SourceID: "biquge5", Revision: strings.Repeat("a", 64), Format: "epub", ChapterIDs: append(ids5000, "c5001")}); err == nil {
 		t.Fatal("5001 章应被拒绝")
+	}
+}
+
+// TestBookArchiveProgressStrictlyMonotonicAndPublishingLast 验证高并发下进度事件严格单调不回退、Publishing 仅在末尾且不被覆盖。
+func TestBookArchiveProgressStrictlyMonotonicAndPublishingLast(t *testing.T) {
+	const total = 48
+	book, ids := makeTestBook(total)
+	src := &faultStubSource{
+		revision:    strings.Repeat("m", 64),
+		concurrency: 4,
+		handler: func(_ context.Context, ch booksource.Chapter, _ int) (*html.Node, error) {
+			// 交错耗时故意放大并发完成竞争窗口。
+			if strings.HasSuffix(ch.ID, "1") || strings.HasSuffix(ch.ID, "3") {
+				time.Sleep(3 * time.Millisecond)
+			}
+			return buildParagraphDoc([]string{"单调进度校验:" + ch.ID}), nil
+		},
+	}
+
+	var (
+		eventsMu sync.Mutex
+		events   []BookArchiveProgress
+	)
+	_, err := ArchiveBookSource(t.Context(), src, book, ids, t.TempDir(), "epub", func(p BookArchiveProgress) {
+		// 人为拉长回调执行时间，验证不会持有业务锁也不会出现后发旧值覆盖新值。
+		time.Sleep(500 * time.Microsecond)
+		eventsMu.Lock()
+		events = append(events, p)
+		eventsMu.Unlock()
+	})
+	if err != nil {
+		t.Fatalf("并发单调进度测试归档失败: %v", err)
+	}
+	if len(events) < 2 {
+		t.Fatalf("预期收到多条进度事件，实际仅 %d 条", len(events))
+	}
+	seenPublishing := false
+	prevReady := -1
+	for i, ev := range events {
+		if seenPublishing {
+			t.Fatalf("Publishing 之后又收到了迟到事件 #%d: %+v", i, ev)
+		}
+		if ev.Ready < prevReady {
+			t.Fatalf("进度事件 #%d 发生回退: prev=%d cur=%d (events=%+v)", i, prevReady, ev.Ready, events)
+		}
+		prevReady = ev.Ready
+		if ev.Publishing {
+			seenPublishing = true
+			if ev.Ready != total || ev.Total != total {
+				t.Fatalf("Publishing 阶段章节数不完整: %+v", ev)
+			}
+		}
+	}
+	if !seenPublishing {
+		t.Fatal("缺少最终 Publishing 阶段进度事件")
+	}
+}
+
+// makeMinimalPNGHeader 构造仅包含合法 PNG 签名与指定宽高的 IHDR 头（用于检验超像素防 OOM 拒绝）。
+func makeMinimalPNGHeader(w, h uint32) []byte {
+	var buf bytes.Buffer
+	buf.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	_ = binary.Write(&buf, binary.BigEndian, uint32(13))
+	buf.WriteString("IHDR")
+	_ = binary.Write(&buf, binary.BigEndian, w)
+	_ = binary.Write(&buf, binary.BigEndian, h)
+	buf.Write([]byte{8, 2, 0, 0, 0})
+	buf.Write([]byte{0, 0, 0, 0}) // CRC placeholder（DecodeConfig 仅读取尺寸字段）
+	return buf.Bytes()
+}
+
+func makeValidPNG(c color.RGBA) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 12, 16))
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 12; x++ {
+			img.Set(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
+// TestBookArchiveEPUBCoverValidationMatchesEbookPixels 验证超总像素、损坏与合法封面的前后端一致校验。
+func TestBookArchiveEPUBCoverValidationMatchesEbookPixels(t *testing.T) {
+	// 8192x8192 = 67,108,864 > ebook.MaxImagePixels (33,554,432)，单边均 <= MaxImageDimension (32768)。
+	overPixels := makeMinimalPNGHeader(8192, 8192)
+	if ebook.ValidImageBytes(overPixels, "image/png") {
+		t.Fatal("超过 MaxImagePixels 的图片应被 ebook.ValidImageBytes 拒绝")
+	}
+	if validEPUBCoverBytes(overPixels, "image/png") {
+		t.Fatal("超过 MaxImagePixels 的封面应被 validEPUBCoverBytes 拒绝")
+	}
+
+	// 合法尺寸但截断损坏的数据。
+	corrupted := makeMinimalPNGHeader(120, 160)
+	if validEPUBCoverBytes(corrupted, "image/png") {
+		t.Fatal("截断损坏的 PNG 封面应被 validEPUBCoverBytes 拒绝")
+	}
+
+	valid := makeValidPNG(color.RGBA{R: 32, G: 120, B: 200, A: 255})
+	if !ebook.ValidImageBytes(valid, "image/png") || !validEPUBCoverBytes(valid, "image/png") {
+		t.Fatal("合法 PNG 封面应通过统一校验")
+	}
+
+	book, ids := makeTestBook(2)
+	book.Cover = "https://test.example/cover.png"
+
+	// 1) 超总像素封面应自动跳过，绝不阻塞 EPUB 正文导出。
+	srcOver := &coverStubSource{
+		faultStubSource: faultStubSource{revision: strings.Repeat("c", 64), concurrency: 1},
+		coverBytes:      overPixels,
+		coverMIME:       "image/png",
+	}
+	epubNoCover, err := ArchiveBookSource(t.Context(), srcOver, book, ids, t.TempDir(), "epub", nil)
+	if err != nil {
+		t.Fatalf("超像素封面不应阻塞正文归档: %v", err)
+	}
+	f1, _ := os.Open(epubNoCover)
+	st1, _ := f1.Stat()
+	opened1, err := ebook.Open(f1, st1.Size())
+	f1.Close()
+	if err != nil || opened1.Cover != "" || len(opened1.Chapters) != 2 {
+		t.Fatalf("超像素封面应被跳过且正文完整: cover=%q ch=%d err=%v", opened1.Cover, len(opened1.Chapters), err)
+	}
+
+	// 2) 合法封面应正常嵌入 EPUB。
+	srcOK := &coverStubSource{
+		faultStubSource: faultStubSource{revision: strings.Repeat("d", 64), concurrency: 1},
+		coverBytes:      valid,
+		coverMIME:       "image/png",
+	}
+	epubWithCover, err := ArchiveBookSource(t.Context(), srcOK, book, ids, t.TempDir(), "epub", nil)
+	if err != nil {
+		t.Fatalf("合法封面归档失败: %v", err)
+	}
+	f2, _ := os.Open(epubWithCover)
+	st2, _ := f2.Stat()
+	opened2, err := ebook.Open(f2, st2.Size())
+	f2.Close()
+	if err != nil || opened2.Cover == "" {
+		t.Fatalf("合法封面应正常嵌入 EPUB: cover=%q err=%v", opened2.Cover, err)
+	}
+}
+
+type coverStubSource struct {
+	faultStubSource
+	coverBytes []byte
+	coverMIME  string
+}
+
+func (s *coverStubSource) Cover(context.Context, string) ([]byte, string, error) {
+	return s.coverBytes, s.coverMIME, nil
+}
+
+// TestBuiltinHTTPGateRechecksCooldownAfterRateLimit 验证门控与冷却顺序：触发 429 后等待中的并发请求必须遵守冷却期。
+func TestBuiltinHTTPGateRechecksCooldownAfterRateLimit(t *testing.T) {
+	var hits atomic.Int32
+	var rlAt atomic.Int64
+	var secondAt atomic.Int64
+	rt := mockRoundTripper(func(req *http.Request) (*http.Response, error) {
+		n := hits.Add(1)
+		if n == 1 {
+			rlAt.Store(time.Now().UnixNano())
+			resp := mockHTTPResponse(req, http.StatusTooManyRequests, "text/plain", "slow down")
+			resp.Header.Set("Retry-After", "1")
+			return resp, nil
+		}
+		secondAt.Store(time.Now().UnixNano())
+		return mockHTTPResponse(req, http.StatusOK, "text/html; charset=utf-8", "<html><body>ok</body></html>"), nil
+	})
+	h := newBuiltinHTTP("https://rl-check.example", booksource.Options{Transport: rt}, false, 1)
+	target, _ := url.Parse("https://rl-check.example/1.html")
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _, _, _ = h.do(t.Context(), http.MethodGet, target, nil, "", "", "text/html", builtinMaxPageBytes)
+	}()
+	time.Sleep(25 * time.Millisecond)
+	go func() {
+		defer wg.Done()
+		_, _, _, _ = h.do(t.Context(), http.MethodGet, target, nil, "", "", "text/html", builtinMaxPageBytes)
+	}()
+	wg.Wait()
+
+	if secondAt.Load() == 0 || rlAt.Load() == 0 {
+		t.Fatalf("预期两次请求均执行: rlAt=%d secondAt=%d", rlAt.Load(), secondAt.Load())
+	}
+	gap := time.Duration(secondAt.Load() - rlAt.Load())
+	if gap < 850*time.Millisecond {
+		t.Fatalf("后续请求未重新遵守 1s Retry-After 冷却期: gap=%v", gap)
 	}
 }

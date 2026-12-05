@@ -3,7 +3,7 @@ import { computed } from "vue";
 import { progressPercent, type GalleryCard } from "../../composables/useDownloads";
 import { shortPauseLabel, stageLabel } from "../../utils/downloadStatus";
 
-const props = defineProps<{ card: GalleryCard; hasCover?: boolean }>();
+const props = defineProps<{ card: GalleryCard; hasCover?: boolean; compact?: boolean }>();
 const percent = computed(() => progressPercent(props.card.progress));
 const archiveInfo = computed(() => {
   const p = props.card.taskProgress ?? props.card.progress;
@@ -26,8 +26,17 @@ const label = computed(() => {
 </script>
 
 <template>
-  <div v-if="card.status !== 'done'" class="shade" :class="{ 'shade--doc-plain': card.kind === 'document' && !hasCover }" role="status" :aria-label="label">
-    <span v-if="card.kind === 'document' && !hasCover && card.title" class="shade-title" aria-hidden="true">
+  <div
+    v-if="card.status !== 'done'"
+    class="shade"
+    :class="{
+      'shade--doc-plain': !compact && card.kind === 'document' && !hasCover,
+      'shade--compact': compact,
+    }"
+    role="status"
+    :aria-label="label"
+  >
+    <span v-if="!compact && card.kind === 'document' && !hasCover && card.title" class="shade-title" aria-hidden="true">
       {{ card.title }}
     </span>
     <strong v-if="card.status === 'running' && percent !== undefined">
@@ -111,13 +120,41 @@ progress {
   accent-color: white;
 }
 .spinner {
+  flex-shrink: 0;
+  box-sizing: border-box;
   width: 32px;
   height: 32px;
+  aspect-ratio: 1;
   border: 3px solid #ffffff35;
   border-top-color: white;
   border-right-color: white;
   border-radius: 50%;
   animation: spin 0.95s linear infinite;
+}
+.shade--compact {
+  gap: 3px;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+.shade--compact .spinner {
+  width: 22px;
+  height: 22px;
+  border-width: 2.5px;
+}
+.shade--compact .shade-status {
+  font-size: 11px;
+  line-height: 1.2;
+}
+.shade--compact .shade-sub {
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+.shade--compact strong {
+  font-size: 15px;
+}
+.shade--compact progress {
+  width: 70%;
+  height: 3px;
 }
 @keyframes spin {
   to {

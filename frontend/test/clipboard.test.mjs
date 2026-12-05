@@ -73,6 +73,18 @@ try {
   assert.equal(isAutoDetectableMediaURL("https://bsky.app/profile/bsky.app"), false);
   assert.equal(isAutoDetectableMediaURL("https://bsky.app.evil.org/profile/bsky.app/post/3l3vgf77uco2g"), false);
 
+  // 晋江文学城桌面与移动作品/章节链接清洗与拒绝非法/VIP 页
+  assert.equal(
+    extractSingleSupportedURL("晋江推文 https://www.jjwxc.net/onebook.php?novelid=2368172&extra=1#top 超好看"),
+    "https://www.jjwxc.net/onebook.php?novelid=2368172",
+  );
+  assert.equal(
+    extractSingleSupportedURL("晋江手机页 https://m.jjwxc.net/book2/2368172/1/?from=share"),
+    "https://www.jjwxc.net/onebook.php?novelid=2368172&chapterid=1",
+  );
+  assert.equal(isAutoDetectableMediaURL("https://www.jjwxc.net/"), false);
+  assert.equal(isAutoDetectableMediaURL("https://my.jjwxc.net/onebook_vip.php?novelid=2368172&chapterid=25"), false);
+
   // 同一链接重复出现（仅追踪参数不同）归并后仍为唯一链接
   assert.equal(
     extractSingleSupportedURL("https://youtu.be/jNQXAC9IVRw?si=aaa 和 https://youtu.be/jNQXAC9IVRw?si=bbb"),

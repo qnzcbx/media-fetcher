@@ -186,14 +186,12 @@ func parseDataURLCover(raw string) ([]byte, string, bool) {
 }
 
 func validEPUBCoverBytes(data []byte, mimeType string) bool {
-	if len(data) == 0 || len(data) > ebook.MaxImageBytes {
+	if !ebook.ValidImageBytes(data, mimeType) {
 		return false
 	}
-	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || mimeType != "image/"+kind {
-		return false
-	}
-	return cfg.Width > 0 && cfg.Height > 0 && cfg.Width <= ebook.MaxImageDimension && cfg.Height <= ebook.MaxImageDimension
+	// ValidImageBytes 已校验体积与总像素上限，此处进一步确认图片数据未截断损坏。
+	_, _, err := image.Decode(bytes.NewReader(data))
+	return err == nil
 }
 
 // ArchiveBookSource 按冻结的目录身份归档：支持有限瞬时重试、局部失败隔离、断网熔断、
@@ -236,6 +234,7 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 	}
 
 	persistent := downloader.PersistentWorkspace(ctx)
+	existingDirs := downloader.ExistingWorkSubdirectories(ctx)
 	chapterKeys := make([]string, len(selected))
 	chapterDirs := make([]string, len(selected))
 	inMemory := make([]ebook.Chapter, len(selected))
@@ -243,14 +242,14 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 	ready := 0
 	totalText := 0
 
-	// 阶段一：优先复用已校验的持久化章节检查点，恢复任务只请求尚未成功的章节。
+	// 阶段一：仅对持久工作区中已存在的章节目录校验检查点，跳过未下载章节的空目录创建与磁盘探测。
 	for i, ch := range selected {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
 		key := source.Revision() + ":" + book.SourceID + ":" + book.ID + ":" + ch.ID
 		chapterKeys[i] = key
-		if persistent {
+		if persistent && existingDirs[downloader.ResourceWorkspaceKey("booksource-chapter:"+key)] {
 			cdir, _, err := downloader.ResourceWorkspace(ctx, "booksource-chapter:"+key)
 			if err != nil {
 				return "", err
@@ -267,16 +266,64 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 		}
 		pending = append(pending, i)
 	}
-	if progress != nil {
-		progress(BookArchiveProgress{Ready: ready, Total: len(selected), Skipped: skippedInBook})
+
+	var (
+		mu                  sync.Mutex
+		progressMu          sync.Mutex
+		failedCount         int
+		lastEmittedReady    = -1
+		lastEmittedFailed   = -1
+		emittedPublishing   bool
+		consecutiveNetFails int
+		consecutiveRateLim  int
+		circuitBroken       bool
+		anyRetryable        bool
+		anyRateLimited      bool
+		firstFailOrder      int
+		firstFailTitle      string
+		firstFailErr        error
+		fatalErr            error
+	)
+
+	// emitProgress 在独立锁下串行发射最新单调状态，不持有业务锁 mu，防止并发 worker 导致进度回退或覆盖发布态。
+	emitProgress := func(publishing bool) {
+		if progress == nil {
+			return
+		}
+		progressMu.Lock()
+		defer progressMu.Unlock()
+		if emittedPublishing {
+			return
+		}
+		mu.Lock()
+		curReady, curFailed := ready, failedCount
+		mu.Unlock()
+		if !publishing {
+			if curReady < lastEmittedReady || (curReady == lastEmittedReady && curFailed <= lastEmittedFailed) {
+				return
+			}
+		}
+		lastEmittedReady = curReady
+		lastEmittedFailed = curFailed
+		if publishing {
+			emittedPublishing = true
+		}
+		progress(BookArchiveProgress{
+			Ready:      curReady,
+			Total:      len(selected),
+			Failed:     curFailed,
+			Skipped:    skippedInBook,
+			Publishing: publishing,
+		})
 	}
+	emitProgress(false)
 
 	// 阶段二：有界调度待获取章节（有限瞬时重试 + 局部失败隔离 + 连续网络故障熔断）。
 	if len(pending) > 0 {
 		workers := 1
 		if hint, ok := source.(bookConcurrencyHint); ok {
 			if w := hint.ArchiveConcurrency(); w > 1 {
-				workers = min(w, 2)
+				workers = min(w, downloader.MaxTaskConnections)
 			}
 		}
 		if len(pending) < workers {
@@ -287,19 +334,6 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 		defer cancelRun()
 
 		jobs := make(chan int)
-		var (
-			mu                  sync.Mutex
-			failedCount         int
-			consecutiveNetFails int
-			consecutiveRateLim  int
-			circuitBroken       bool
-			anyRetryable        bool
-			anyRateLimited      bool
-			firstFailOrder      int
-			firstFailTitle      string
-			firstFailErr        error
-			fatalErr            error
-		)
 
 		var wg sync.WaitGroup
 		for range workers {
@@ -311,7 +345,8 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 						return
 					}
 					ch := selected[idx]
-					entry, err := fetchSourceChapterWithRetry(runCtx, source, ch, catalog, chapterDirs[idx], chapterKeys[idx])
+					cdir := chapterDirs[idx]
+					entry, savedDir, err := fetchSourceChapterWithRetry(runCtx, source, ch, catalog, persistent, cdir, chapterKeys[idx])
 					if err != nil {
 						if ctx.Err() != nil {
 							return
@@ -347,12 +382,9 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 							circuitBroken = true
 							cancelRun()
 						}
-						curReady, curFailed := ready, failedCount
 						mu.Unlock()
 
-						if progress != nil {
-							progress(BookArchiveProgress{Ready: curReady, Total: len(selected), Failed: curFailed, Skipped: skippedInBook})
-						}
+						emitProgress(false)
 						continue
 					}
 
@@ -367,18 +399,17 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 						mu.Unlock()
 						return
 					}
-					if !persistent {
+					if persistent {
+						chapterDirs[idx] = savedDir
+					} else {
 						inMemory[idx] = entry
 					}
 					ready++
 					consecutiveNetFails = 0
 					consecutiveRateLim = 0
-					curReady, curFailed := ready, failedCount
 					mu.Unlock()
 
-					if progress != nil {
-						progress(BookArchiveProgress{Ready: curReady, Total: len(selected), Failed: curFailed, Skipped: skippedInBook})
-					}
+					emitProgress(false)
 				}
 			}()
 		}
@@ -427,9 +458,7 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 	if len(ids) < totalInBook {
 		title += "（选集）"
 	}
-	if progress != nil {
-		progress(BookArchiveProgress{Ready: ready, Total: len(selected), Skipped: skippedInBook, Publishing: true})
-	}
+	emitProgress(true)
 
 	loadChapter := func(index int) (ebook.Chapter, error) {
 		if err := ctx.Err(); err != nil {
@@ -457,12 +486,19 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 		for i, ch := range selected {
 			entry.Chapters[i] = ebook.Chapter{ID: ch.ID, Title: ch.Title, Volume: ch.Volume}
 		}
-		data, mimeType, coverErr := source.Cover(ctx, book.Cover)
-		if ctx.Err() != nil {
-			return "", ctx.Err()
+		var (
+			data     []byte
+			mimeType string
+			coverErr error
+		)
+		if book.Cover != "" {
+			data, mimeType, coverErr = source.Cover(ctx, book.Cover)
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
 		}
-		if (coverErr != nil || len(data) == 0) && book.CoverPreview != "" {
-			// 备选来源封面下载失败时，回退使用已验证同作品封面，且绝不阻塞正文归档。
+		if (coverErr != nil || len(data) == 0 || !validEPUBCoverBytes(data, mimeType)) && book.CoverPreview != "" {
+			// 高置信切源锁定原站封面，或备选来源封面下载失败/图片非法时，使用已验证封面，且绝不阻塞正文归档。
 			if fallbackData, fallbackMIME, ok := parseDataURLCover(book.CoverPreview); ok {
 				data, mimeType, coverErr = fallbackData, fallbackMIME, nil
 			}
@@ -491,11 +527,11 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 	return fsutil.PublishUnique(ctx, path, filepath.Join(dir, filepath.Base(path)))
 }
 
-func fetchSourceChapterWithRetry(ctx context.Context, source BookChapterSource, chapter booksource.Chapter, catalog map[string]bool, dir, key string) (ebook.Chapter, error) {
+func fetchSourceChapterWithRetry(ctx context.Context, source BookChapterSource, chapter booksource.Chapter, catalog map[string]bool, persistent bool, dir, key string) (ebook.Chapter, string, error) {
 	var lastErr error
 	for attempt := 0; attempt < maxChapterRetryAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return ebook.Chapter{}, err
+			return ebook.Chapter{}, "", err
 		}
 		body, err := source.Body(ctx, chapter, catalog)
 		if err == nil {
@@ -508,22 +544,29 @@ func fetchSourceChapterWithRetry(ctx context.Context, source BookChapterSource, 
 			root := &html.Node{Type: html.DocumentNode}
 			root.AppendChild(section)
 			entry := ebook.Chapter{ID: chapter.ID, Title: chapter.Title, Volume: chapter.Volume, Body: root}
-			if dir != "" {
+			if persistent {
+				if dir == "" {
+					cdir, _, derr := downloader.ResourceWorkspace(ctx, "booksource-chapter:"+key)
+					if derr != nil {
+						return ebook.Chapter{}, "", derr
+					}
+					dir = cdir
+				}
 				if cerr := ebook.CheckpointChapter(ctx, dir, key, entry, nil); cerr != nil {
-					return ebook.Chapter{}, cerr
+					return ebook.Chapter{}, "", cerr
 				}
 			}
-			return entry, nil
+			return entry, dir, nil
 		}
 		lastErr = err
 		if attempt+1 >= maxChapterRetryAttempts || !isRetryableBookError(ctx, err) {
 			break
 		}
 		if !sleepRetryContext(ctx, retryDelayForError(err, attempt)) {
-			return ebook.Chapter{}, ctx.Err()
+			return ebook.Chapter{}, "", ctx.Err()
 		}
 	}
-	return ebook.Chapter{}, lastErr
+	return ebook.Chapter{}, "", lastErr
 }
 
 func writeBookStreamTXT(ctx context.Context, path, title, author string, count int, load func(int) (ebook.Chapter, error)) (err error) {

@@ -11,6 +11,7 @@ const sites: { id: BrandName; label: string }[] = [
   { id: "tiktok", label: "TikTok" },
   { id: "lofter", label: "LOFTER" },
   { id: "fanqie", label: "番茄小说" },
+  { id: "jjwxc", label: "晋江文学城" },
 ];
 </script>
 
@@ -21,7 +22,7 @@ const sites: { id: BrandName; label: string }[] = [
         <span class="site-badge">
           <BrandIcon
             :name="site.id"
-            :size="site.id === 'lofter' || site.id === 'fanqie' ? 20 : 17"
+            :size="site.id === 'lofter' || site.id === 'fanqie' || site.id === 'jjwxc' ? 20 : 17"
           />
         </span>
       </span>
@@ -35,7 +36,7 @@ const sites: { id: BrandName; label: string }[] = [
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 10px 12px;
+  gap: 10px 10px;
   margin: 12px 0 0;
   padding: 0;
   list-style: none;
@@ -43,13 +44,14 @@ const sites: { id: BrandName; label: string }[] = [
 
 .supported-site {
   display: flex;
-  flex: 0 0 62px;
+  flex: 0 0 64px;
   flex-direction: column;
   align-items: center;
   gap: 5px;
   color: var(--text-assist);
   font-size: 12px;
   line-height: 1.25;
+  white-space: nowrap;
 }
 
 .site-symbol {
@@ -95,6 +97,9 @@ const sites: { id: BrandName; label: string }[] = [
 }
 [data-site="fanqie"] {
   --site-badge-background: var(--site-badge-fanqie);
+}
+[data-site="jjwxc"] {
+  --site-badge-background: var(--site-badge-jjwxc);
 }
 
 [data-site="tiktok"] svg {

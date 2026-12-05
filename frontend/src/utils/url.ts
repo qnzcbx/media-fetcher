@@ -6,6 +6,9 @@ const LOFTER_POST_RE = /^\/post\/[0-9a-f]+_[0-9a-f]+\/?$/i;
 const LOFTER_COLLECTION = "/front/blog/collection/share";
 const FANQIE_BOOK_RE = /^\/page\/([1-9][0-9]{0,23})\/?$/;
 const FANQIE_CHAPTER_RE = /^\/reader\/([1-9][0-9]{0,23})\/?$/;
+const JJWXC_ID_RE = /^[1-9][0-9]{0,18}$/;
+const JJWXC_MOBILE_BOOK_RE = /^\/book2\/([1-9][0-9]{0,18})\/?$/;
+const JJWXC_MOBILE_CHAPTER_RE = /^\/book2\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/?$/;
 const URL_TOKEN_RE = /(?:https?|at):\/\/[^\s<>"'，。！？；【】（）]+/g;
 const BLUESKY_POST_RE = /^\/profile\/([^/]+)\/post\/([A-Za-z0-9._~:-]{1,512})\/?$/;
 const INSTAGRAM_POST_RE = /^\/(p|reel|tv)\/([A-Za-z0-9_-]{1,32})\/?$/;
@@ -42,7 +45,7 @@ export const extractSupportedURL = (text: string): string => {
     const candidate = link.replace(/[\]）)]+$/, "");
     const siteId = getSiteIdFromURL(candidate);
     if (siteId === "bluesky") return blueskyPostURL(candidate);
-    if (siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie") return cleanSupportedURL(candidate);
+    if (siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc") return cleanSupportedURL(candidate);
     if (siteId) return new URL(candidate).href;
   }
   return "";
@@ -98,6 +101,21 @@ export const cleanSupportedURL = (rawUrl: string): string => {
       const ch = FANQIE_CHAPTER_RE.exec(parsed.pathname);
       if (ch) return `https://fanqienovel.com/reader/${ch[1]}`;
       return "";
+    } else if (siteId === "jjwxc") {
+      if (host === "www.jjwxc.net" || host === "jjwxc.net") {
+        const nid = (parsed.searchParams.get("novelid") ?? "").trim();
+        const cid = (parsed.searchParams.get("chapterid") ?? "").trim();
+        if (!JJWXC_ID_RE.test(nid)) return "";
+        if (cid) {
+          return JJWXC_ID_RE.test(cid) ? `https://www.jjwxc.net/onebook.php?novelid=${nid}&chapterid=${cid}` : "";
+        }
+        return `https://www.jjwxc.net/onebook.php?novelid=${nid}`;
+      }
+      const mCh = JJWXC_MOBILE_CHAPTER_RE.exec(parsed.pathname);
+      if (mCh) return `https://www.jjwxc.net/onebook.php?novelid=${mCh[1]}&chapterid=${mCh[2]}`;
+      const mBook = JJWXC_MOBILE_BOOK_RE.exec(parsed.pathname);
+      if (mBook) return `https://www.jjwxc.net/onebook.php?novelid=${mBook[1]}`;
+      return "";
     }
     parsed.search = kept.toString();
     parsed.hash = "";
@@ -113,7 +131,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
 export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return false;
-  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie") return true;
+  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc") return true;
   try {
     const parsed = new URL(rawUrl);
     if (siteId === "youtube" || siteId === "twitter") return true;
@@ -164,6 +182,16 @@ export const getSiteIdFromURL = (url: string): string => {
     if (host === "www.bilibili.com" || host === "bilibili.com" || host === "m.bilibili.com") return "bilibili";
     if (host === "fanqienovel.com" || host === "www.fanqienovel.com") {
       return !parsed.port && (FANQIE_BOOK_RE.test(pathname) || FANQIE_CHAPTER_RE.test(pathname)) ? "fanqie" : "";
+    }
+    if (host === "www.jjwxc.net" || host === "jjwxc.net") {
+      if (parsed.port || pathname.replace(/\/$/, "").toLowerCase() !== "/onebook.php") return "";
+      const nid = (searchParams.get("novelid") ?? "").trim();
+      const cid = (searchParams.get("chapterid") ?? "").trim();
+      if (!JJWXC_ID_RE.test(nid)) return "";
+      return !cid || JJWXC_ID_RE.test(cid) ? "jjwxc" : "";
+    }
+    if (host === "m.jjwxc.net" || host === "wap.jjwxc.net") {
+      return !parsed.port && (JJWXC_MOBILE_BOOK_RE.test(pathname) || JJWXC_MOBILE_CHAPTER_RE.test(pathname)) ? "jjwxc" : "";
     }
     if (host === "lofter.com" || host.endsWith(".lofter.com")) {
       if (parsed.port) return "";

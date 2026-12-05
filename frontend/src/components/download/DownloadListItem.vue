@@ -126,8 +126,8 @@ const joinBrandMeta = (text: string) =>
           alt=""
           @error="imageFailed = true"
         />
-        <FileText v-else-if="card.kind === 'document'" class="placeholder" aria-hidden="true" />
-        <Image v-else class="placeholder" aria-hidden="true" />
+        <FileText v-else-if="card.kind === 'document' && card.status === 'done'" class="placeholder" aria-hidden="true" />
+        <Image v-else-if="card.status === 'done'" class="placeholder" aria-hidden="true" />
         <Music
           v-if="card.kind === 'audio' && card.status === 'done'"
           class="play"
@@ -138,7 +138,9 @@ const joinBrandMeta = (text: string) =>
           class="play"
           aria-hidden="true"
         />
-        <Transition name="fade"><DownloadProgressOverlay :card="card" /></Transition>
+        <Transition name="fade">
+          <DownloadProgressOverlay :card="card" :hasCover="!imageFailed && !!coverSource" compact />
+        </Transition>
       </div>
     </div>
 
@@ -155,7 +157,7 @@ const joinBrandMeta = (text: string) =>
         <span class="meta-text" v-if="card.status === 'running' && (card.progress || card.taskProgress)">
           <template v-if="sourceBrand">{{ sourceBrand.name }}{{ card.animated ? " · GIF 动图" : "" }} · </template>
           <span>{{ card.taskProgress?.archiveTotal ? "获取作品" : progressText(card.progress) || "下载中" }}</span>
-          <span v-if="taskTransferText(card.taskProgress, card.siteId === 'booksource' || card.siteId === 'fanqie')"> · {{ taskTransferText(card.taskProgress, card.siteId === 'booksource' || card.siteId === 'fanqie') }}</span>
+          <span v-if="taskTransferText(card.taskProgress, card.siteId === 'booksource' || card.siteId === 'fanqie' || card.siteId === 'jjwxc')"> · {{ taskTransferText(card.taskProgress, card.siteId === 'booksource' || card.siteId === 'fanqie' || card.siteId === 'jjwxc') }}</span>
         </span>
         <span class="meta-text" v-else-if="card.status === 'failed'">{{ joinBrandMeta(card.progress?.message || card.taskProgress?.message || "下载失败") }}</span>
         <span class="meta-text" v-else-if="card.status === 'cancelled'">{{ joinBrandMeta("已取消") }}</span>
@@ -166,7 +168,7 @@ const joinBrandMeta = (text: string) =>
                 (card.status === "paused" ? pauseReasonLabel(card.taskProgress?.pauseReason) : stageLabel(card.status)),
             )
           }}
-          <span v-if="card.taskProgress?.archiveTotal"> · {{ taskTransferText(card.taskProgress, card.siteId === 'booksource' || card.siteId === 'fanqie') }}</span>
+          <span v-if="card.taskProgress?.archiveTotal"> · {{ taskTransferText(card.taskProgress, card.siteId === 'booksource' || card.siteId === 'fanqie' || card.siteId === 'jjwxc') }}</span>
         </span>
         <span class="meta-text" v-else>
           {{
@@ -276,19 +278,6 @@ img {
 }
 .cover :deep(.shade) {
   z-index: 2;
-  gap: 4px;
-  padding: 4px;
-  font-size: 11px;
-}
-
-/* 列表缩略图高度较小，缩小进度遮罩的字号避免文字被裁切。 */
-.cover :deep(.shade strong) {
-  font-size: 16px;
-}
-
-.cover :deep(.shade progress) {
-  width: 70%;
-  height: 3px;
 }
 
 .info {

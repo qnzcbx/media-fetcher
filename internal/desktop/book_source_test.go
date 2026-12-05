@@ -1,7 +1,12 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -437,7 +442,7 @@ func TestDesktopCatalogSnapshotReusePauseRestartCoverAndSwitchGuard(t *testing.T
 	if _, err := svc.SwitchBookSource(origBook.SourceURL, "missing-source", "https://reuse.example/b/999"); err == nil {
 		t.Fatal("切换到不存在来源应当失败")
 	}
-	if _, cached := svc.cachedBookSnapshot(origBook.SourceURL); cached == nil || cached.SourceID != "alt-reuse" {
+	if _, cached, _ := svc.cachedBookSnapshot(origBook.SourceURL); cached == nil || cached.SourceID != "alt-reuse" {
 		t.Fatalf("切源失败不应破坏已有可用快照: %+v", cached)
 	}
 
@@ -521,5 +526,266 @@ func TestDesktopCatalogSnapshotReusePauseRestartCoverAndSwitchGuard(t *testing.T
 	files, _ := filepath.Glob(filepath.Join(outDir, "*.epub"))
 	if len(files) != 1 {
 		t.Fatalf("预期生成 1 份完整 EPUB，实际: %v", files)
+	}
+}
+
+func makeTestCoverPNG(c color.RGBA) ([]byte, string) {
+	img := image.NewRGBA(image.Rect(0, 0, 16, 20))
+	for y := 0; y < 20; y++ {
+		for x := 0; x < 16; x++ {
+			img.Set(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	raw := buf.Bytes()
+	return raw, "data:image/png;base64," + base64.StdEncoding.EncodeToString(raw)
+}
+
+// TestDesktopOriginalCoverPriorityAcrossSwitchAndArchive 验证高置信切源优先使用原平台封面、原平台无封面回退备选、不匹配候选绝不强套原封面。
+func TestDesktopOriginalCoverPriorityAcrossSwitchAndArchive(t *testing.T) {
+	origBytes, origDataURL := makeTestCoverPNG(color.RGBA{R: 220, G: 60, B: 40, A: 255})
+	altBytes, altDataURL := makeTestCoverPNG(color.RGBA{R: 40, G: 110, B: 230, A: 255})
+	if bytes.Equal(origBytes, altBytes) {
+		t.Fatal("测试夹具原站与备选封面字节应不同")
+	}
+
+	srcDir := t.TempDir()
+	altRule := `{
+		"id":"alt-cover","name":"带封面备选源",
+		"base":"https://cover-alt.example","bookPath":"/b/[0-9]+",
+		"title":"h1","author":".author","cover":".cover img","entries":"li","chapterLink":"a","body":"article",
+		"search":{"url":"/search?q={query}","format":"json","results":"items","title":"title","author":"author","link":"url"}
+	}`
+	if err := os.WriteFile(filepath.Join(srcDir, "alt-cover.json"), []byte(altRule), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	rt := desktopMockRT(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Path {
+		case "/b/101":
+			// 同名同作者（high），但备选站配了错误的蓝底封面。
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(`<html><body><h1>我在精神病院学斩神</h1><span class="author">三九音域</span><div class="cover"><img src="/img/wrong.png"/></div><ul><li><a href="/c/1">第一章</a></li></ul></body></html>`)),
+				Request:    req,
+			}, nil
+		case "/b/202":
+			// 同名不同作者（mismatch），有自己的蓝底封面。
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(`<html><body><h1>我在精神病院学斩神</h1><span class="author">另一位作者</span><div class="cover"><img src="/img/wrong.png"/></div><ul><li><a href="/c/1">第一章</a></li></ul></body></html>`)),
+				Request:    req,
+			}, nil
+		case "/c/1":
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+				Body:       io.NopCloser(strings.NewReader(`<html><body><article>第一章完整正文内容</article></body></html>`)),
+				Request:    req,
+			}, nil
+		case "/img/wrong.png":
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": []string{"image/png"}},
+				Body:       io.NopCloser(bytes.NewReader(altBytes)),
+				Request:    req,
+			}, nil
+		}
+		return &http.Response{StatusCode: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+	})
+
+	newSvc := func(origCover string) (*DesktopService, extractor.BookSourceWork) {
+		srcs, err := mediacore.LoadBookSourcesWithOptions(srcDir, booksource.Options{Transport: rt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		origBook := extractor.BookSourceWork{
+			ID: "7276384138", Title: "我在精神病院学斩神", Author: "三九音域",
+			CoverPreview: origCover,
+			SourceID:     "fanqie", SourceName: "番茄小说", SourceURL: "https://fanqienovel.com/page/7276384138",
+			Revision: strings.Repeat("8", 64), ActiveSourceKind: "original", ChapterCount: 1,
+			Origin: &extractor.BookWorkOrigin{
+				SiteID: "fanqie", WorkID: "7276384138", Title: "我在精神病院学斩神", Author: "三九音域",
+				SourceURL: "https://fanqienovel.com/page/7276384138", SourceName: "番茄小说", ChapterCount: 1,
+			},
+			Chapters: []extractor.BookSourceChapter{{ID: "1", Title: "原第1章", Order: 1, AccessStatus: extractor.ChapterAccessAvailable}},
+		}
+		reg := extractor.NewRegistry()
+		reg.Register(&stubBookExtractor{siteID: "fanqie", book: origBook})
+		svc := &DesktopService{registry: reg, bookSources: srcs, bookSourcesDir: srcDir, historyDir: t.TempDir()}
+		reg.Register(&dynamicBookSources{service: svc})
+		return svc, origBook
+	}
+
+	// 场景 1：原平台有封面 -> 切到高置信备选后优先采用原平台封面，且最终 EPUB 内嵌的也是原平台封面。
+	svc, origBook := newSvc(origDataURL)
+	if _, err := svc.Extract(origBook.SourceURL, ""); err != nil {
+		t.Fatal(err)
+	}
+	// 先切到不匹配候选（mismatch）验证不强行覆盖封面，再切到高置信候选验证依然保留最初的原站封面。
+	swMismatch, err := svc.SwitchBookSource(origBook.SourceURL, "alt-cover", "https://cover-alt.example/b/202")
+	if err != nil {
+		t.Fatalf("切到不匹配候选失败: %v", err)
+	}
+	if swMismatch.BookSource.CoverPreview != altDataURL {
+		t.Fatalf("不匹配候选不应强行套用原平台封面，应保留候选自身封面")
+	}
+
+	swHigh, err := svc.SwitchBookSource(origBook.SourceURL, "alt-cover", "https://cover-alt.example/b/101")
+	if err != nil {
+		t.Fatalf("切到高置信候选失败: %v", err)
+	}
+	if swHigh.BookSource.CoverPreview != origDataURL || swHigh.BookSource.Cover != "" {
+		t.Fatalf("高置信切源应优先采用原平台封面并屏蔽错配远程封面URL: cover=%q matchOrig=%v", swHigh.BookSource.Cover, swHigh.BookSource.CoverPreview == origDataURL)
+	}
+
+	outDir := t.TempDir()
+	taskID := "11112222333344445555666677778888"
+	if err := svc.StartDownload(DownloadParams{
+		TaskID:       taskID,
+		URL:          origBook.SourceURL,
+		MediaID:      swHigh.BookSource.ID,
+		Title:        swHigh.BookSource.Title,
+		Mode:         "archive",
+		OutputDir:    outDir,
+		VideoID:      -1,
+		AudioID:      -1,
+		CoverPreview: swHigh.BookSource.CoverPreview,
+		BookArchive: &mediacore.BookArchiveOptions{
+			SourceID:         swHigh.BookSource.SourceID,
+			Revision:         swHigh.BookSource.Revision,
+			Format:           "epub",
+			ActiveSourceURL:  swHigh.BookSource.SourceURL,
+			ActiveSourceKind: "alternative",
+			ChapterIDs:       []string{swHigh.BookSource.Chapters[0].ID},
+		},
+	}); err != nil {
+		t.Fatalf("启动高置信切源归档失败: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(svc.GetDownloadTasks()) == 0 {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	epubs, _ := filepath.Glob(filepath.Join(outDir, "*.epub"))
+	if len(epubs) != 1 {
+		t.Fatalf("预期生成 1 份 EPUB，实际 %v", epubs)
+	}
+	f, err := os.Open(epubs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := f.Stat()
+	opened, err := ebook.Open(f, st.Size())
+	if err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	embeddedCover, _, err := opened.Image(opened.Cover)
+	f.Close()
+	if err != nil || !bytes.Equal(embeddedCover, origBytes) {
+		t.Fatalf("高置信切源导出 EPUB 应嵌入原平台封面，实际匹配=%v err=%v", bytes.Equal(embeddedCover, origBytes), err)
+	}
+
+	// 场景 2：原平台无封面时，高置信切源回退使用备选来源封面。
+	svcNoCover, origNoCover := newSvc("")
+	if _, err := svcNoCover.Extract(origNoCover.SourceURL, ""); err != nil {
+		t.Fatal(err)
+	}
+	swFallback, err := svcNoCover.SwitchBookSource(origNoCover.SourceURL, "alt-cover", "https://cover-alt.example/b/101")
+	if err != nil {
+		t.Fatalf("无原站封面切源失败: %v", err)
+	}
+	if swFallback.BookSource.CoverPreview != altDataURL {
+		t.Fatalf("原平台无封面时应回退使用备选源封面")
+	}
+}
+
+// TestDesktopJinjiangLiveDiscoverSwitchAndLocalReader 仅在显式设置 MFETCH_RUN_JJWXC_LIVE=1 时运行实网验收：
+// 验证真实晋江解析 -> 本地阅读器校验 -> 按需发现备选源 -> 高置信切源保留原站封面。
+func TestDesktopJinjiangLiveDiscoverSwitchAndLocalReader(t *testing.T) {
+	if os.Getenv("MFETCH_RUN_JJWXC_LIVE") == "" {
+		t.Skip("设置 MFETCH_RUN_JJWXC_LIVE=1 运行真实晋江跨源换源与阅读器验收")
+	}
+	if epubPath := os.Getenv("MFETCH_JJWXC_LIVE_EPUB"); epubPath != "" {
+		f, err := os.Open(epubPath)
+		if err != nil {
+			t.Fatalf("打开实网晋江 EPUB 失败: %v", err)
+		}
+		st, _ := f.Stat()
+		opened, err := ebook.Open(f, st.Size())
+		if err != nil {
+			f.Close()
+			t.Fatalf("MFetch 本地阅读器打开晋江 EPUB 失败: %v", err)
+		}
+		coverBytes, coverMIME, cerr := opened.Image(opened.Cover)
+		firstIdx := 0
+		if len(opened.ReadingOrder) > 0 {
+			firstIdx = opened.ReadingOrder[0]
+		}
+		ch0, rerr := opened.Chapter(firstIdx)
+		f.Close()
+		if cerr != nil || len(coverBytes) == 0 || rerr != nil || !strings.Contains(ch0, "魏无羡") {
+			t.Fatalf("本地阅读器解析晋江 EPUB 内容异常: cover=%q(%s,%dB,%v) chIdx=%d chLen=%d err=%v",
+				opened.Cover, coverMIME, len(coverBytes), cerr, firstIdx, len(ch0), rerr)
+		}
+		t.Logf("[LocalReader] title=%q author=%q readingOrder=%d cover=%s (%s, %d B) outline=%d",
+			opened.Title, opened.Author, len(opened.ReadingOrder), opened.Cover, coverMIME, len(coverBytes), len(opened.Outline))
+	}
+
+	reg := mediacore.NewRegistry(nil)
+	srcsDir := t.TempDir()
+	srcs, err := mediacore.LoadDefaultBookSources(srcsDir, booksource.Options{AllowTunFakeIP: true})
+	if err != nil {
+		t.Fatalf("加载内置书源失败: %v", err)
+	}
+	svc := &DesktopService{registry: reg, bookSources: srcs, bookSourcesDir: srcsDir, historyDir: t.TempDir()}
+	reg.Register(&dynamicBookSources{service: svc})
+
+	const targetURL = "https://www.jjwxc.net/onebook.php?novelid=2368172"
+	extracted, err := svc.Extract(targetURL, "")
+	if err != nil {
+		t.Fatalf("实网解析晋江作品失败: %v", err)
+	}
+	if extracted.SiteID != "jjwxc" || extracted.BookSource == nil || extracted.BookSource.CoverPreview == "" {
+		t.Fatalf("晋江解析结果缺少预期字段或封面: site=%q book=%v hasCover=%v",
+			extracted.SiteID, extracted.BookSource != nil, extracted.BookSource != nil && extracted.BookSource.CoverPreview != "")
+	}
+	origCover := extracted.BookSource.CoverPreview
+	t.Logf("[Jinjiang Extract] title=%q author=%q status=%q chapters=%d coverPreviewLen=%d",
+		extracted.Title, extracted.Author, extracted.BookSource.Status, len(extracted.BookSource.Chapters), len(origCover))
+
+	disc, err := svc.DiscoverBookSources(targetURL)
+	if err != nil {
+		t.Fatalf("实网按需发现备选来源失败: %v", err)
+	}
+	t.Logf("[Jinjiang Discover] totalSources=%d failedSources=%d", len(disc.Sources), disc.FailedSources)
+	var chosen *extractor.BookTextSource
+	for i := range disc.Sources {
+		s := disc.Sources[i]
+		t.Logf("  - kind=%s id=%s name=%s conf=%s title=%q author=%q url=%s",
+			s.Kind, s.SourceID, s.SourceName, s.MatchConfidence, s.Title, s.Author, s.SourceURL)
+		if s.Kind == "alternative" && s.MatchConfidence == mediacore.MatchHigh && chosen == nil {
+			chosen = &disc.Sources[i]
+		}
+	}
+	if chosen == nil {
+		t.Log("未发现高置信备选候选（请核查上游搜索状态）")
+		return
+	}
+	sw, err := svc.SwitchBookSource(targetURL, chosen.SourceID, chosen.SourceURL)
+	if err != nil {
+		t.Fatalf("从晋江切换至备选源 %s 失败: %v", chosen.SourceID, err)
+	}
+	t.Logf("[Jinjiang Switch] source=%s (%s) chapters=%d keptOriginCover=%v coverURL=%q",
+		sw.BookSource.SourceID, sw.BookSource.SourceName, len(sw.BookSource.Chapters),
+		sw.BookSource.CoverPreview == origCover, sw.BookSource.Cover)
+	if sw.BookSource.CoverPreview != origCover {
+		t.Fatalf("高置信切源后未优先保留晋江原站封面")
 	}
 }

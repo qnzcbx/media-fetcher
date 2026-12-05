@@ -65,11 +65,35 @@ func PersistentWorkspace(ctx context.Context) bool {
 	return dir != ""
 }
 
+// ResourceWorkspaceKey 返回稳定资源身份对应的工作区子目录名。
+func ResourceWorkspaceKey(id string) string {
+	digest := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(digest[:])
+}
+
+// ExistingWorkSubdirectories 一次性扫描持久工作区中已存在的子目录名，避免为未下载章节空建目录。
+func ExistingWorkSubdirectories(ctx context.Context) map[string]bool {
+	root, _ := ctx.Value(workspaceKey{}).(string)
+	if root == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	existing := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			existing[entry.Name()] = true
+		}
+	}
+	return existing
+}
+
 // ResourceWorkspace 按稳定身份分配独占工作目录。CLI 默认使用一次性工作目录。
 func ResourceWorkspace(ctx context.Context, id string) (string, func(), error) {
 	if root, _ := ctx.Value(workspaceKey{}).(string); root != "" {
-		digest := sha256.Sum256([]byte(id))
-		dir, err := WorkSubdirectory(root, hex.EncodeToString(digest[:]))
+		dir, err := WorkSubdirectory(root, ResourceWorkspaceKey(id))
 		return dir, func() {}, err
 	}
 	dir, err := os.MkdirTemp("", "mfetch-media-*")

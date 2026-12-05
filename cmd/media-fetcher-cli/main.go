@@ -21,6 +21,7 @@ import (
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/fanqie"
+	"media-fetcher/core/extractor/jjwxc"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/tiktok"
 	mediacore "media-fetcher/core/media"
@@ -127,7 +128,7 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 
-	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID || ext.SiteID() == fanqie.SiteID {
+	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID || ext.SiteID() == fanqie.SiteID || ext.SiteID() == jjwxc.SiteID {
 		targetURL = mediacore.CleanSource(targetURL)
 	}
 	fmt.Printf("正在使用 [%s] 解析器解析: %s\n", ext.SiteID(), targetURL)
@@ -392,9 +393,9 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 
 	if *resume {
 		mergedEPUB := ext.SiteID() == lofter.SiteID && *saveMode == "merge" && (*documentFormat == "" || *documentFormat == "epub")
-		bookResume := ext.SiteID() == fanqie.SiteID
+		bookResume := ext.SiteID() == fanqie.SiteID || ext.SiteID() == jjwxc.SiteID
 		if !mergedEPUB && !bookResume && ext.SiteID() != "bilibili" && ext.SiteID() != "youtube" {
-			return errors.New("CLI 恢复适用于 Bilibili、YouTube 单视频轨道、LOFTER 合并 EPUB 及番茄小说归档")
+			return errors.New("CLI 恢复适用于 Bilibili、YouTube 单视频轨道、LOFTER 合并 EPUB 及原生小说归档")
 		}
 		out, err := filepath.Abs(*outputDir)
 		if err != nil {
@@ -410,13 +411,14 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	if ext.SiteID() != lofter.SiteID && (*saveMode != "separate" || *works != "") {
 		return errors.New("合集参数仅适用于 LOFTER")
 	}
-	if ext.SiteID() != lofter.SiteID && ext.SiteID() != fanqie.SiteID && *documentFormat != "" {
+	isNativeNovel := ext.SiteID() == fanqie.SiteID || ext.SiteID() == jjwxc.SiteID
+	if ext.SiteID() != lofter.SiteID && !isNativeNovel && *documentFormat != "" {
 		return errors.New("文档格式参数仅适用于 LOFTER 或小说平台")
 	}
-	if ext.SiteID() != fanqie.SiteID && *chapters != "" {
+	if !isNativeNovel && *chapters != "" {
 		return errors.New("章节参数仅适用于小说平台")
 	}
-	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID || ext.SiteID() == fanqie.SiteID {
+	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID || isNativeNovel {
 		targetURL = mediacore.CleanSource(targetURL)
 	}
 	fmt.Printf("正在解析资源: %s\n", targetURL)
@@ -436,20 +438,30 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		return fmt.Errorf("创建输出目录失败: %w", err)
 	}
 
-	if media.BookSource != nil && ext.SiteID() == fanqie.SiteID {
+	if media.BookSource != nil && isNativeNovel {
 		if *audioOnly || *videoOnly || *audioIdx != -1 || *videoIdx != -1 || *audioKey != "" || *videoKey != "" || *mediaIndex != 0 {
-			return errors.New("番茄小说不接受音视频轨道参数")
+			return errors.New("小说平台不接受音视频轨道参数")
 		}
-		fq, ok := ext.(*fanqie.Extractor)
-		if !ok {
+		book := *media.BookSource
+		var (
+			revision string
+			source   mediacore.BookChapterSource
+		)
+		switch e := ext.(type) {
+		case *fanqie.Extractor:
+			revision = e.Revision()
+			source = e.BookChapterAdapter(book.ID)
+		case *jjwxc.Extractor:
+			revision = e.Revision()
+			source = e.BookChapterAdapter(book.ID)
+		default:
 			return extractor.ErrUnsupportedMedia
 		}
 		fmtChoice := *documentFormat
 		if fmtChoice == "" {
 			fmtChoice = "epub"
 		}
-		book := *media.BookSource
-		ids, err := selectBookChapters(ctx, fq.Revision(), book, *chapters)
+		ids, err := selectBookChapters(ctx, revision, book, *chapters)
 		if err != nil {
 			return err
 		}
@@ -457,7 +469,7 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		if err != nil {
 			return err
 		}
-		path, err := mediacore.ArchiveBookSource(ctx, fq.BookChapterAdapter(book.ID), book, ids, out, fmtChoice, func(p mediacore.BookArchiveProgress) {
+		path, err := mediacore.ArchiveBookSource(ctx, source, book, ids, out, fmtChoice, func(p mediacore.BookArchiveProgress) {
 			if p.Publishing {
 				fmt.Fprintf(os.Stderr, "正在生成最终文档（已成功 %d / %d 章）...\n", p.Ready, p.Total)
 				return
