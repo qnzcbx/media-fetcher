@@ -3,7 +3,9 @@ package pinterest
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/gif"
@@ -384,4 +386,87 @@ func TestValidateFile(t *testing.T) {
 	if err := ValidateFile(t.Context(), pngPath, extractor.VideoStream{Container: "png", Size: int64(pngBuf.Len()) + 100}); !errors.Is(err, downloader.ErrIncompleteDownload) {
 		t.Fatalf("截断文件应返回 ErrIncompleteDownload，实际 %v", err)
 	}
+}
+
+func TestMediaItemLimitSemantics(t *testing.T) {
+	t.Run("Carousel 超过 32 项时记入 UnavailableMedia 不静默丢弃", func(t *testing.T) {
+		slots := make([]map[string]any, 35)
+		for i := range slots {
+			slots[i] = map[string]any{
+				"id": fmt.Sprintf("slot-%d", i+1),
+				"images": map[string]any{
+					"736x": map[string]any{
+						"url":    fmt.Sprintf("https://i.pinimg.com/736x/aa/bb/cc/c%02d.jpg", i+1),
+						"width":  736,
+						"height": 736,
+					},
+				},
+			}
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"resource_response": map[string]any{
+				"data": map[string]any{
+					"id":            "999000111",
+					"title":         "Large Carousel",
+					"carousel_data": map[string]any{"carousel_slots": slots},
+				},
+			},
+		})
+		e := newTestExtractor(func(req *http.Request) (*http.Response, error) {
+			if req.Method == http.MethodHead {
+				return mockHeadResp(req, http.StatusOK, "image/jpeg", 4096), nil
+			}
+			return mockResp(req, http.StatusOK, map[string]string{"Content-Type": "application/json"}, string(payload)), nil
+		})
+		info, err := e.Extract(t.Context(), "https://www.pinterest.com/pin/999000111/", extractor.ExtractOptions{})
+		if err != nil {
+			t.Fatalf("Extract 失败: %v", err)
+		}
+		if len(info.MediaItems) != maxMediaItems || info.UnavailableMedia != 3 {
+			t.Fatalf("应保留 %d 项并报告 3 项未展示，实际 items=%d unavailable=%d", maxMediaItems, len(info.MediaItems), info.UnavailableMedia)
+		}
+	})
+
+	t.Run("Story Pin 超过 32 项时同样受限并报告未展示计数", func(t *testing.T) {
+		pages := make([]map[string]any, 35)
+		for i := range pages {
+			pages[i] = map[string]any{
+				"id": fmt.Sprintf("pg-%d", i+1),
+				"blocks": []map[string]any{{
+					"type": "story_pin_image_block",
+					"image": map[string]any{
+						"images": map[string]any{
+							"originals": map[string]any{
+								"url":    fmt.Sprintf("https://i.pinimg.com/originals/aa/bb/cc/s%02d.jpg", i+1),
+								"width":  800,
+								"height": 1200,
+							},
+						},
+					},
+				}},
+			}
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"resource_response": map[string]any{
+				"data": map[string]any{
+					"id":             "999000222",
+					"title":          "Large Story",
+					"story_pin_data": map[string]any{"pages": pages},
+				},
+			},
+		})
+		e := newTestExtractor(func(req *http.Request) (*http.Response, error) {
+			if req.Method == http.MethodHead {
+				return mockHeadResp(req, http.StatusOK, "image/jpeg", 4096), nil
+			}
+			return mockResp(req, http.StatusOK, map[string]string{"Content-Type": "application/json"}, string(payload)), nil
+		})
+		info, err := e.Extract(t.Context(), "https://www.pinterest.com/pin/999000222/", extractor.ExtractOptions{})
+		if err != nil {
+			t.Fatalf("Extract 失败: %v", err)
+		}
+		if len(info.MediaItems) != maxMediaItems || info.UnavailableMedia != 3 {
+			t.Fatalf("Story 应保留 %d 项并报告 3 项未展示，实际 items=%d unavailable=%d", maxMediaItems, len(info.MediaItems), info.UnavailableMedia)
+		}
+	})
 }

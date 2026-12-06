@@ -14,11 +14,18 @@ func validateDownload(p DownloadParams, site string) error {
 	hasVideo := p.VideoID >= 0 || p.VideoKey != ""
 	hasAudio := p.AudioID >= 0 || p.AudioKey != ""
 	if p.BookArchive != nil {
-		if (site != mediacore.BookSourceSite && !mediacore.IsNativeBookSite(site)) || p.Mode != "archive" || hasVideo || hasAudio || p.AccountID != "" || p.LofterArchive != nil ||
+		if (site != mediacore.BookSourceSite && !mediacore.IsNativeBookSite(site)) || p.Mode != "archive" || hasVideo || hasAudio || p.AccountID != "" || p.LofterArchive != nil || p.ArticleArchive != nil ||
 			p.AudioFormat != "" || len(p.MediaSelections) != 0 || len(p.SelectedImage) != 0 || !mediacore.ValidBookIdentity(p.MediaID) {
 			return errors.New("书源归档参数与资源不匹配")
 		}
 		return mediacore.ValidateBookArchive(*p.BookArchive)
+	}
+	if p.ArticleArchive != nil {
+		if p.Mode != "archive" || hasVideo || hasAudio || p.LofterArchive != nil ||
+			p.AudioFormat != "" || len(p.MediaSelections) != 0 || len(p.SelectedImage) != 0 {
+			return errors.New("文章归档参数与资源不匹配")
+		}
+		return mediacore.ValidateArticleArchive(*p.ArticleArchive)
 	}
 	if p.LofterArchive != nil {
 		if site != lofter.SiteID || p.Mode != "archive" || hasVideo || hasAudio ||

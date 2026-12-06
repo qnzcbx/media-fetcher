@@ -52,7 +52,16 @@ try {
     extractSingleSupportedURL("X 分享 https://twitter.com/user/status/1600649710662213632/video/2?s=20#share！"),
     "https://twitter.com/user/status/1600649710662213632/video/2",
   );
+  assert.equal(
+    extractSingleSupportedURL("X 图片 https://x.com/user/status/1600649710662213632/photo/1?t=abc"),
+    "https://x.com/user/status/1600649710662213632/photo/1",
+  );
+  assert.equal(
+    extractSingleSupportedURL("https://mobile.x.com/i/status/1600649710662213632?s=46"),
+    "https://mobile.x.com/i/status/1600649710662213632",
+  );
   assert.equal(isAutoDetectableMediaURL("https://x.com/i/web/status/1600649710662213632"), true);
+  assert.equal(isAutoDetectableMediaURL("https://x.com/i/article/2013035974616387584"), true);
   const blueskyPost = "https://bsky.app/profile/did:plc:z72i7hdynmk6r22z27h6tvur/post/3l3vgf77uco2g";
   assert.equal(extractSingleSupportedURL("转发 https://instagram.com/reel/Chunk8-jurw/?igsh=share#test"), "https://www.instagram.com/reel/Chunk8-jurw/");
   assert.equal(isAutoDetectableMediaURL("https://www.instagram.com/tv/BkQjCfsBIzi/"), true);
@@ -180,7 +189,8 @@ try {
     "https://youtube.com.evil.org/watch?v=jNQXAC9IVRw",
     "https://x.com.evil.org/user/status/1600649710662213632",
     "https://x.com/user/status/1600649710662213632/video/0",
-    "https://x.com/user/status/1600649710662213632/photo/1",
+    "https://x.com/user/status/1600649710662213632/photo/0",
+    "https://x.com/home",
   ]) {
     assert.equal(extractSingleSupportedURL(text), "", `should ignore: ${text}`);
   }

@@ -598,6 +598,8 @@ func (e *Extractor) buildMediaInfo(ctx context.Context, pinID, canonical string,
 	return info, nil
 }
 
+const maxMediaItems = 32
+
 func (e *Extractor) extractStoryPin(ctx context.Context, pinID, canonical, title string, pin pinData, pinPreview string) ([]extractor.MediaItem, int, error) {
 	story := pin.StoryPinData
 	var (
@@ -626,6 +628,10 @@ func (e *Extractor) extractStoryPin(ctx context.Context, pinID, canonical, title
 			switch {
 			case isStoryVideoBlock(blk):
 				foundBlockMedia = true
+				if len(items) >= maxMediaItems {
+					unavailable++
+					continue
+				}
 				seq++
 				itemID := uniqueMediaID(seenIDs, fmt.Sprintf("v-%s-%d", pageID, bIdx+1))
 				cover := pickPreviewURL(pageImages(pg, blk))
@@ -644,6 +650,10 @@ func (e *Extractor) extractStoryPin(ctx context.Context, pinID, canonical, title
 
 			case isStoryImageBlock(blk):
 				foundBlockMedia = true
+				if len(items) >= maxMediaItems {
+					unavailable++
+					continue
+				}
 				seq++
 				itemID := uniqueMediaID(seenIDs, fmt.Sprintf("i-%s-%d", pageID, bIdx+1))
 				imgMap := pageImages(pg, blk)
@@ -663,6 +673,10 @@ func (e *Extractor) extractStoryPin(ctx context.Context, pinID, canonical, title
 		}
 
 		if !foundBlockMedia && pg.Video != nil && len(pg.Video.VideoList) > 0 {
+			if len(items) >= maxMediaItems {
+				unavailable++
+				continue
+			}
 			seq++
 			itemID := uniqueMediaID(seenIDs, "v-"+pageID)
 			cover := pickPreviewURL(pageImages(pg, pinStoryBlock{}))
@@ -680,6 +694,10 @@ func (e *Extractor) extractStoryPin(ctx context.Context, pinID, canonical, title
 			}
 		} else if !foundBlockMedia {
 			if imgMap := pageImages(pg, pinStoryBlock{}); len(imgMap) > 0 {
+				if len(items) >= maxMediaItems {
+					unavailable++
+					continue
+				}
 				seq++
 				itemID := uniqueMediaID(seenIDs, "i-"+pageID)
 				item, err := e.buildImageItem(ctx, pinID, itemID, seq, title, canonical, imgMap, true)
@@ -698,8 +716,10 @@ func (e *Extractor) extractStoryPin(ctx context.Context, pinID, canonical, title
 }
 
 func (e *Extractor) extractCarouselPin(ctx context.Context, pinID, canonical, title string, slots []pinCarouselSlot) ([]extractor.MediaItem, int, error) {
-	if len(slots) > 32 {
-		slots = slots[:32]
+	overflow := 0
+	if len(slots) > maxMediaItems {
+		overflow = len(slots) - maxMediaItems
+		slots = slots[:maxMediaItems]
 	}
 	type slotRes struct {
 		item extractor.MediaItem
@@ -733,7 +753,7 @@ func (e *Extractor) extractCarouselPin(ctx context.Context, pinID, canonical, ti
 
 	var (
 		items       []extractor.MediaItem
-		unavailable int
+		unavailable = overflow
 		firstErr    error
 	)
 	for _, r := range results {

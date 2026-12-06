@@ -4,6 +4,27 @@ import { bind, event } from "mygo-runtime";
 
 // ---- Types ----
 
+export interface ArticleArchiveOptions {
+  format: string;
+}
+
+export interface ArticleWork {
+  id?: string;
+  kind?: string;
+  title?: string;
+  author?: string;
+  authorHandle?: string;
+  sourceUrl?: string;
+  coverUrl?: string;
+  publishedAt?: number;
+  updatedAt?: number;
+  wordCount: number;
+  paragraphs: string[];
+  truncated?: boolean;
+  complete: boolean;
+  defaultFormat?: string;
+}
+
 export interface AudioStream {
   kind?: string;
   mime_type?: string;
@@ -152,6 +173,7 @@ export interface DownloadFileState {
 
 export interface DownloadParams {
   BookArchive?: BookArchiveOptions;
+  ArticleArchive?: ArticleArchiveOptions;
   LofterArchive?: LofterArchiveOptions;
   MediaSelections: MediaSelection[];
   Mode: string;
@@ -313,6 +335,7 @@ export interface LofterWork {
 /** MediaInfoResponse 发送给前端的媒体信息响应结构体 */
 export interface MediaInfoResponse {
   bookSource?: BookSourceWork;
+  article?: ArticleWork;
   lofterWork?: LofterWork;
   lofterCollection?: LofterCollection;
   type: MediaType;

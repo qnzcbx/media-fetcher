@@ -42,8 +42,13 @@ func CollectionFetcher(site string, client *http.Client, batch downloader.MediaP
 		case pinterest.SiteID:
 			opts.MaxBytes = pinterest.DownloadLimit(stream)
 			fetchClient = pinterest.DownloadClient()
-		case "twitter":
-			opts.Filename = "source.mp4"
+		case twitter.SiteID:
+			if CollectionKind(item, stream) == "image" {
+				opts.MaxBytes = twitter.DownloadLimit(stream)
+				fetchClient = twitter.DownloadClient(stream, client)
+			} else {
+				opts.Filename = "source.mp4"
+			}
 		default:
 			return "", "", extractor.ErrUnsupportedMedia
 		}
@@ -56,6 +61,9 @@ func CollectionFetcher(site string, client *http.Client, batch downloader.MediaP
 		}
 		if site == pinterest.SiteID {
 			return path, stream.Container, pinterest.ValidateFile(ctx, path, stream)
+		}
+		if site == twitter.SiteID && CollectionKind(item, stream) == "image" {
+			return path, stream.Container, twitter.ValidateImageFile(ctx, path, stream)
 		}
 		return downloader.PrepareProgressiveMP4(ctx, path, work, mode, audioFormat, stream.HasAudio, func(stage string) {
 			if progress != nil {

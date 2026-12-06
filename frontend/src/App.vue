@@ -137,6 +137,7 @@ const {
   handleStartDownload,
   handleLofterCollection,
   handleCollectionDownload,
+  handleArticleArchive,
   handleSwitchBookSource,
   handleDiscoverBookSources,
   handleCancelBookSourceDiscovery,
@@ -466,14 +467,16 @@ const openCredentials = () => {
     />
 
     <MediaCollectionGrid
-      v-if="pickerMedia && isCollectionSite(pickerMedia.siteId)"
-      :items="pickerMedia.mediaItems"
+      v-if="pickerMedia && (isCollectionSite(pickerMedia.siteId) || pickerMedia.article)"
+      :items="pickerMedia.mediaItems ?? []"
       :unavailable="pickerMedia.unavailableMedia"
+      :article="pickerMedia.article"
       :previewMap="previewMap"
       :busy="submitting"
       :error="submitError"
       @close="closeResourcePicker"
       @download="handleCollectionDownload"
+      @archive="handleArticleArchive"
     />
 
     <BookSourcePicker

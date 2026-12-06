@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,61 +23,41 @@ import (
 	coreruntime "media-fetcher/core/runtime"
 )
 
-var linkPattern = regexp.MustCompile(`https?://[^\s<>"'，。！？；【】（）]+`)
-var postPath = regexp.MustCompile(`^/(?:i/web|[a-zA-Z0-9_]{1,15})/status/([1-9][0-9]{0,19})(/video/[1-9][0-9]{0,2})?/?$`)
-var mediaIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
-
-type target struct {
-	post, canonical string
-	index           int
-}
-
-func parseTarget(raw string) (target, error) {
-	if link := linkPattern.FindString(raw); link != "" {
-		raw = strings.TrimRight(link, `,.)]）》】`)
-	}
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.User != nil || u.Port() != "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return target{}, extractor.ErrInvalidURL
-	}
-	switch strings.ToLower(u.Hostname()) {
-	case "x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.twitter.com":
-	default:
-		return target{}, extractor.ErrInvalidURL
-	}
-	m := postPath.FindStringSubmatch(u.EscapedPath())
-	if m == nil {
-		return target{}, extractor.ErrInvalidURL
-	}
-	index, _ := strconv.Atoi(strings.TrimPrefix(m[2], "/video/"))
-	return target{post: m[1], canonical: "https://x.com/i/web/status/" + m[1] + m[2], index: index}, nil
-}
-
-// CleanSource 清理分享参数，保留明确指定的平台视频序号。
-func CleanSource(raw string) string {
-	t, err := parseTarget(raw)
-	if err != nil {
-		return ""
-	}
-	return t.canonical
-}
-
-// Extractor 只使用匿名 X 帖子元数据与受信任的直连媒体。
+// Extractor 优先使用纯 Go 匿名原生解析 X 图片、视频、GIF、长推文与 Articles，
+// 仅在卡片视频或原生 GraphQL 查询标识不可用时回退至既有 yt-dlp 视频路线。
 type Extractor struct {
-	client *http.Client
-	probe  func(context.Context, string, map[string]string) (downloader.MediaProbe, int64, bool, error)
+	client    *http.Client
+	apiClient *http.Client
+	apiOrigin string
+	probe     func(context.Context, string, map[string]string) (downloader.MediaProbe, int64, bool, error)
+	headImg   func(context.Context, string) (string, int64, bool)
+
+	guestMu    sync.Mutex
+	guestToken string
+	guestAt    time.Time
 }
 
 func New(cred *auth.CredentialService) *Extractor {
-	client := MediaClient(cred.GetAnonymousClient("twitter"))
-	e := &Extractor{client: client}
+	var base *http.Client
+	if cred != nil {
+		base = cred.GetAnonymousClient(SiteID)
+	}
+	e := &Extractor{
+		client:    MediaClient(base),
+		apiClient: newAPIClient(base),
+		apiOrigin: xDefaultAPIOrigin,
+	}
 	e.probe = e.probePrefix
 	return e
 }
-func (*Extractor) SiteID() string        { return "twitter" }
+
+func (*Extractor) SiteID() string        { return SiteID }
 func (*Extractor) Match(raw string) bool { _, err := parseTarget(raw); return err == nil }
 
 func (e *Extractor) Extract(ctx context.Context, raw string, opt extractor.ExtractOptions) (*extractor.MediaInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if opt.RequireAuth || opt.AccountID != "" {
 		return nil, fmt.Errorf("%w: X 当前仅支持匿名解析", extractor.ErrAPIDenied)
 	}
@@ -86,9 +65,31 @@ func (e *Extractor) Extract(ctx context.Context, raw string, opt extractor.Extra
 	if err != nil {
 		return nil, err
 	}
+	if t.articleID != "" {
+		return nil, fmt.Errorf("%w: X 文章直链需登录后反查发布帖，请粘贴该文章对应的状态帖链接（x.com/.../status/...）", extractor.ErrAPIDenied)
+	}
+
+	// 1. 原生 GraphQL 路线优先（图片、多图、视频、GIF、长推文、X Articles）。
+	info, nativeErr := e.extractNative(ctx, t)
+	if nativeErr == nil {
+		return info, nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	// 2. 明确访问拒绝、登录限制、限频、帖子删除或网络异常时，严禁通过另一条路线规避限制。
+	// 仅在卡片视频或原生 GraphQL 查询标识不可用（且非显式 /photo/ 链接）时尝试既有 yt-dlp 视频辅助路线。
+	if t.mediaKind == "photo" || (!errors.Is(nativeErr, errGraphQLSchema) && !errors.Is(nativeErr, errTweetCardVideo)) {
+		return nil, nativeErr
+	}
+	return e.extractWithYTDLP(ctx, t)
+}
+
+func (e *Extractor) extractWithYTDLP(ctx context.Context, t target) (*extractor.MediaInfo, error) {
 	tool, err := coreruntime.ResolveYTDLP(coreruntime.Options{})
 	if err != nil {
-		return nil, fmt.Errorf("未找到 X 解析组件 yt-dlp: %w", err)
+		return nil, fmt.Errorf("未找到 X 视频辅助解析组件 yt-dlp: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -121,7 +122,7 @@ func classify(stderr string) error {
 	case strings.Contains(s, "login") || strings.Contains(s, "log in") || strings.Contains(s, "protected"):
 		return fmt.Errorf("%w: 此 X 帖子需要登录或访问授权", extractor.ErrAPIDenied)
 	case strings.Contains(s, "not found") || strings.Contains(s, "deleted") || strings.Contains(s, "404") || strings.Contains(s, "does not exist"):
-		return fmt.Errorf("%w: X 帖子不存在或已删除", extractor.ErrAPIDenied)
+		return fmt.Errorf("%w: X 帖子不存在或已删除", extractor.ErrResourceExpired)
 	case strings.Contains(s, "no video could be found") || strings.Contains(s, "is not a video"):
 		return fmt.Errorf("%w: X 帖子未返回视频，可能仅有静态图片或匿名元数据不可用", extractor.ErrUnsupportedMedia)
 	case strings.Contains(s, "403") || strings.Contains(s, "401") || strings.Contains(s, "unavailable"):
@@ -180,7 +181,7 @@ func (e *Extractor) parse(ctx context.Context, t target, raw []byte) (*extractor
 	if t.index > 0 && post.Type == "playlist" {
 		return nil, fmt.Errorf("%w: X 未能定位链接指定的视频", extractor.ErrAPIDenied)
 	}
-	result := &extractor.MediaInfo{SiteID: "twitter", ID: t.post, Title: post.Title, Author: post.Uploader, IsAnonymous: true, SourceURL: t.canonical, Type: extractor.MediaTypeVideo}
+	result := &extractor.MediaInfo{SiteID: SiteID, ID: t.post, Title: post.Title, Author: post.Uploader, IsAnonymous: true, SourceURL: t.canonical, Type: extractor.MediaTypeVideo}
 	items := make([]extractor.MediaItem, len(entries))
 	probeSlots := make(chan struct{}, 4)
 	var wg sync.WaitGroup
@@ -379,24 +380,6 @@ func (e *Extractor) stream(ctx context.Context, f format, item entry, u *url.URL
 	return extractor.VideoStream{ID: i, StreamKey: key, QualityGroupKey: group, QualityLabel: label, URL: f.URL, Headers: headers, Container: "mp4", MIMEType: "video/mp4", Width: f.Width, Height: f.Height, FrameRate: fpsLabel, Codec: codec, Bandwidth: int64(f.TBR * 1000), Size: size, ChunkSize: chunkSize, HasAudio: hasAudio, Animated: animated, SizeEstimate: f.Estimate}, duration
 }
 
-func trustedURL(raw, host string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && strings.EqualFold(u.Host, host) && u.User == nil
-}
-
-// MediaClient 复用应用代理，且 MP4 请求及跳转始终限定在平台 CDN。
-func MediaClient(base *http.Client) *http.Client {
-	client := *base
-	client.Jar = nil
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 5 || !trustedURL(req.URL.String(), "video.twimg.com") {
-			return errors.New("X 媒体跳转超出 CDN 边界")
-		}
-		return nil
-	}
-	return &client
-}
-
 // probePrefix 只读取有限 MP4 文件头，用本地 ffprobe 核验未知轨道，不将远端地址交给子进程。
 func (e *Extractor) probePrefix(ctx context.Context, raw string, headers map[string]string) (downloader.MediaProbe, int64, bool, error) {
 	const limit = 1 << 20
@@ -446,9 +429,6 @@ func (e *Extractor) probePrefix(ctx context.Context, raw string, headers map[str
 	return p, size, resp.StatusCode == http.StatusPartialContent, nil
 }
 
-// IsCoverURL 限制 X 封面来源。
-func IsCoverURL(raw string) bool { return trustedURL(raw, "pbs.twimg.com") }
-
 func frameRate(raw string) float64 {
 	a, b, ok := strings.Cut(raw, "/")
 	if !ok {
@@ -463,9 +443,4 @@ func frameRate(raw string) float64 {
 		return v
 	}
 	return 0
-}
-
-// ValidSelection 检查来自入口的帖子、媒体及规格标识。
-func ValidSelection(postID, mediaID, streamKey string) bool {
-	return mediaIDPattern.MatchString(postID) && mediaIDPattern.MatchString(mediaID) && streamKey != "" && len(streamKey) <= 2048
 }

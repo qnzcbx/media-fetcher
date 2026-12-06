@@ -342,6 +342,19 @@ export function createDownloads(api = downloadAPI) {
         itemId: "document",
       }]));
     }
+    if (params.ArticleArchive) {
+      const coverKey = media.article?.coverUrl || media.coverUrl;
+      const preview = params.CoverPreview || (coverKey ? previews[coverKey] : "") || "";
+      return !!(await start(params, [{
+        siteId: media.siteId,
+        title: media.article?.title || media.title,
+        kind: "document",
+        format: params.ArticleArchive.format,
+        preview,
+        resourceId: 1,
+        itemId: "document",
+      }]));
+    }
     const archive = params.LofterArchive;
     if (archive) {
       const kind = archive.Format === "images" ? "image" : "document";

@@ -1,5 +1,5 @@
 import { computed, ref, type Ref } from "vue";
-import { DesktopService, type Episode, type BookArchiveOptions, type BookSourceWork, type BookTextSource, type LofterArchiveOptions, type MediaInfoResponse, type MediaSelection } from "../mygo";
+import { DesktopService, type ArticleArchiveOptions, type Episode, type BookArchiveOptions, type BookSourceWork, type BookTextSource, type LofterArchiveOptions, type MediaInfoResponse, type MediaSelection } from "../mygo";
 import { audioKey, getUniqueVideoStreams } from "../utils/media";
 import { closeActiveActionMenu } from "./useActionMenu";
 import { canUnlock, resolveParseTarget, type useCredentials } from "./useCredentials";
@@ -21,7 +21,7 @@ export const isCollectionSite = (site: string) =>
 
 const twitterID = /^[1-9][0-9]{0,19}$/;
 const quickGifSelection = (media: MediaInfoResponse): MediaSelection | undefined => {
-  if (media.siteId !== "twitter" || media.unavailableMedia !== 0 || media.mediaItems?.length !== 1)
+  if (media.siteId !== "twitter" || media.unavailableMedia !== 0 || media.mediaItems?.length !== 1 || media.article)
     return;
   const item = media.mediaItems[0];
   if (item.type !== "animated" || !twitterID.test(item.postId) || !twitterID.test(item.id)) return;
@@ -346,6 +346,38 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     if (result) applyResult(url, result);
   };
 
+  const handleArticleArchive = async (archive: ArticleArchiveOptions) => {
+    if (isParsing.value || !snapshot || mediaInfo.value !== snapshot.media) return;
+    const original = snapshot;
+    const { url, media } = original;
+    if (!media.article) return;
+    const coverKey = media.article.coverUrl || media.coverUrl;
+    const params = {
+      MediaSelections: [],
+      ArticleArchive: archive,
+      LofterArchive: undefined,
+      BookArchive: undefined,
+      Title: media.article.title || media.title,
+      MediaID: media.id,
+      SpeedLimit: 0,
+      URL: url,
+      Mode: "archive",
+      AudioFormat: "",
+      PreviewURLs: coverKey ? [coverKey] : [],
+      CoverPreview: coverKey ? (previewMap.value[coverKey] ?? "") : "",
+      AccountID: media.usedAccountId,
+      OutputDir: options.downloadDirectory.value,
+      VideoID: -1,
+      VideoCodec: "",
+      VideoKey: "",
+      AudioID: -1,
+      AudioKey: "",
+      SelectedImage: [],
+    };
+    if ((await doDownload(params, media, previewMap.value)) && snapshot === original && mediaInfo.value === media)
+      closeResourcePicker();
+  };
+
   const handleCollectionDownload = async (
     selection: MediaSelection[],
     onAccepted?: (card: GalleryCard) => void,
@@ -412,7 +444,7 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     episodeOptions, selectedEpisodeURL, previewMap, selectedImages, toggleImage, toggleAllImages,
     selectedVideoID, selectedVideoCodec, selectedVideoGroupKey, selectedVideoKey, selectedAudioID, selectedAudioKey,
     selectVideo, selectAudio, uniqueVideoStreams, showUnlockCard, handleParse, closeResourcePicker,
-    handleEpisode, handleStartDownload, handleLofterCollection, handleCollectionDownload,
+    handleEpisode, handleStartDownload, handleLofterCollection, handleCollectionDownload, handleArticleArchive,
     handleSwitchBookSource, handleDiscoverBookSources, handleCancelBookSourceDiscovery, handleUnlock,
   };
 }

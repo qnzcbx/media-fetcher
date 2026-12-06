@@ -1,4 +1,5 @@
-const X_STATUS_RE = /^\/(?:i\/web|[a-zA-Z0-9_]{1,15})\/status\/[1-9][0-9]{0,19}(?:\/video\/[1-9][0-9]{0,2})?\/?$/;
+const X_STATUS_RE = /^\/(?:i\/web|i|[a-zA-Z0-9_]{1,15})\/status\/[1-9][0-9]{0,19}(?:\/(?:video|photo)\/[1-9][0-9]{0,2})?\/?$/;
+const X_ARTICLE_RE = /^\/i\/article\/[1-9][0-9]{0,19}\/?$/;
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const BILIBILI_VIDEO_RE = /^\/video\/BV[0-9A-Za-z]+(?:\/)?$/i;
 const BILIBILI_BANGUMI_RE = /^\/bangumi\/play\/(?:ep|ss)\d+(?:\/)?$/i;
@@ -238,7 +239,7 @@ export const getSiteIdFromURL = (url: string): string => {
     if (isPinterestHost(host)) {
       return !parsed.port && PINTEREST_PIN_RE.test(pathname) ? "pinterest" : "";
     }
-    if (["x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.twitter.com"].includes(host)) return !parsed.port && X_STATUS_RE.test(pathname) ? "twitter" : "";
+    if (["x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.x.com", "mobile.twitter.com"].includes(host)) return !parsed.port && (X_STATUS_RE.test(pathname) || X_ARTICLE_RE.test(pathname)) ? "twitter" : "";
     if (host === "www.bilibili.com" || host === "bilibili.com" || host === "m.bilibili.com") return "bilibili";
     if (host === "fanqienovel.com" || host === "www.fanqienovel.com") {
       return !parsed.port && (FANQIE_BOOK_RE.test(pathname) || FANQIE_CHAPTER_RE.test(pathname)) ? "fanqie" : "";

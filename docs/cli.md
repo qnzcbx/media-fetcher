@@ -1,6 +1,6 @@
 # 命令行使用
 
-CLI 与桌面端共用十一站装配、媒体下载、封装和不可覆盖发布。同名文件自动顺延。批次部分成功时，CLI 保留已发布文件、列出成功与失败数并返回非零退出码。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
+CLI 与桌面端共用十二站装配、媒体下载、封装、文章归档和不可覆盖发布。同名文件自动顺延。批次部分成功时，CLI 保留已发布文件、列出成功与失败数并返回非零退出码。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
 
 Bilibili 和 YouTube 单视频可加上 `-resume` 保留可验证的轨道断点。中断后在相同输出位置重跑同一命令。指定轨道键可以固定已选规格。
 
@@ -22,6 +22,11 @@ go run ./cmd/media-fetcher-cli extract -account ACCOUNT_ID "https://www.bilibili
 
 # 下载完整视频（按编码自动无损封装 MP4 / WebM / MKV）
 go run ./cmd/media-fetcher-cli download -output ".\downloads" "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+
+# X（Twitter）：下载公开帖子全部图片/视频/GIF，指定 /photo/N、/video/N，或用 -format 导出正文/长推文/X Articles
+go run ./cmd/media-fetcher-cli extract "https://x.com/i2cjak/status/2012552153479389277"
+go run ./cmd/media-fetcher-cli download -output ".\downloads" "https://x.com/perrypumas/status/894001459754180609"
+go run ./cmd/media-fetcher-cli download -format epub -output ".\downloads" "https://x.com/i2cjak/status/2012552153479389277"
 
 # Bluesky、Instagram 和 TikTok 按帖子顺序下载全部可用媒体，可用 -media 2 选择第 2 项
 go run ./cmd/media-fetcher-cli download -output ".\downloads" "https://bsky.app/profile/bsky.app/post/3mnslrkd6ok2g"
@@ -64,13 +69,13 @@ go run ./cmd/media-fetcher-cli download -chapters 1-3 -format epub -output ".\do
 | --- | --- |
 | `-output` | 输出目录，默认当前目录 |
 | `-account`、`-require-auth` | 指定账号或要求使用有效登录凭证，适用于解析与下载 |
-| `-media` | 多媒体帖的资源序号，从 1 开始。X 多资源帖需选定一项，也可使用帖子链接的 `/video/N`；适用于 X、Bluesky、Instagram、TikTok 与 Pinterest |
+| `-media` | 多媒体帖的资源序号，从 1 开始。X 支持默认下载全部媒体，也可用 `-media` 或链接中的 `/photo/N`、`/video/N` 定位单项；适用于 X、Bluesky、Instagram、TikTok 与 Pinterest |
 | `-video`、`-audio` | 从 0 开始选择轨道 |
 | `-video-key`、`-audio-key` | 使用解析结果中的轨道键精确选择规格 |
 | `-video-only`、`-audio-only` | 仅下载指定类型的轨道 |
 | `-audio-format` | 音频输出，支持 `original`、`m4a`、`mp3` |
 | `-resume` | 保留 Bilibili 或 YouTube 单视频的可验证断点，使用同一命令继续 |
-| `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号；番茄小说、晋江文学城、起点中文网与 QQ 阅读也使用 `-format` |
+| `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号；X 正文/长推文/Articles、番茄小说、晋江文学城、起点中文网与 QQ 阅读也使用 `-format` |
 | `-chapters` | 选择番茄小说、晋江文学城、起点中文网、QQ 阅读或本地书源的章节序号或区间（从 1 开始，如 `1,4-7`） |
 | `-export-partial` | 文学归档部分章节失败时，显式将已成功获取的章节导出为「（选集）」（默认关闭，不自动输出残缺成品） |
 

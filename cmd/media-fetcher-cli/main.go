@@ -159,6 +159,9 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	if work := media.LofterWork; work != nil {
 		fmt.Printf("正文：%d 字，图片：%d 张\n", work.WordCount, len(media.Images))
 	}
+	if art := media.Article; art != nil {
+		fmt.Printf("文章/正文：%s，%d 字，插图：%d 张（完整=%v，推荐格式=%s）\n", art.Kind, art.WordCount, len(art.Images), art.Complete, art.DefaultFormat)
+	}
 	if book := media.BookSource; book != nil {
 		if book.Status != "" {
 			fmt.Printf("状态: %s\n", book.Status)
@@ -413,8 +416,8 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	if ext.SiteID() != lofter.SiteID && (*saveMode != "separate" || *works != "") {
 		return errors.New("合集参数仅适用于 LOFTER")
 	}
-	if ext.SiteID() != lofter.SiteID && !isNativeNovel && *documentFormat != "" {
-		return errors.New("文档格式参数仅适用于 LOFTER 或小说平台")
+	if ext.SiteID() != lofter.SiteID && ext.SiteID() != "twitter" && !isNativeNovel && *documentFormat != "" {
+		return errors.New("文档格式参数仅适用于 LOFTER、X 或小说平台")
 	}
 	if !isNativeNovel && *chapters != "" {
 		return errors.New("章节参数仅适用于小说平台")
@@ -515,7 +518,41 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		}
 	}
 
+	if media.Article != nil && (*documentFormat != "" || len(media.MediaItems) == 0) {
+		if *audioOnly || *videoOnly || *audioIdx != -1 || *videoIdx != -1 || *audioKey != "" || *videoKey != "" || *mediaIndex != 0 {
+			return errors.New("文章归档不接受音视频轨道参数")
+		}
+		format := *documentFormat
+		if format == "" {
+			format = media.Article.DefaultFormat
+			if format == "" {
+				format = "md"
+			}
+		}
+		fetch := mediacore.ArticleImageDownloader(media.SiteID, credService.GetAnonymousClient(media.SiteID))
+		res, err := mediacore.ArchiveArticle(ctx, media, *outputDir, mediacore.ArticleArchiveOptions{Format: format}, fetch, func(out mediacore.ArticleArchiveOutput) {
+			fmt.Println("下载完成:", out.Path)
+		}, nil)
+		if res.CoverUnavailable {
+			fmt.Fprintln(os.Stderr, "文章封面不可用，已保存正文。")
+		}
+		return err
+	}
+
 	if media.SiteID == "twitter" {
+		if len(media.MediaItems) == 0 {
+			return errors.New("当前 X 帖子没有可下载的图片或视频附件")
+		}
+		client := mediacore.TwitterDownloadClient(credService.GetAnonymousClient("twitter"))
+		if *mediaIndex == 0 && !*videoOnly && !*audioOnly && *videoIdx == -1 && *videoKey == "" {
+			return downloadBatch(ctx, len(media.MediaItems), func(i int) error {
+				item := media.MediaItems[i]
+				if err := downloadCollectionItem(ctx, media.SiteID, client, item, *outputDir, "complete", "", -1, "", nil); err != nil {
+					return fmt.Errorf("媒体 %d：%w", item.Index, err)
+				}
+				return nil
+			})
+		}
 		if len(media.MediaItems) == 1 && *mediaIndex == 0 {
 			*mediaIndex = 1
 		}
@@ -523,7 +560,7 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 			for i, item := range media.MediaItems {
 				fmt.Printf("%d: %s\n", i+1, item.Title)
 			}
-			return errors.New("请使用 -media 指定列表序号，或使用 /video/N 链接")
+			return errors.New("请使用 -media 指定列表序号，或使用 /photo/N、/video/N 链接")
 		}
 		mode := "complete"
 		if *videoOnly {
@@ -532,7 +569,6 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		if *audioOnly {
 			mode = "audio"
 		}
-		client := mediacore.TwitterDownloadClient(credService.GetAnonymousClient("twitter"))
 		return downloadCollectionItem(ctx, media.SiteID, client, media.MediaItems[*mediaIndex-1], *outputDir, mode, *audioFormat, *videoIdx, *videoKey, nil)
 	}
 	if mediacore.IsCollectionSite(media.SiteID) {

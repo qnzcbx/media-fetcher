@@ -75,6 +75,26 @@ type LofterWork struct {
 	HTML               string   `json:"-"`
 }
 
+// ArticleWork 描述单篇可预览、可归档的公共图文文章或帖子正文。
+type ArticleWork struct {
+	ID            string      `json:"id,omitempty"`
+	Kind          string      `json:"kind,omitempty"` // "post" | "long_post" | "article"
+	Title         string      `json:"title,omitempty"`
+	Author        string      `json:"author,omitempty"`
+	AuthorHandle  string      `json:"authorHandle,omitempty"`
+	SourceURL     string      `json:"sourceUrl,omitempty"`
+	CoverURL      string      `json:"coverUrl,omitempty"`
+	PublishedAt   int64       `json:"publishedAt,omitempty"`
+	UpdatedAt     int64       `json:"updatedAt,omitempty"`
+	WordCount     int         `json:"wordCount"`
+	Paragraphs    []string    `json:"paragraphs"`
+	Truncated     bool        `json:"truncated,omitempty"`
+	Complete      bool        `json:"complete"`
+	DefaultFormat string      `json:"defaultFormat,omitempty"` // "md" | "epub"
+	HTML          string      `json:"-"`
+	Images        []ImageItem `json:"-"`
+}
+
 type LofterCollection struct {
 	CoverURL    string                 `json:"-"`
 	Description string                 `json:"description,omitempty"`
@@ -158,6 +178,7 @@ type MediaInfo struct {
 	VideoStreams     []VideoStream     `json:"video_streams,omitempty"`
 	AudioStreams     []AudioStream     `json:"audio_streams,omitempty"`
 	Images           []ImageItem       `json:"images,omitempty"`
+	Article          *ArticleWork      `json:"article,omitempty"`
 	LofterWork       *LofterWork       `json:"lofter_work,omitempty"`
 	LofterCollection *LofterCollection `json:"lofter_collection,omitempty"`
 	SourceURL        string            `json:"source_url"`

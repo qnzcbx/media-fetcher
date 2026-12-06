@@ -160,6 +160,7 @@ func (s *DesktopService) SetWindow(w *mygo.Window) {
 // MediaInfoResponse 发送给前端的媒体信息响应结构体
 type MediaInfoResponse struct {
 	BookSource       *extractor.BookSourceWork   `json:"bookSource,omitempty"`
+	Article          *extractor.ArticleWork      `json:"article,omitempty"`
 	LofterWork       *extractor.LofterWork       `json:"lofterWork,omitempty"`
 	LofterCollection *extractor.LofterCollection `json:"lofterCollection,omitempty"`
 	Type             extractor.MediaType         `json:"type"`
@@ -231,6 +232,7 @@ func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResp
 
 	return MediaInfoResponse{
 		BookSource: media.BookSource,
+		Article:    media.Article,
 		Type:       media.Type, LofterWork: media.LofterWork, LofterCollection: media.LofterCollection,
 		MediaItems: media.MediaItems, UnavailableMedia: media.UnavailableMedia,
 		Episodes: media.Episodes, SourceURL: media.SourceURL, SeasonTitle: media.SeasonTitle, EpisodeTitle: media.EpisodeTitle,
@@ -444,8 +446,9 @@ func (s *DesktopService) PollBiliQRCode(qrcodeKey string) (PollResult, error) {
 }
 
 type DownloadParams struct {
-	BookArchive     *mediacore.BookArchiveOptions   `json:"BookArchive,omitempty"`
-	LofterArchive   *mediacore.LofterArchiveOptions `json:"LofterArchive,omitempty"`
+	BookArchive     *mediacore.BookArchiveOptions    `json:"BookArchive,omitempty"`
+	ArticleArchive  *mediacore.ArticleArchiveOptions `json:"ArticleArchive,omitempty"`
+	LofterArchive   *mediacore.LofterArchiveOptions  `json:"LofterArchive,omitempty"`
 	relatedFiles    []string
 	MediaSelections []mediacore.MediaSelection
 	Mode            string
@@ -547,6 +550,10 @@ func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
 		opt := *params.BookArchive
 		opt.ChapterIDs = slices.Clone(opt.ChapterIDs)
 		params.BookArchive = &opt
+	}
+	if params.ArticleArchive != nil {
+		archive := *params.ArticleArchive
+		params.ArticleArchive = &archive
 	}
 	if params.LofterArchive != nil {
 		archive := *params.LofterArchive

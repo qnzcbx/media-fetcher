@@ -12,7 +12,7 @@ import {
   SelectValue,
   SelectViewport,
 } from "reka-ui";
-import type { MediaItem, MediaSelection, VideoStream } from "../../mygo";
+import type { ArticleArchiveOptions, ArticleWork, MediaItem, MediaSelection, VideoStream } from "../../mygo";
 import type { MediaPreviews } from "../../composables/useMediaPreview";
 import { formatDuration, formatFileSize, formatMediaSize } from "../../utils/fileMetadata";
 import { videoDetails, videoQualityLabel } from "../../utils/media";
@@ -23,6 +23,7 @@ import MediaQualityGrid from "./MediaQualityGrid.vue";
 const props = defineProps<{
   items: MediaItem[];
   unavailable: number;
+  article?: ArticleWork;
   previewMap: MediaPreviews;
   busy: boolean;
   error: string;
@@ -30,17 +31,65 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: [];
   download: [selections: MediaSelection[]];
+  archive: [options: ArticleArchiveOptions];
 }>();
+
+const hasMedia = computed(() => props.items.length > 0);
+const hasArticle = computed(() => !!props.article?.complete);
+const viewMode = ref<"media" | "article">("media");
+const articleFormat = ref("md");
+const articleFormats = [
+  { id: "txt", title: "TXT" },
+  { id: "md", title: "Markdown" },
+  { id: "docx", title: "DOCX" },
+  { id: "epub", title: "EPUB" },
+];
+const articleKindLabel = computed(() => {
+  switch (props.article?.kind) {
+    case "article":
+      return "长文文章";
+    case "long_post":
+      return "长推文";
+    default:
+      return "帖子正文";
+  }
+});
+const articleDate = computed(() => {
+  const ts = props.article?.publishedAt;
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+});
+const articleAuthor = computed(() => {
+  const name = props.article?.author?.trim() || "";
+  const handle = props.article?.authorHandle?.trim().replace(/^@+/, "") || "";
+  if (name && handle && name.toLowerCase() !== handle.toLowerCase()) return `${name} (@${handle})`;
+  return name || (handle ? `@${handle}` : "");
+});
+const articleCover = computed(() =>
+  props.article?.coverUrl ? props.previewMap[props.article.coverUrl] : "",
+);
+const articlePreviewText = computed(() => {
+  const paragraphs = props.article?.paragraphs ?? [];
+  return paragraphs.join("\n\n") + (props.article?.truncated ? "…" : "");
+});
+const exportArticle = () => {
+  if (props.busy || !hasArticle.value) return;
+  emit("archive", { format: articleFormat.value });
+};
 
 const selected = ref(new Set<string>());
 const quality = ref<Record<string, string>>({});
 watch(
-  () => props.items,
-  (items) => {
+  () => [props.items, props.article] as const,
+  ([items, article]) => {
     selected.value = new Set(items.map((item) => item.id));
     quality.value = Object.fromEntries(
       items.map((item) => [item.id, item.progressiveStreams[0]?.stream_key ?? ""]),
     );
+    viewMode.value = items.length > 0 ? "media" : article?.complete ? "article" : "media";
+    articleFormat.value = article?.defaultFormat || (article?.kind === "article" ? "epub" : "md");
   },
   { immediate: true },
 );
@@ -114,103 +163,175 @@ const start = () =>
 <template>
   <ResourcePickerFrame scroll-body @close="emit('close')" @keydown.esc.stop="emit('close')">
     <p v-if="error" class="error-msg" role="alert">{{ error }}</p>
-    <p v-if="unavailable" class="media-caption" role="status">
-      有 {{ unavailable }} 项资源暂不可用
-    </p>
-    <template v-if="single">
-      <p class="media-caption">
-        {{
-          [mediaLabel(single), variantFormat(single.progressiveStreams[0])]
-            .filter(Boolean)
-            .join(" · ")
-        }}
-      </p>
-      <MediaQualityGrid>
-        <MediaQualityCard
-          v-for="stream in single.progressiveStreams"
-          :key="stream.stream_key"
-          :cover="single.coverUrl ? previewMap[single.coverUrl] : ''"
-          :label="variantLabel(single, stream)"
-          :details="videoDetails(stream)"
-          :duration="formatDuration(single.durationSeconds)"
-          :sizeLabel="formatMediaSize(stream.size, stream.size_estimate)"
-          :selected="quality[single.id] === stream.stream_key"
-          @select="quality[single.id] = stream.stream_key ?? ''"
+    <div
+      v-if="hasMedia && hasArticle"
+      class="media-parameter-segments mode-switch"
+      role="group"
+      aria-label="内容类型"
+    >
+      <button
+        class="segmented-option"
+        type="button"
+        :aria-pressed="viewMode === 'media'"
+        @click="viewMode = 'media'"
+      >
+        媒体资源（{{ items.length }}）
+      </button>
+      <button
+        class="segmented-option"
+        type="button"
+        :aria-pressed="viewMode === 'article'"
+        @click="viewMode = 'article'"
+      >
+        {{ article?.kind === "article" ? "文章归档" : "正文归档" }}
+      </button>
+    </div>
+
+    <template v-if="viewMode === 'article' && article">
+      <div class="article-header">
+        <img
+          v-if="articleCover"
+          :src="articleCover"
+          :alt="article.title || '文章封面'"
+          class="article-cover"
         />
-      </MediaQualityGrid>
+        <h2 v-if="article.title" class="article-title">{{ article.title }}</h2>
+        <p class="article-meta">
+          <span>{{ articleKindLabel }}</span>
+          <span v-if="articleAuthor">{{ articleAuthor }}</span>
+          <span v-if="articleDate">{{ articleDate }}</span>
+          <span v-if="article.wordCount">{{ article.wordCount }} 字</span>
+          <span>完整正文可归档</span>
+        </p>
+      </div>
+      <article v-if="article.paragraphs?.length" class="article-preview" aria-label="正文预览">
+        <p>{{ articlePreviewText }}</p>
+        <small v-if="article.truncated" class="article-preview-note">
+          上方仅展示部分预览，导出将保存完整正文。
+        </small>
+      </article>
     </template>
+
     <template v-else>
-      <div class="media-toolbar">
-        <span class="media-caption">{{ items.length }} 项媒体</span>
-        <button
-          type="button"
-          class="select-all"
-          role="checkbox"
-          :aria-checked="allSelected ? 'true' : chosen.length ? 'mixed' : 'false'"
-          @click="toggleAll"
-        >
-          <CircleCheck v-if="allSelected" :size="17" aria-hidden="true" />
-          <CircleMinus v-else-if="chosen.length" :size="17" aria-hidden="true" />
-          <Circle v-else :size="17" aria-hidden="true" />
-          全选
+      <p v-if="unavailable" class="media-caption" role="status">
+        有 {{ unavailable }} 项资源暂不可用
+      </p>
+      <template v-if="single">
+        <p class="media-caption">
+          {{
+            [mediaLabel(single), variantFormat(single.progressiveStreams[0])]
+              .filter(Boolean)
+              .join(" · ")
+          }}
+        </p>
+        <MediaQualityGrid>
+          <MediaQualityCard
+            v-for="stream in single.progressiveStreams"
+            :key="stream.stream_key"
+            :cover="single.coverUrl ? previewMap[single.coverUrl] : ''"
+            :label="variantLabel(single, stream)"
+            :details="videoDetails(stream)"
+            :duration="formatDuration(single.durationSeconds)"
+            :sizeLabel="formatMediaSize(stream.size, stream.size_estimate)"
+            :selected="quality[single.id] === stream.stream_key"
+            @select="quality[single.id] = stream.stream_key ?? ''"
+          />
+        </MediaQualityGrid>
+      </template>
+      <template v-else>
+        <div class="media-toolbar">
+          <span class="media-caption">{{ items.length }} 项媒体</span>
+          <button
+            type="button"
+            class="select-all"
+            role="checkbox"
+            :aria-checked="allSelected ? 'true' : chosen.length ? 'mixed' : 'false'"
+            @click="toggleAll"
+          >
+            <CircleCheck v-if="allSelected" :size="17" aria-hidden="true" />
+            <CircleMinus v-else-if="chosen.length" :size="17" aria-hidden="true" />
+            <Circle v-else :size="17" aria-hidden="true" />
+            全选
+          </button>
+        </div>
+        <MediaQualityGrid>
+          <MediaQualityCard
+            v-for="{ item, stream } in rows"
+            :key="item.id"
+            :cover="item.coverUrl ? previewMap[item.coverUrl] : ''"
+            :label="stream ? variantLabel(item, stream) : mediaLabel(item)"
+            :selectionLabel="`${mediaLabel(item)} ${item.index}`"
+            :details="stream && videoDetails(stream)"
+            :duration="formatDuration(item.durationSeconds)"
+            :badge="item.type === 'animated' ? 'GIF' : undefined"
+            :sizeLabel="formatMediaSize(stream?.size, stream?.size_estimate)"
+            :selected="selected.has(item.id)"
+            @select="toggle(item.id)"
+          >
+            <template v-if="item.progressiveStreams.length > 1" #label>
+              <div class="quality-control">
+                <SelectRoot
+                  :modelValue="quality[item.id]"
+                  @update:modelValue="(value) => (quality[item.id] = String(value))"
+                >
+                  <SelectTrigger
+                    class="quality-trigger"
+                    :aria-label="`${mediaLabel(item)} ${item.index}画质`"
+                    :title="stream && videoDetails(stream)"
+                  >
+                    <SelectValue />
+                    <ChevronDown :size="14" aria-hidden="true" />
+                  </SelectTrigger>
+                  <SelectPortal>
+                    <SelectContent
+                      class="media-quality-menu"
+                      position="popper"
+                      :sideOffset="6"
+                      :collisionPadding="12"
+                    >
+                      <SelectViewport class="themed-scrollbar">
+                        <SelectItem
+                          v-for="variant in item.progressiveStreams"
+                          :key="variant.stream_key"
+                          :value="variant.stream_key!"
+                          class="quality-item"
+                        >
+                          <SelectItemText>{{ variantLabel(item, variant) }}</SelectItemText>
+                          <SelectItemIndicator><Check :size="14" /></SelectItemIndicator>
+                        </SelectItem>
+                      </SelectViewport>
+                    </SelectContent>
+                  </SelectPortal>
+                </SelectRoot>
+              </div>
+            </template>
+          </MediaQualityCard>
+        </MediaQualityGrid>
+      </template>
+    </template>
+
+    <template #footer>
+      <div v-if="viewMode === 'article' && article" class="article-footer">
+        <div class="article-format-row">
+          <span>格式</span>
+          <div class="media-parameter-segments" role="group" aria-label="导出格式">
+            <button
+              v-for="item in articleFormats"
+              :key="item.id"
+              class="segmented-option"
+              type="button"
+              :aria-pressed="articleFormat === item.id"
+              @click="articleFormat = item.id"
+            >
+              {{ item.title }}
+            </button>
+          </div>
+        </div>
+        <button class="btn-primary article-export-btn" type="button" :disabled="busy" @click="exportArticle">
+          {{ article.kind === "article" ? "导出文章" : "导出正文" }}
         </button>
       </div>
-      <MediaQualityGrid>
-        <MediaQualityCard
-          v-for="{ item, stream } in rows"
-          :key="item.id"
-          :cover="item.coverUrl ? previewMap[item.coverUrl] : ''"
-          :label="stream ? variantLabel(item, stream) : mediaLabel(item)"
-          :selectionLabel="`${mediaLabel(item)} ${item.index}`"
-          :details="stream && videoDetails(stream)"
-          :duration="formatDuration(item.durationSeconds)"
-          :badge="item.type === 'animated' ? 'GIF' : undefined"
-          :sizeLabel="formatMediaSize(stream?.size, stream?.size_estimate)"
-          :selected="selected.has(item.id)"
-          @select="toggle(item.id)"
-        >
-          <template v-if="item.progressiveStreams.length > 1" #label>
-            <div class="quality-control">
-              <SelectRoot
-                :modelValue="quality[item.id]"
-                @update:modelValue="(value) => (quality[item.id] = String(value))"
-              >
-                <SelectTrigger
-                  class="quality-trigger"
-                  :aria-label="`${mediaLabel(item)} ${item.index}画质`"
-                  :title="stream && videoDetails(stream)"
-                >
-                  <SelectValue />
-                  <ChevronDown :size="14" aria-hidden="true" />
-                </SelectTrigger>
-                <SelectPortal>
-                  <SelectContent
-                    class="media-quality-menu"
-                    position="popper"
-                    :sideOffset="6"
-                    :collisionPadding="12"
-                  >
-                    <SelectViewport class="themed-scrollbar">
-                      <SelectItem
-                        v-for="variant in item.progressiveStreams"
-                        :key="variant.stream_key"
-                        :value="variant.stream_key!"
-                        class="quality-item"
-                      >
-                        <SelectItemText>{{ variantLabel(item, variant) }}</SelectItemText>
-                        <SelectItemIndicator><Check :size="14" /></SelectItemIndicator>
-                      </SelectItem>
-                    </SelectViewport>
-                  </SelectContent>
-                </SelectPortal>
-              </SelectRoot>
-            </div>
-          </template>
-        </MediaQualityCard>
-      </MediaQualityGrid>
-    </template>
-    <template #footer>
-      <div class="picker-footer" :class="{ 'with-total': !single }">
+      <div v-else class="picker-footer" :class="{ 'with-total': !single }">
         <p v-if="!single" class="media-caption" aria-live="polite">
           已选 {{ chosen.length }} 项 · {{ total }}
         </p>
@@ -223,6 +344,77 @@ const start = () =>
 </template>
 
 <style scoped>
+.mode-switch {
+  align-self: flex-start;
+  flex-shrink: 0;
+  margin-inline-start: 0;
+}
+.article-header {
+  display: grid;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.article-cover {
+  width: 100%;
+  max-height: 170px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.article-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.35;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+.article-meta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--text-sub);
+  font-size: 13px;
+}
+.article-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--text-main);
+  line-height: 1.65;
+  font-size: 14px;
+}
+.article-preview p {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.article-preview-note {
+  color: var(--text-assist);
+  font-size: 12px;
+}
+.article-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.article-format-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 13px;
+  color: var(--text-sub);
+}
+.article-export-btn {
+  width: auto;
+  flex-shrink: 0;
+  padding-inline: 16px;
+}
 .picker-footer {
   display: flex;
   align-items: center;
@@ -328,9 +520,13 @@ const start = () =>
 .quality-item[data-highlighted] {
   background: var(--input-bg);
 }
-@media (max-width: 430px) {
-  .picker-footer.with-total {
+@media (max-width: 480px) {
+  .picker-footer.with-total,
+  .article-footer {
     flex-wrap: wrap;
+  }
+  .article-export-btn {
+    margin-left: auto;
   }
 }
 </style>
