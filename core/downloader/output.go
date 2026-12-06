@@ -26,6 +26,7 @@ type MediaProbe struct {
 		Width     int    `json:"width"`
 		Height    int    `json:"height"`
 		FrameRate string `json:"avg_frame_rate"`
+		BitRate   string `json:"bit_rate"`
 	} `json:"streams"`
 }
 
@@ -37,7 +38,7 @@ func ProbeMedia(ctx context.Context, path string) (MediaProbe, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, tool, "-v", "error", "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,avg_frame_rate", "-of", "json", "-i", path)
+	cmd := exec.CommandContext(ctx, tool, "-v", "error", "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate", "-of", "json", "-i", path)
 	coreruntime.HideWindow(cmd)
 	release, err := LimitProcessing(ctx)
 	if err != nil {

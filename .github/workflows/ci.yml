@@ -67,22 +67,89 @@ jobs:
       # Go test suite against the pinned bundled BtbN LGPL Shared FFmpeg (libopenh264/libmp3lame).
       - name: Ensure system FFmpeg and ffprobe are available for fast PR CI tests
         run: |
-          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue) -or -not (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
-            choco install ffmpeg --no-progress -y
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ErrorActionPreference = "Stop"
+          function Test-FFmpegReady {
+            $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
+            $fp = Get-Command ffprobe -ErrorAction SilentlyContinue
+            if (-not $ff -or -not $fp) { return $false }
+            & $ff.Source -version *> $null
+            if ($LASTEXITCODE -ne 0) { return $false }
+            & $fp.Source -version *> $null
+            if ($LASTEXITCODE -ne 0) { return $false }
+            $enc = & $ff.Source -hide_banner -encoders 2>&1
+            if ($LASTEXITCODE -ne 0) { return $false }
+            $encText = ($enc | ForEach-Object { "$_" }) -join "`n"
+            return ($encText -match '\blibmp3lame\b') -and ($encText -match '\baac\b')
+          }
+
+          if (Test-FFmpegReady) {
+            Write-Host "Reusing pre-installed FFmpeg and ffprobe."
+          } else {
             $chocoBin = "C:\ProgramData\chocolatey\bin"
-            if (Test-Path $chocoBin) {
-              $env:PATH = "$chocoBin;$env:PATH"
-              Add-Content -Path $env:GITHUB_PATH -Value $chocoBin
+            $ready = $false
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              Write-Host "Installing FFmpeg via Chocolatey (attempt $attempt/3)..."
+              choco install ffmpeg --no-progress -y
+              $rc = $LASTEXITCODE
+              if (Test-Path $chocoBin) {
+                $env:PATH = "$chocoBin;$env:PATH"
+              }
+              if ($rc -eq 0 -and (Test-FFmpegReady)) {
+                Add-Content -Path $env:GITHUB_PATH -Value $chocoBin
+                $ready = $true
+                break
+              }
+              Write-Warning "Chocolatey FFmpeg install attempt $attempt failed (exit=$rc)."
+              if ($attempt -lt 3) {
+                Start-Sleep -Seconds (5 * $attempt)
+              }
+            }
+
+            if (-not $ready) {
+              Write-Warning "Chocolatey unavailable; falling back to pinned FFmpeg archive from scripts/bundled-tools-windows.json."
+              $lock = Get-Content -Raw scripts/bundled-tools-windows.json | ConvertFrom-Json
+              $ff = $lock.components.ffmpeg
+              $stageRoot = Join-Path $env:RUNNER_TEMP "ci-ffmpeg"
+              $zipPath = Join-Path $stageRoot $ff.asset
+              $extractDir = Join-Path $stageRoot "extract"
+              $binDir = Join-Path $stageRoot "bin"
+              New-Item -ItemType Directory -Path $stageRoot, $extractDir, $binDir -Force | Out-Null
+
+              curl.exe -fSL --retry 3 --connect-timeout 20 --max-time 300 -o $zipPath $ff.url
+              if ($LASTEXITCODE -ne 0) { throw "Fallback FFmpeg download failed (exit=$LASTEXITCODE)" }
+
+              $gotZipSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
+              if ($gotZipSha -ne $ff.sha256.ToLowerInvariant()) {
+                throw "Fallback FFmpeg archive SHA-256 mismatch: want=$($ff.sha256) got=$gotZipSha"
+              }
+
+              Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+              $inner = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1
+              if (-not $inner) { throw "Unexpected FFmpeg archive structure" }
+              $srcBin = Join-Path $inner.FullName "bin"
+              foreach ($prop in $ff.allowedBinFiles.PSObject.Properties) {
+                $srcFile = Join-Path $srcBin $prop.Name
+                if (-not (Test-Path -LiteralPath $srcFile)) {
+                  throw "Missing expected FFmpeg binary: $($prop.Name)"
+                }
+                $gotSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $srcFile).Hash.ToLowerInvariant()
+                if ($gotSha -ne ([string]$prop.Value).ToLowerInvariant()) {
+                  throw "SHA-256 mismatch for $($prop.Name): want=$($prop.Value) got=$gotSha"
+                }
+                Copy-Item -Force -LiteralPath $srcFile -Destination (Join-Path $binDir $prop.Name)
+              }
+              $env:PATH = "$binDir;$env:PATH"
+              Add-Content -Path $env:GITHUB_PATH -Value $binDir
             }
           }
+
           ffmpeg -version | Select-Object -First 2
           if ($LASTEXITCODE -ne 0) { throw "ffmpeg is not executable" }
           ffprobe -version | Select-Object -First 2
           if ($LASTEXITCODE -ne 0) { throw "ffprobe is not executable" }
           $encoders = ffmpeg -hide_banner -encoders
-          if ($LASTEXITCODE -ne 0 -or -not ($encoders | Select-String -SimpleMatch "libmp3lame")) {
-            throw "FFmpeg is missing required libmp3lame encoder"
+          if ($LASTEXITCODE -ne 0 -or -not ($encoders | Select-String -SimpleMatch "libmp3lame") -or -not ($encoders | Select-String -SimpleMatch "aac")) {
+            throw "FFmpeg is missing required libmp3lame or aac encoder"
           }
 
       - name: Install frontend dependencies

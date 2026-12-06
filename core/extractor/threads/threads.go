@@ -54,8 +54,10 @@ func (*Extractor) SiteID() string        { return SiteID }
 func (*Extractor) Match(raw string) bool { _, err := parseURL(raw); return err == nil }
 
 type variant struct {
-	stream extractor.VideoStream
-	plan   extractor.MediaDownloadPlan
+	stream         extractor.VideoStream
+	plan           extractor.MediaDownloadPlan
+	audioCodec     string
+	audioBandwidth int64
 }
 
 type itemResult struct {
@@ -535,13 +537,24 @@ func (e *Extractor) directVideo(ctx context.Context, t target, n postNode, addre
 	}
 	var v extractor.VideoStream
 	hasAudio := false
+	audioCodec := ""
+	var audioBandwidth int64
 	for _, s := range meta.Streams {
 		switch s.Type {
 		case "video":
 			v.Width, v.Height, v.Codec = s.Width, s.Height, s.Codec
 			v.FrameRate = normalizeFPS(s.FrameRate)
+			if br, err := strconv.ParseInt(strings.TrimSpace(s.BitRate), 10, 64); err == nil && br > 0 {
+				v.Bandwidth = br
+			}
 		case "audio":
 			hasAudio = true
+			if audioCodec == "" {
+				audioCodec = downloader.NormalizeAudioCodec(s.Codec)
+			}
+			if br, err := strconv.ParseInt(strings.TrimSpace(s.BitRate), 10, 64); err == nil && br > audioBandwidth {
+				audioBandwidth = br
+			}
 		}
 	}
 	if v.Width <= 0 || v.Height <= 0 || downloader.NormalizeVideoCodec(v.Codec) == "" {
@@ -574,7 +587,12 @@ func (e *Extractor) directVideo(ctx context.Context, t target, n postNode, addre
 			PrefixHash:  hash,
 		},
 	}
-	return variant{stream: v, plan: plan}, meta.Seconds(), nil
+	return variant{
+		stream:         v,
+		plan:           plan,
+		audioCodec:     audioCodec,
+		audioBandwidth: audioBandwidth,
+	}, meta.Seconds(), nil
 }
 
 func dashVariants(n postNode, d dashInfo) []variant {
@@ -627,26 +645,170 @@ func dashVariants(n postNode, d dashInfo) []variant {
 			s.SizeEstimate = int64(float64(v.bandwidth+audio.bandwidth) * d.duration / 8)
 		}
 		results = append(results, variant{
-			stream: s,
-			plan:   extractor.MediaDownloadPlan{Kind: kind, Main: v.track, Audio: audio.track},
+			stream:         s,
+			plan:           extractor.MediaDownloadPlan{Kind: kind, Main: v.track, Audio: audio.track},
+			audioCodec:     downloader.NormalizeAudioCodec(audio.track.Codec),
+			audioBandwidth: audio.bandwidth,
 		})
 	}
 	return results
 }
 
-func mergeVariants(left, right []variant) []variant {
-	for _, spec := range right {
-		dup := slices.ContainsFunc(left, func(other variant) bool {
-			if other.stream.StreamKey == spec.stream.StreamKey {
-				return true
-			}
-			return other.plan.Main.URL == spec.plan.Main.URL && other.plan.Audio.URL == spec.plan.Audio.URL
-		})
-		if !dup {
-			left = append(left, spec)
+func isDirectMP4Variant(v variant) bool {
+	return strings.HasPrefix(v.stream.StreamKey, "mp4:") && v.plan.Kind != extractor.DownloadMux
+}
+
+func sameFrameRate(a, b string) bool {
+	fa, ea := strconv.ParseFloat(strings.TrimSpace(a), 64)
+	fb, eb := strconv.ParseFloat(strings.TrimSpace(b), 64)
+	if ea != nil || eb != nil || fa <= 0 || fb <= 0 {
+		return strings.TrimSpace(a) == strings.TrimSpace(b)
+	}
+	return math.Abs(fa-fb) <= 0.5
+}
+
+func withinRelativeTolerance(a, b int64, ratio float64, absFloor int64) bool {
+	if a <= 0 || b <= 0 {
+		return false
+	}
+	diff := a - b
+	if diff < 0 {
+		diff = -diff
+	}
+	limit := int64(math.Ceil(float64(max(a, b)) * ratio))
+	if absFloor > limit {
+		limit = absFloor
+	}
+	return diff <= limit
+}
+
+// equivalentVideoVariant 仅在编解码、宽高、帧率、音轨有无、音频编码与码率以及总大小
+// 均处于容器封装误差范围内时判定两条视频流等价，避免误删真实不同画质或音质的规格。
+func equivalentVideoVariant(a, b variant) bool {
+	sa, sb := a.stream, b.stream
+	if sa.Container != "mp4" || sb.Container != "mp4" {
+		return false
+	}
+	if sa.Width <= 0 || sa.Height <= 0 || sa.Width != sb.Width || sa.Height != sb.Height {
+		return false
+	}
+	if sa.HasAudio != sb.HasAudio {
+		return false
+	}
+	ca, cb := downloader.NormalizeVideoCodec(sa.Codec), downloader.NormalizeVideoCodec(sb.Codec)
+	if ca == "" || ca != cb {
+		return false
+	}
+	if !sameFrameRate(sa.FrameRate, sb.FrameRate) {
+		return false
+	}
+	if sa.HasAudio {
+		if a.audioCodec != "" && b.audioCodec != "" && a.audioCodec != b.audioCodec {
+			return false
+		}
+		if a.audioBandwidth > 0 && b.audioBandwidth > 0 && !withinRelativeTolerance(a.audioBandwidth, b.audioBandwidth, 0.08, 4000) {
+			return false
 		}
 	}
+	// 必须具备可比对的视频码率，绝不单凭分辨率或近似文件大小合并规格。
+	if !withinRelativeTolerance(sa.Bandwidth, sb.Bandwidth, 0.05, 0) {
+		return false
+	}
+	if sa.Size > 0 && sb.Size > 0 && !withinRelativeTolerance(sa.Size, sb.Size, 0.05, 0) {
+		return false
+	}
+	return true
+}
+
+func preferVariant(candidate, existing variant) bool {
+	// 等价的直连 MP4 与 DASH 混流优先保留直连 MP4，减少 FFmpeg 混流开销。
+	candDirect, existDirect := isDirectMP4Variant(candidate), isDirectMP4Variant(existing)
+	if candDirect != existDirect {
+		return candDirect
+	}
+	if candidate.stream.Bandwidth != existing.stream.Bandwidth {
+		return candidate.stream.Bandwidth > existing.stream.Bandwidth
+	}
+	return candidate.stream.Size > existing.stream.Size
+}
+
+func mergeVariants(left, right []variant) []variant {
+	for _, spec := range right {
+		matched := -1
+		for i, other := range left {
+			if other.stream.StreamKey == spec.stream.StreamKey ||
+				(other.plan.Main.URL == spec.plan.Main.URL && other.plan.Audio.URL == spec.plan.Audio.URL) ||
+				equivalentVideoVariant(other, spec) {
+				matched = i
+				break
+			}
+		}
+		if matched >= 0 {
+			if preferVariant(spec, left[matched]) {
+				left[matched] = spec
+			}
+			continue
+		}
+		left = append(left, spec)
+	}
 	return left
+}
+
+func formatBitrateLabel(bps int64) string {
+	if bps >= 1_000_000 {
+		return fmt.Sprintf("%.1f Mbps", float64(bps)/1_000_000)
+	}
+	if bps >= 1_000 {
+		return fmt.Sprintf("%d kbps", int64(math.Round(float64(bps)/1_000)))
+	}
+	return ""
+}
+
+func disambiguateVideoLabels(variants []variant, streams []extractor.VideoStream) {
+	groups := make(map[string][]int)
+	for i, s := range streams {
+		groups[s.QualityLabel] = append(groups[s.QualityLabel], i)
+	}
+	for _, indices := range groups {
+		if len(indices) <= 1 {
+			continue
+		}
+		codecs := make(map[string]bool)
+		audios := make(map[bool]bool)
+		bitrates := make(map[string]bool)
+		audioBitrates := make(map[int64]bool)
+		for _, idx := range indices {
+			codecs[downloader.NormalizeVideoCodec(streams[idx].Codec)] = true
+			audios[streams[idx].HasAudio] = true
+			if bl := formatBitrateLabel(streams[idx].Bandwidth); bl != "" {
+				bitrates[bl] = true
+			}
+			if variants[idx].audioBandwidth > 0 {
+				audioBitrates[variants[idx].audioBandwidth/1000] = true
+			}
+		}
+		for _, idx := range indices {
+			var extras []string
+			if len(audios) > 1 && !streams[idx].HasAudio {
+				extras = append(extras, "无声")
+			}
+			if len(codecs) > 1 {
+				if c := strings.ToUpper(downloader.NormalizeVideoCodec(streams[idx].Codec)); c != "" {
+					extras = append(extras, c)
+				}
+			}
+			if len(bitrates) > 1 {
+				if bl := formatBitrateLabel(streams[idx].Bandwidth); bl != "" {
+					extras = append(extras, bl)
+				}
+			} else if len(audioBitrates) > 1 && variants[idx].audioBandwidth > 0 {
+				extras = append(extras, fmt.Sprintf("音频 %dk", int64(math.Round(float64(variants[idx].audioBandwidth)/1000))))
+			}
+			if len(extras) > 0 {
+				streams[idx].QualityLabel += " · " + strings.Join(extras, " · ")
+			}
+		}
+	}
 }
 
 func setVariants(item *extractor.MediaItem, variants []variant) {
@@ -669,6 +831,9 @@ func setVariants(item *extractor.MediaItem, variants []variant) {
 		if a.Bandwidth != b.Bandwidth {
 			return a.Bandwidth > b.Bandwidth
 		}
+		if da, db := isDirectMP4Variant(variants[i]), isDirectMP4Variant(variants[j]); da != db {
+			return da
+		}
 		return a.Size > b.Size
 	})
 	item.ProgressiveStreams = make([]extractor.VideoStream, len(variants))
@@ -690,6 +855,9 @@ func setVariants(item *extractor.MediaItem, variants []variant) {
 		}
 		item.ProgressiveStreams[i] = s
 		item.DownloadPlans[s.StreamKey] = v.plan
+	}
+	if item.Type == extractor.MediaTypeVideo {
+		disambiguateVideoLabels(variants, item.ProgressiveStreams)
 	}
 }
 

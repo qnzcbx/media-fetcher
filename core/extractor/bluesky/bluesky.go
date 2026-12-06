@@ -45,8 +45,11 @@ type postView struct {
 	}
 	Labels []moderationLabel
 	Record struct {
-		Text  string
-		Embed *recordEmbed
+		Type      string          `json:"$type"`
+		Text      string          `json:"text"`
+		CreatedAt string          `json:"createdAt"`
+		Facets    []richtextFacet `json:"facets"`
+		Embed     *recordEmbed    `json:"embed"`
 	}
 	Embed *embedView
 }
@@ -64,32 +67,42 @@ type blob struct {
 type recordEmbed struct {
 	Type          string `json:"$type"`
 	Media         *recordEmbed
+	Record        *recordEmbedRecord
 	Images, Items []recordImage
 	Video         blob
 	AspectRatio   dimensions
 	Presentation  string
-	External      struct{ URI string }
+	External      struct{ URI, Title, Description string }
+}
+
+type recordEmbedRecord struct {
+	URI    string     `json:"uri"`
+	CID    string     `json:"cid"`
+	Record *recordRef `json:"record"`
 }
 
 type recordImage struct {
 	Type        string `json:"$type"`
 	Image       blob
+	Alt         string
 	AspectRatio dimensions
 }
 
 type viewImage struct {
 	Type                       string `json:"$type"`
 	Thumb, Thumbnail, Fullsize string
+	Alt                        string
 	AspectRatio                dimensions
 }
 
 type embedView struct {
 	Type                                   string `json:"$type"`
 	Media                                  *embedView
+	Record                                 *viewRecordRef
 	Images, Items                          []viewImage
 	CID, Thumbnail, Playlist, Presentation string
 	AspectRatio                            dimensions
-	External                               struct{ URI, Thumb string }
+	External                               struct{ URI, Title, Description, Thumb string }
 }
 
 var errNotFound = errors.New("Bluesky 帖子不存在或已删除")

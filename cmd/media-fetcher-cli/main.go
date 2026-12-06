@@ -20,6 +20,7 @@ import (
 	"media-fetcher/core/auth"
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
+	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/threads"
 	"media-fetcher/core/extractor/tiktok"
@@ -417,8 +418,8 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	if ext.SiteID() != lofter.SiteID && (*saveMode != "separate" || *works != "") {
 		return errors.New("合集参数仅适用于 LOFTER")
 	}
-	if ext.SiteID() != lofter.SiteID && ext.SiteID() != "twitter" && ext.SiteID() != threads.SiteID && !isNativeNovel && *documentFormat != "" {
-		return errors.New("文档格式参数仅适用于 LOFTER、X、Threads 或小说平台")
+	if ext.SiteID() != lofter.SiteID && ext.SiteID() != "twitter" && ext.SiteID() != threads.SiteID && ext.SiteID() != bluesky.SiteID && !isNativeNovel && *documentFormat != "" {
+		return errors.New("文档格式参数仅适用于 LOFTER、X、Threads、Bluesky 或小说平台")
 	}
 	if !isNativeNovel && *chapters != "" {
 		return errors.New("章节参数仅适用于小说平台")

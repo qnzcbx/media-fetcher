@@ -177,4 +177,45 @@ func TestArchiveArticleAllFormats(t *testing.T) {
 			t.Fatalf("非受信任 CDN 应返回 ErrAPIDenied，实际 %v", err)
 		}
 	})
+
+	t.Run("Bluesky 图文归档与非受信任图片拦截", func(t *testing.T) {
+		bskyDoc := &extractor.MediaInfo{
+			SiteID:    "bluesky",
+			ID:        "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3test",
+			Title:     "Bluesky 图文测试",
+			Author:    "Bluesky",
+			SourceURL: "https://bsky.app/profile/did:plc:z72i7hdynmk6r22z27h6tvur/post/3test",
+			Type:      extractor.MediaTypeImage,
+			Article: &extractor.ArticleWork{
+				ID:            "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3test",
+				Kind:          "post",
+				Title:         "Bluesky 图文测试",
+				Author:        "Bluesky",
+				AuthorHandle:  "bsky.app",
+				SourceURL:     "https://bsky.app/profile/did:plc:z72i7hdynmk6r22z27h6tvur/post/3test",
+				PublishedAt:   1796413820000,
+				WordCount:     12,
+				Paragraphs:    []string{"你好 Bluesky 👋"},
+				Complete:      true,
+				DefaultFormat: "md",
+				HTML:          `<p>你好 <a href="https://bsky.app">Bluesky</a> 👋</p><figure><img data-image="1" alt="测试图"><figcaption>测试图</figcaption></figure>`,
+				Images: []extractor.ImageItem{
+					{Index: 1, URL: "https://cdn.bsky.app/img/feed_fullsize/plain/did:plc:z72i7hdynmk6r22z27h6tvur/bafkreiew3laj2to7km3kli6g5dmb7xbqygqa7otzirszqvnousjallw6eq@jpeg", Filename: "bluesky-01.png"},
+				},
+			},
+		}
+		for _, format := range []string{"txt", "md", "docx", "epub"} {
+			var out ArticleArchiveOutput
+			res, err := ArchiveArticle(t.Context(), bskyDoc, outDir, ArticleArchiveOptions{Format: format}, fakeFetch, func(o ArticleArchiveOutput) {
+				out = o
+			}, nil)
+			if err != nil || res.Succeeded != 1 || out.Path == "" {
+				t.Fatalf("Bluesky %s 归档失败: res=%+v err=%v", format, res, err)
+			}
+		}
+		dl := ArticleImageDownloader("bluesky", nil)
+		if _, err := dl(t.Context(), "bad", extractor.ImageItem{URL: "https://evil.example/img.jpg"}, downloader.DownloadOptions{OutputDir: outDir}); !errors.Is(err, extractor.ErrAPIDenied) {
+			t.Fatalf("Bluesky 非受信任图片地址应返回 ErrAPIDenied，实际 %v", err)
+		}
+	})
 }

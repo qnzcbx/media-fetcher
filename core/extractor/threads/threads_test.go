@@ -293,6 +293,88 @@ func TestExtractTextAttachmentQuotedAndDASH(t *testing.T) {
 		}
 	})
 
+	t.Run("视频规格去重：等价 DASH 与直连 MP4 优先保留直连、差异规格保留并补充标签", func(t *testing.T) {
+		dash718 := variant{
+			stream: extractor.VideoStream{
+				StreamKey: "dash:18233709157334225v:18233709097334225a", Container: "mp4",
+				Width: 1244, Height: 718, Codec: "avc1.64001f", FrameRate: "30",
+				Bandwidth: 2525956, Size: 15072289, HasAudio: true,
+			},
+			plan:           extractor.MediaDownloadPlan{Kind: extractor.DownloadMux, Main: extractor.MediaDownloadTrack{URL: "https://scontent-lax3-1.cdninstagram.com/v/dash718.mp4"}, Audio: extractor.MediaDownloadTrack{URL: "https://scontent-lax3-2.cdninstagram.com/v/a.mp4"}},
+			audioCodec:     "aac",
+			audioBandwidth: 44834,
+		}
+		dash358 := variant{
+			stream: extractor.VideoStream{
+				StreamKey: "dash:18233709154334225v:18233709097334225a", Container: "mp4",
+				Width: 620, Height: 358, Codec: "avc1.4d001e", FrameRate: "30",
+				Bandwidth: 663623, Size: 4154361, HasAudio: true,
+			},
+			plan:           extractor.MediaDownloadPlan{Kind: extractor.DownloadMux, Main: extractor.MediaDownloadTrack{URL: "https://scontent-lax3-2.cdninstagram.com/v/dash358.mp4"}, Audio: extractor.MediaDownloadTrack{URL: "https://scontent-lax3-2.cdninstagram.com/v/a.mp4"}},
+			audioCodec:     "aac",
+			audioBandwidth: 44834,
+		}
+		direct718 := variant{
+			stream: extractor.VideoStream{
+				StreamKey: "mp4:33e5a42a", Container: "mp4",
+				Width: 1244, Height: 718, Codec: "h264", FrameRate: "30",
+				Bandwidth: 2523674, Size: 15090245, HasAudio: true,
+			},
+			plan:           extractor.MediaDownloadPlan{Kind: extractor.DownloadProgressive, Main: extractor.MediaDownloadTrack{URL: "https://scontent-lax3-1.cdninstagram.com/v/direct718.mp4"}},
+			audioCodec:     "aac",
+			audioBandwidth: 43483,
+		}
+		// 1. 等价 DASH + 直连 MP4 + 重复直连：收敛为 718p(直连 MP4) 与 358p(DASH) 两档。
+		merged := mergeVariants([]variant{dash718, dash358}, []variant{direct718, direct718})
+		item := extractor.MediaItem{Type: extractor.MediaTypeVideo}
+		setVariants(&item, merged)
+		if len(item.ProgressiveStreams) != 2 || len(item.DownloadPlans) != 2 {
+			t.Fatalf("应收敛为 2 档并同步收敛 DownloadPlans: streams=%d plans=%d", len(item.ProgressiveStreams), len(item.DownloadPlans))
+		}
+		if item.ProgressiveStreams[0].StreamKey != "mp4:33e5a42a" || item.ProgressiveStreams[0].QualityLabel != "718p" {
+			t.Fatalf("等价 718p 应优先保留直连 MP4: %+v", item.ProgressiveStreams[0])
+		}
+		if item.ProgressiveStreams[1].StreamKey != dash358.stream.StreamKey || item.ProgressiveStreams[1].QualityLabel != "358p" {
+			t.Fatalf("低画质 358p 应保留: %+v", item.ProgressiveStreams[1])
+		}
+		if _, ok := item.DownloadPlans[dash718.stream.StreamKey]; ok {
+			t.Fatal("已去重的 DASH 规格键不应残留在 DownloadPlans")
+		}
+
+		// 2. 同分辨率但不同真实编码/码率/有无音频：全部保留且标签自动区分。
+		hevc718 := dash718
+		hevc718.stream.StreamKey = "dash:hevc718:a1"
+		hevc718.stream.Codec = "hvc1.1.6.L93"
+		hevc718.stream.Bandwidth = 1400000
+		hevc718.plan.Main.URL = "https://scontent-lax3-1.cdninstagram.com/v/hevc718.mp4"
+		lowBitrate718 := dash718
+		lowBitrate718.stream.StreamKey = "dash:low718:a1"
+		lowBitrate718.stream.Bandwidth = 1100000
+		lowBitrate718.stream.Size = 6800000
+		lowBitrate718.plan.Main.URL = "https://scontent-lax3-1.cdninstagram.com/v/low718.mp4"
+		silent718 := direct718
+		silent718.stream.StreamKey = "mp4:silent718"
+		silent718.stream.HasAudio = false
+		silent718.plan.Kind = extractor.DownloadSilent
+		silent718.plan.Main.URL = "https://scontent-lax3-1.cdninstagram.com/v/silent718.mp4"
+		silent718.audioCodec = ""
+		silent718.audioBandwidth = 0
+
+		distinct := mergeVariants([]variant{direct718}, []variant{hevc718, lowBitrate718, silent718})
+		if len(distinct) != 4 {
+			t.Fatalf("同分辨率但不同编码/码率/音轨的 4 档规格必须全部保留，实际 %d", len(distinct))
+		}
+		item2 := extractor.MediaItem{Type: extractor.MediaTypeVideo}
+		setVariants(&item2, distinct)
+		seenLabels := make(map[string]bool)
+		for _, s := range item2.ProgressiveStreams {
+			if seenLabels[s.QualityLabel] {
+				t.Fatalf("差异规格不应出现完全相同的显示标签: %+v", item2.ProgressiveStreams)
+			}
+			seenLabels[s.QualityLabel] = true
+		}
+	})
+
 	t.Run("GIPHY 动图与受信任 CDN 边界校验", func(t *testing.T) {
 		gif1x1 := []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
 		page := wrapSJSPage([]map[string]any{{

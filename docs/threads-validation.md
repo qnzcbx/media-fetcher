@@ -47,3 +47,15 @@
 2. **动图（GIPHY）实测边界**：`core/extractor/threads` 已实现 `giphy_media_info.first_party_cdn_proxied_images` 解析与 `MediaTypeAnimated` 识别，并在单元测试中验证通过；本次公开采样未捕获到现成的公开 GIPHY 样本帖，因此该分支仅完成了可控单元测试验证，未在真实在线 GIPHY 帖子上执行下载。
 3. **不支持范围**：私密账号、登录可见帖、已删除/Tombstone 帖、受 DRM 保护或分段流（`SegmentTemplate`/`SegmentList`）视频、回复串整链与作者主页批量下载均明确拒绝或暂不支持，不尝试绕过登录墙与反爬限制。
 4. **Carousel 上限与过期刷新**：单帖媒体遵循公共 32 项上限，超出部分明确计入 `UnavailableMedia` 不静默丢弃；签名媒体地址失效（HTTP 403/410）时，`DownloadBatch` 在单次任务内至多刷新一次最新帖子页重新定位媒体。
+
+## 5. 视频重复规格调查与修复记录（Stage 04.1.M.4）
+
+针对用户反馈样本 `https://www.threads.com/@lunlunah.jr/post/DgkXPZxkwrk`（此前展示两项无法区分的 `718P · 1244×718 · 14.4 MB` 及一项 `358P`）：
+
+1. **实测根因**：分别下载两项 718P 规格并用 `ffprobe` 比对后确认，一项来自 `video_dash_manifest`（`dash:18233709157334225v:18233709097334225a`，`15,072,289` B），另一项来自 `video_versions` 直连 MP4（`mp4:33e5a42a...`，`15,090,245` B）。二者底层音视频基本流完全一致：视频均为 `h264 High (avc1.64001f)` `1244×718` 30fps `2523674 bps`（1407 帧，46.90s），音频均为 `HE-AAC (mp4a.40.5)` 44.1kHz stereo `43483 bps`（1012 帧），仅存在 MP4 封装开销差异（约 0.12%）。此前 `directVideo` 探测未采集 `bit_rate`，`mergeVariants` 仅比对 `StreamKey` 与 URL，未能识别等价直连与 DASH 规格。
+2. **修复方式**：
+   - 扩展 `core/downloader/output.go` 的 `MediaProbe` 采集流级 `bit_rate`（512 KB 前缀即可从 MP4 `moov/trak` 精确读取）。
+   - `mergeVariants` 新增严格等价判定 `equivalentVideoVariant`：仅在规范化视频编码、宽高、帧率、音轨有无、音频编码、视频码率（≤5% 容器误差）、音频码率（≤max(8%, 4000 bps)）及文件大小（≤5%）均匹配时才判定等价，绝不单凭分辨率或近似大小合并；等价时优先保留直连 MP4 以免除 FFmpeg 混流开销，并同步收敛 `DownloadPlans`。
+   - 对同分辨率但编码、码率或音轨确有差异的规格全部保留，并通过 `disambiguateVideoLabels` 自动追加编码/码率/无声区分标签。
+3. **修复后实测**：重新解析 `DgkXPZxkwrk` 收敛为两档：`718p`（直连 MP4，`15,090,245` B）与 `358p`（DASH 无损混流，`4,172,486` B，实测 `h264 620×358` + `aac` 1407 帧 46.90s）。
+

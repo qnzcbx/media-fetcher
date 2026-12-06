@@ -53,6 +53,7 @@ type candidate struct {
 	dimensions
 	cover, fullsize, playlist string
 	gifURL                    string
+	alt                       string
 	animated                  bool
 }
 
@@ -104,8 +105,12 @@ func ownMedia(record *recordEmbed, view *embedView) ([]candidate, error) {
 				}
 				cover = preview.Thumbnail
 			}
+			alt := strings.TrimSpace(img.Alt)
+			if alt == "" {
+				alt = strings.TrimSpace(preview.Alt)
+			}
 			items[i] = candidate{blob: img.Image, kind: extractor.MediaTypeImage, dimensions: img.AspectRatio,
-				cover: cover, fullsize: preview.Fullsize}
+				cover: cover, fullsize: preview.Fullsize, alt: alt}
 			if items[i].Width <= 0 || items[i].Height <= 0 {
 				items[i].dimensions = preview.AspectRatio
 			}
@@ -146,30 +151,57 @@ func isDirectGIF(u *url.URL) bool {
 		strings.HasSuffix(strings.ToLower(u.Path), ".gif")
 }
 
-func (e *Extractor) extractMedia(ctx context.Context, t target, post postView) (*extractor.MediaInfo, error) {
-	candidates, err := ownMedia(post.Record.Embed, post.Embed)
-	if err != nil {
-		return nil, err
-	}
-	var pds string
-	var pdsErr error
-	if candidates[0].gifURL == "" {
-		pds, pdsErr = e.pdsEndpoint(ctx, t.actor)
-	}
-	author := strings.TrimSpace(post.Author.DisplayName)
-	if author == "" {
-		author = post.Author.Handle
-	}
+func postTitle(post postView, rkey string) string {
 	title := strings.Join(strings.Fields(post.Record.Text), " ")
 	if words := []rune(title); len(words) > 100 {
 		title = string(words[:100])
 	}
 	if title == "" {
-		title = "Bluesky " + t.key
+		title = "Bluesky " + rkey
 	}
+	return title
+}
+
+func (e *Extractor) extractMedia(ctx context.Context, t target, post postView) (*extractor.MediaInfo, error) {
+	author := strings.TrimSpace(post.Author.DisplayName)
+	if author == "" {
+		author = post.Author.Handle
+	}
+	title := postTitle(post, t.key)
 	info := &extractor.MediaInfo{SiteID: SiteID, ID: t.uri(), Title: title, Author: author, SourceURL: t.link(), IsAnonymous: true}
-	var firstErr error
+
+	candidates, mediaErr := ownMedia(post.Record.Embed, post.Embed)
+	if mediaErr != nil {
+		// 纯文本、纯引用或普通外链帖：直接构建正文归档，不触发无意义的 PDS 发现或媒体探测。
+		article := buildArticleWork(t, post, mediaOutcome{})
+		if article == nil {
+			return nil, mediaErr
+		}
+		info.Type = extractor.MediaTypeDocument
+		info.Article = article
+		return info, nil
+	}
+
+	var pds string
+	var pdsErr error
+	if candidates[0].gifURL == "" {
+		pds, pdsErr = e.pdsEndpoint(ctx, t.actor)
+		if errors.Is(pdsErr, extractor.ErrAPIDenied) {
+			return nil, pdsErr
+		}
+	}
+
+	var (
+		firstErr error
+		outcome  mediaOutcome
+	)
 	for i, c := range candidates {
+		outcome.alts = append(outcome.alts, c.alt)
+		if c.kind == extractor.MediaTypeVideo {
+			outcome.expectedVideos++
+		} else {
+			outcome.expectedImages++
+		}
 		item, err := e.resolveMedia(ctx, t, c, pds, pdsErr, i+1)
 		if err != nil {
 			info.UnavailableMedia++
@@ -183,12 +215,27 @@ func (e *Extractor) extractMedia(ctx context.Context, t target, post postView) (
 			item.Title = fmt.Sprintf("%s %02d", title, item.Index)
 		}
 		info.MediaItems = append(info.MediaItems, item)
+		if c.kind == extractor.MediaTypeVideo {
+			outcome.resolvedVideos++
+			outcome.videoItems = append(outcome.videoItems, item)
+		} else {
+			outcome.resolvedImages++
+			outcome.imageItems = append(outcome.imageItems, item)
+		}
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+
+	article := buildArticleWork(t, post, outcome)
+	info.Article = article
+
 	if len(info.MediaItems) == 0 {
-		return nil, firstErr
+		if errors.Is(firstErr, extractor.ErrAPIDenied) || article == nil {
+			return nil, firstErr
+		}
+		info.Type = extractor.MediaTypeDocument
+		return info, nil
 	}
 	first := info.MediaItems[0]
 	info.Type, info.CoverURL = first.Type, first.CoverURL

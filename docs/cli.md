@@ -30,6 +30,7 @@ go run ./cmd/media-fetcher-cli download -format epub -output ".\downloads" "http
 
 # Bluesky、Instagram、Threads 和 TikTok 按帖子顺序下载全部可用媒体，可用 -media 2 选择第 2 项
 go run ./cmd/media-fetcher-cli download -output ".\downloads" "https://bsky.app/profile/bsky.app/post/3mnslrkd6ok2g"
+go run ./cmd/media-fetcher-cli download -format epub -output ".\downloads" "https://bsky.app/profile/bsky.app/post/3n2m24be4e223"
 go run ./cmd/media-fetcher-cli download -output ".\downloads" "https://www.instagram.com/p/C_dm5PsPFwc/"
 go run ./cmd/media-fetcher-cli download -output ".\downloads" "https://www.threads.com/@zuck/post/DfihFPxkaZ1"
 
@@ -80,7 +81,7 @@ go run ./cmd/media-fetcher-cli download -chapters 1-3 -format epub -output ".\do
 | `-video-only`、`-audio-only` | 仅下载指定类型的轨道 |
 | `-audio-format` | 音频输出，支持 `original`、`m4a`、`mp3` |
 | `-resume` | 保留 Bilibili 或 YouTube 单视频的可验证断点，使用同一命令继续 |
-| `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号；X 与 Threads 的正文/长文帖/图文文章、番茄小说、晋江文学城、起点中文网与 QQ 阅读也使用 `-format` |
+| `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号；X、Threads、Bluesky 的正文/图文/长文帖，以及番茄小说、晋江文学城、起点中文网与 QQ 阅读也使用 `-format` |
 | `-chapters` | 选择番茄小说、晋江文学城、起点中文网、QQ 阅读或本地书源的章节序号或区间（从 1 开始，如 `1,4-7`） |
 | `-export-partial` | 文学归档部分章节失败时，显式将已成功获取的章节导出为「（选集）」（默认关闭，不自动输出残缺成品） |
 

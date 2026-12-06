@@ -18,6 +18,7 @@ import (
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/ebook"
 	"media-fetcher/core/extractor"
+	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/threads"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/pkg/fsutil"
@@ -77,6 +78,13 @@ func ArticleImageDownloader(site string, base *http.Client) LofterImageDownload 
 					continue
 				}
 				client = threads.ImageClient(base)
+			case bluesky.SiteID:
+				var clientErr error
+				client, clientErr = bluesky.ArticleImageClient(raw)
+				if clientErr != nil {
+					failed = errors.Join(failed, clientErr)
+					continue
+				}
 			default:
 				return "", extractor.ErrUnsupportedMedia
 			}
@@ -87,6 +95,12 @@ func ArticleImageDownloader(site string, base *http.Client) LofterImageDownload 
 			client.CloseIdleConnections()
 			if downloader.IsRateLimited(err) {
 				return "", err
+			}
+			if err == nil && site == bluesky.SiteID {
+				if verifyErr := bluesky.VerifyArticleImage(ctx, raw, file); verifyErr != nil {
+					_ = os.Remove(file)
+					err = verifyErr
+				}
 			}
 			if err == nil {
 				_, format, readErr := readLofterImage(file, false)

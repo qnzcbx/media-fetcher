@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from "vue";
+import { onBeforeUnmount, ref, watch } from "vue";
 import { Maximize, Minimize, Music, Pause, Play, RotateCcw, RotateCw, Volume2, VolumeX } from "@lucide/vue";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
 import { useViewerFullscreen } from "../../composables/useViewerFullscreen";
@@ -21,6 +21,10 @@ const error = ref("");
 const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, player);
 const { fullscreen, syncFullscreen, toggleFullscreen } = useViewerFullscreen(player);
 
+let playEpoch = 0;
+let autoplayAttempted = false;
+let userPaused = false;
+
 function sync() {
   const element = media.value;
   if (!element) return;
@@ -31,15 +35,43 @@ function sync() {
   muted.value = element.muted;
   speed.value = element.playbackRate;
 }
+async function attemptAutoplay() {
+  const element = media.value;
+  if (!element || !props.src || autoplayAttempted || userPaused || error.value) return;
+  autoplayAttempted = true;
+  const epoch = playEpoch;
+  try {
+    await element.play();
+    if (playEpoch === epoch && media.value === element) sync();
+  } catch (reason) {
+    if (playEpoch !== epoch || media.value !== element) return;
+    if (reason instanceof DOMException && (reason.name === "AbortError" || reason.name === "NotAllowedError")) {
+      // AbortError：关闭或切换源导致的正常取消；NotAllowedError：自动播放被环境拒绝，保留手动播放且不误报损坏。
+      sync();
+      buffering.value = false;
+      return;
+    }
+    if (element.error) {
+      playbackError();
+    } else {
+      sync();
+      buffering.value = false;
+    }
+  }
+}
 async function togglePlay() {
   const element = media.value;
   if (!element) return;
+  autoplayAttempted = true;
   if (!element.paused) {
+    userPaused = true;
     element.pause();
     return;
   }
+  userPaused = false;
   try {
     await element.play();
+    if (media.value === element) sync();
   } catch (reason) {
     if (media.value === element && !(reason instanceof DOMException && reason.name === "AbortError")) {
       playbackError();
@@ -47,6 +79,7 @@ async function togglePlay() {
   }
 }
 function playbackError() {
+  autoplayAttempted = true;
   const code = media.value?.error?.code;
   error.value = code === 2 ? "无法读取本地媒体，文件可能已移动、删除或更改。"
     : code === 3 ? "媒体无法解码，文件可能已损坏或当前系统缺少所需解码器。"
@@ -76,7 +109,33 @@ function handleKeys(event: KeyboardEvent) {
   }
   event.preventDefault();
 }
+watch(
+  () => [props.src, props.audio] as const,
+  ([src]) => {
+    playEpoch++;
+    autoplayAttempted = false;
+    userPaused = false;
+    error.value = "";
+    paused.value = true;
+    time.value = 0;
+    duration.value = 0;
+    buffering.value = Boolean(src);
+    if (src) void attemptAutoplay();
+  },
+  { immediate: true, flush: "post" },
+);
+
+watch(
+  media,
+  (element) => {
+    if (element && props.src) void attemptAutoplay();
+  },
+  { flush: "post" },
+);
+
 onBeforeUnmount(() => {
+  playEpoch++;
+  autoplayAttempted = true;
   const element = media.value;
   if (element) {
     element.pause();
@@ -94,7 +153,7 @@ onBeforeUnmount(() => {
         <img v-if="coverSource && !imageFailed" :src="coverSource" alt="作品封面" @error="imageFailed = true" />
         <Music v-else :size="58" :stroke-width="1.25" />
       </div>
-      <component :is="audio ? 'audio' : 'video'" ref="media" class="media-element" :src="src" preload="metadata" playsinline
+      <component :is="audio ? 'audio' : 'video'" ref="media" class="media-element" :src="src" preload="auto" playsinline
         @loadedmetadata="sync" @durationchange="sync" @timeupdate="sync" @play="sync" @pause="sync" @ended="sync"
         @ratechange="sync" @volumechange="sync" @waiting="buffering = true" @canplay="buffering = false"
         @playing="buffering = false" @error="playbackError" />
