@@ -72,6 +72,7 @@ go run ./cmd/media-fetcher-cli download -chapters 1-3 -format epub -output ".\do
 | `-resume` | 保留 Bilibili 或 YouTube 单视频的可验证断点，使用同一命令继续 |
 | `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号；番茄小说、晋江文学城、起点中文网与 QQ 阅读也使用 `-format` |
 | `-chapters` | 选择番茄小说、晋江文学城、起点中文网、QQ 阅读或本地书源的章节序号或区间（从 1 开始，如 `1,4-7`） |
+| `-export-partial` | 文学归档部分章节失败时，显式将已成功获取的章节导出为「（选集）」（默认关闭，不自动输出残缺成品） |
 
 [本地开发与运行组件](development.md)
 

@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/net/html"
 
@@ -284,5 +286,140 @@ func TestDiscoverAlternativesIsolationAndInspectAlternate(t *testing.T) {
 	cancelledFound, _ := srcs.DiscoverAlternatives(cctx, origin, "fanqie")
 	if len(cancelledFound) != 0 {
 		t.Fatalf("取消后不应返回候选: %+v", cancelledFound)
+	}
+}
+
+type concurrentStubBook struct {
+	revision string
+	mu       sync.Mutex
+	calls    []string
+	failMap  map[string]error
+	delayMap map[string]time.Duration
+}
+
+func (s *concurrentStubBook) Revision() string        { return s.revision }
+func (s *concurrentStubBook) ArchiveConcurrency() int { return 3 }
+func (s *concurrentStubBook) Cover(context.Context, string) ([]byte, string, error) {
+	return nil, "", nil
+}
+func (s *concurrentStubBook) Body(_ context.Context, ch booksource.Chapter, _ map[string]bool) (*html.Node, error) {
+	if d := s.delayMap[ch.ID]; d > 0 {
+		time.Sleep(d)
+	}
+	s.mu.Lock()
+	s.calls = append(s.calls, ch.ID)
+	s.mu.Unlock()
+	if err := s.failMap[ch.ID]; err != nil {
+		return nil, err
+	}
+	node := &html.Node{Type: html.DocumentNode}
+	node.AppendChild(&html.Node{Type: html.TextNode, Data: "正文内容：" + ch.Title})
+	return node, nil
+}
+
+func TestArchiveBookNonContiguousSelectionAndRealCatalogFailureOrder(t *testing.T) {
+	book := booksource.Book{
+		ID: "qq-59745972", SourceID: "qqreader", SourceURL: "https://book.qq.com/book-detail/59745972",
+		Title: "急急如律令", Author: "作者甲", Description: "示例简介", ChapterCount: 6,
+		Chapters: []booksource.Chapter{
+			{ID: "1", Title: "第1章 开端", Volume: "第一卷", Order: 1, AccessStatus: extractor.ChapterAccessAvailable},
+			{ID: "2", Title: "第2章 付费", Volume: "第一卷", Order: 2, Locked: true, AccessStatus: extractor.ChapterAccessLocked},
+			{ID: "3", Title: "第3章 免费续章", Volume: "第一卷", Order: 3, AccessStatus: extractor.ChapterAccessAvailable},
+			{ID: "4", Title: "求月票!", Volume: "第二卷", Order: 65, AccessStatus: extractor.ChapterAccessAvailable},
+			{ID: "5", Title: "第5章 付费二", Volume: "第二卷", Order: 66, Locked: true, AccessStatus: extractor.ChapterAccessLocked},
+			{ID: "6", Title: "抱歉，请假睡觉。", Volume: "第二卷", Order: 70, AccessStatus: extractor.ChapterAccessAvailable},
+		},
+	}
+
+	// 1. 非连续选章（1, 3）：请求真实章节 ID 并按原目录顺序归档为选集。
+	okSrc := &concurrentStubBook{revision: "r1"}
+	out := t.TempDir()
+	path, err := ArchiveBookSource(t.Context(), okSrc, book, []string{"1", "3"}, out, "epub", nil)
+	if err != nil {
+		t.Fatalf("非连续选章归档失败: %v", err)
+	}
+	if !strings.Contains(filepath.Base(path), "（选集）") {
+		t.Fatalf("非全本选章应生成（选集）文件名，实际 %q", filepath.Base(path))
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := ebook.Open(strings.NewReader(string(raw)), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Outline) != 3 ||
+		decoded.Outline[0].Title != "第一卷" || decoded.Outline[0].Level != 1 ||
+		decoded.Outline[1].Title != "第1章 开端" || decoded.Outline[2].Title != "第3章 免费续章" {
+		t.Fatalf("非连续选章顺序或卷结构异常: %+v", decoded.Outline)
+	}
+
+	// 2. 并发失败乱序返回时：仍应报告目录顺序最早的失败章节（order=65《求月票!》），
+	// 且绝不伪造「第 3 章《求月票!》」或「第 65 章《求月票!》」。
+	failSrc := &concurrentStubBook{
+		revision: "r1",
+		failMap: map[string]error{
+			"4": extractor.ErrContentProtected,
+			"6": extractor.ErrContentProtected,
+		},
+		delayMap: map[string]time.Duration{
+			"4": 40 * time.Millisecond,
+			"6": 0,
+		},
+	}
+	workDir := t.TempDir()
+	ctx := downloader.WithWorkspace(t.Context(), workDir)
+	published, err := ArchiveBookSource(ctx, failSrc, book, []string{"1", "3", "4", "6"}, out, "epub", nil)
+	if err == nil || published != "" {
+		t.Fatalf("存在失败章节时不应直接发布成品: path=%q err=%v", published, err)
+	}
+	var bf *BookArchiveFailure
+	if !errors.As(err, &bf) {
+		t.Fatalf("期望 *BookArchiveFailure，实际 %T: %v", err, err)
+	}
+	if bf.Ready != 2 || bf.Total != 4 || bf.Failed != 2 || bf.UnrecoverableCount != 2 || bf.Retryable {
+		t.Fatalf("失败统计异常: %+v", bf)
+	}
+	if bf.FirstChapterOrder != 65 || bf.FirstChapterTitle != "求月票!" {
+		t.Fatalf("首个失败章节应为目录第 65 项《求月票!》，实际 order=%d title=%q", bf.FirstChapterOrder, bf.FirstChapterTitle)
+	}
+	if strings.Contains(bf.Error(), "第 3 章") || strings.Contains(bf.Error(), "第 65 章") {
+		t.Fatalf("错误文案不应为公告虚构「第 X 章」前缀: %s", bf.Error())
+	}
+	if !strings.Contains(bf.UserMessage(), "已获取 2 / 4 章") || strings.Contains(bf.UserMessage(), "extractor:") {
+		t.Fatalf("用户文案应简洁可读且无底层前缀: %q", bf.UserMessage())
+	}
+
+	// 3. 显式调用 ExportCachedBookArchive：不发任何章节正文请求，仅输出已缓存的 2 章且保留原顺序与卷结构。
+	callsBeforeExport := len(failSrc.calls)
+	exportedPath, exportedCount, err := ExportCachedBookArchive(ctx, failSrc, book, []string{"1", "3", "4", "6"}, out, "epub", nil)
+	if err != nil {
+		t.Fatalf("导出已获取章节失败: %v", err)
+	}
+	if exportedCount != 2 {
+		t.Fatalf("应导出 2 章，实际 %d", exportedCount)
+	}
+	if len(failSrc.calls) != callsBeforeExport {
+		t.Fatalf("导出已获取章节不应触发任何章节正文网络请求，调用从 %d 增至 %d", callsBeforeExport, len(failSrc.calls))
+	}
+	if !strings.Contains(filepath.Base(exportedPath), "（选集）") {
+		t.Fatalf("部分导出应使用（选集）命名: %q", filepath.Base(exportedPath))
+	}
+	expRaw, err := os.ReadFile(exportedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expBook, err := ebook.Open(strings.NewReader(string(expRaw)), int64(len(expRaw)))
+	if err != nil {
+		t.Fatalf("部分导出 EPUB 无法被阅读器打开: %v", err)
+	}
+	if len(expBook.Outline) != 3 ||
+		expBook.Outline[0].Title != "第一卷" || expBook.Outline[0].Level != 1 ||
+		expBook.Outline[1].Title != "第1章 开端" || expBook.Outline[2].Title != "第3章 免费续章" {
+		t.Fatalf("部分导出目录应仅含已获取章节并保序与分卷: %+v", expBook.Outline)
+	}
+	if expBook.Description != "示例简介" || expBook.Author != "作者甲" {
+		t.Fatalf("部分导出应保留原简介与作者: %+v", expBook)
 	}
 }

@@ -381,8 +381,11 @@ export interface ProgressInfo {
   finalPath: string;
   result?: BatchResult;
   errorCode?: string;
-  /** "user" | "network" | "rate_limit" | "chapter_failed" | "source_changed" | "disk" */
+  errorDetail?: string;
+  /** "user" | "network" | "rate_limit" | "chapter_failed" | "partial_blocked" | "source_changed" | "disk" */
   pauseReason?: string;
+  canResume?: boolean;
+  canExportPartial?: boolean;
 }
 
 export interface ReaderSection {
@@ -487,6 +490,11 @@ export const DesktopService = {
   downloadDuration: bind<[string], number>("DesktopService.DownloadDuration", (id: string) => [id]),
   downloadHistory: bind<[], DownloadRecord[]>("DesktopService.DownloadHistory", () => []),
   executeDownloadDeletion: bind<[string], RecycleResult[]>("DesktopService.ExecuteDownloadDeletion", (token: string) => [token]),
+  /**
+   * ExportPartialBookArchive 仅在用户主动确认后触发：直接利用任务工作区中已校验的章节缓存生成「（选集）」，
+   * 不重新拉取任何章节正文；仅在最终成品发布成功后才写入下载历史并清理任务工作目录。
+   */
+  exportPartialBookArchive: bind<[string], void>("DesktopService.ExportPartialBookArchive", (taskID: string) => [taskID]),
   extract: bind<[string, string], MediaInfoResponse>("DesktopService.Extract", (urlStr: string, accountID: string) => [urlStr, accountID]),
   fetchPreviewBase64: bind<[string, string], string>("DesktopService.FetchPreviewBase64", (imgUrl: string, siteId: string) => [imgUrl, siteId]),
   /** GalleryThumbnail 仅按可见卡片请求的历史记录 ID 按需读取或补齐缩略图。 */

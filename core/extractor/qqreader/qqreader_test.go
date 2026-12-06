@@ -252,12 +252,17 @@ func TestRejectVIPTrialEncryptedRiskAndMissingBook(t *testing.T) {
 		{
 			name: "正文加密",
 			body: `{"code":0,"msg":"ok","data":{"authStatus":1,"chapterVipFlag":0,"encrypt":true,"totalWords":50,"content":"ciphertext"}}`,
-			want: extractor.ErrAPIDenied,
+			want: extractor.ErrContentProtected,
 		},
 		{
 			name: "字体加密",
 			body: `{"code":0,"msg":"ok","data":{"authStatus":1,"chapterVipFlag":0,"fontEncrypt":true,"totalWords":50,"content":"garbled"}}`,
-			want: extractor.ErrAPIDenied,
+			want: extractor.ErrContentProtected,
+		},
+		{
+			name: "上架后免费但受加密与字体保护的章节",
+			body: `{"code":0,"msg":"ok","data":{"authStatus":1,"chapterPrice":0,"chapterVipFlag":1,"encrypt":true,"fontEncrypt":true,"fontResponse":{"css":".p{order:1}","randomFont":"AAA"},"totalWords":120,"content":"r3PRNcEIIV=="}}`,
+			want: extractor.ErrContentProtected,
 		},
 		{
 			name: "风控校验",
@@ -351,5 +356,46 @@ func TestRetryAfterHandling(t *testing.T) {
 	defer cancel()
 	if _, err := ext2.BodyForBook(ctx, "59745972", ch); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("冷却等待期间取消应返回 DeadlineExceeded，实际 %v", err)
+	}
+}
+
+func TestAcceptHarmlessDefaultProtectionFields(t *testing.T) {
+	body := `{"code":0,"msg":"ok","data":{
+		"authStatus":1,
+		"chapterPrice":0,
+		"chapterVipFlag":0,
+		"encrypt":false,
+		"fontEncrypt":false,
+		"fontResponse":{},
+		"checkRisk":false,
+		"userCheckRisk":"",
+		"onlyMonthRead":false,
+		"showGotoApp":0,
+		"totalWords":28,
+		"chapterTitle":"第1章 测试",
+		"content":"第1章 测试\n风起云涌，长夜将明。\n远处灯塔微微亮起。"
+	}}`
+	ext := New()
+	ext.minInterval = 0
+	ext.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    req,
+		}, nil
+	})
+	node, err := ext.BodyForBook(t.Context(), "59745972", extractor.BookSourceChapter{
+		ID:           "1",
+		Title:        "第1章 测试",
+		AccessStatus: extractor.ChapterAccessAvailable,
+	})
+	if err != nil {
+		t.Fatalf("空对象/false/空串等无害默认值不应误判拦截: %v", err)
+	}
+	var buf bytes.Buffer
+	_ = html.Render(&buf, node)
+	if !strings.Contains(buf.String(), "风起云涌，长夜将明。") {
+		t.Fatalf("正文解析异常: %s", buf.String())
 	}
 }

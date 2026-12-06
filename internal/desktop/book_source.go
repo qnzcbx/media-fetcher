@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"media-fetcher/core/booksource"
+	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/media"
 	"media-fetcher/pkg/fsutil"
@@ -672,6 +673,206 @@ func (s *DesktopService) doBookSourceArchive(ctx context.Context, params Downloa
 func (s *DesktopService) MatchBookSource(raw string) bool {
 	ext, err := s.registry.Find(raw)
 	return err == nil && ext.SiteID() == media.BookSourceSite
+}
+
+// ExportPartialBookArchive 仅在用户主动确认后触发：直接利用任务工作区中已校验的章节缓存生成「（选集）」，
+// 不重新拉取任何章节正文；仅在最终成品发布成功后才写入下载历史并清理任务工作目录。
+func (s *DesktopService) ExportPartialBookArchive(taskID string) (retErr error) {
+	defer func() {
+		if retErr != nil {
+			retErr = classifyMediaError(retErr)
+		}
+	}()
+
+	s.downloadMu.Lock()
+	if s.downloadsStopping {
+		s.downloadMu.Unlock()
+		return errors.New("应用正在退出")
+	}
+	var t *queuedDownload
+	for _, item := range s.downloadTasks {
+		if item.Task.TaskID == taskID {
+			t = item
+			break
+		}
+	}
+	if t == nil {
+		s.downloadMu.Unlock()
+		return errors.New("下载任务不存在")
+	}
+	if t.Intent.BookArchive == nil {
+		s.downloadMu.Unlock()
+		return errors.New("当前任务不支持导出已获取章节")
+	}
+	if t.done != nil || t.Task.Stage != "paused" {
+		s.downloadMu.Unlock()
+		return errors.New("请等待任务暂停后再导出已获取章节")
+	}
+	if !t.Task.Progress.CanExportPartial || t.Task.Progress.ArchiveReady <= 0 {
+		s.downloadMu.Unlock()
+		return errors.New("当前任务没有可导出的已获取章节")
+	}
+	prevStage := t.Task.Stage
+	prevHeld := t.Held
+	prevProgress := t.Task.Progress
+	params := t.Intent
+	if params.CoverPreview == "" && t.Task.CoverPreview != "" {
+		params.CoverPreview = t.Task.CoverPreview
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	t.done = done
+	t.cancel = cancel
+	t.ctx = ctx
+	t.latest = make(map[string]ProgressInfo)
+	s.setDownloadStageLocked(t, ProgressInfo{
+		Stage:          "processing",
+		Message:        "正在生成选集",
+		ArchiveReady:   prevProgress.ArchiveReady,
+		ArchiveTotal:   prevProgress.ArchiveTotal,
+		ArchiveFailed:  prevProgress.ArchiveFailed,
+		ArchiveSkipped: prevProgress.ArchiveSkipped,
+	})
+	s.downloadMu.Unlock()
+
+	restorePaused := func(err error) error {
+		s.downloadMu.Lock()
+		cancel()
+		t.cancel, t.done, t.ctx, t.latest = nil, nil, nil, nil
+		t.Held = prevHeld
+		t.Task.Stage = prevStage
+		t.Task.Progress = prevProgress
+		s.setDownloadStageLocked(t, prevProgress)
+		close(done)
+		s.downloadMu.Unlock()
+		return err
+	}
+
+	if _, err := s.ValidateDownloadDirectory(params.OutputDir); err != nil {
+		return restorePaused(&outputFailure{err})
+	}
+	work, err := s.taskWork(t)
+	if err != nil {
+		return restorePaused(&outputFailure{err})
+	}
+	params.workDir = work
+	exportCtx := downloader.WithWorkspace(ctx, work)
+
+	opts := *params.BookArchive
+	book, hasFrozen := loadFrozenBookCatalog(work, opts, params.MediaID)
+	var (
+		source media.BookChapterSource
+		siteID = t.Task.SiteID
+	)
+	ext, extErr := s.registry.Find(params.URL)
+	if media.IsNativeBookSite(opts.SourceID) && opts.ActiveSourceKind != "alternative" {
+		if extErr == nil {
+			if native, ok := ext.(extractor.NativeBookExtractor); ok && opts.SourceID == native.SiteID() {
+				siteID = native.SiteID()
+				if hasFrozen {
+					source = native.BookChapterAdapter(book.ID)
+				} else {
+					resolvedSrc, resolvedBook, resolvedSite, rerr := resolveNativeBookArchive(exportCtx, ext, params, opts, book, false)
+					if rerr != nil {
+						return restorePaused(rerr)
+					}
+					source, book, siteID, hasFrozen = resolvedSrc, resolvedBook, resolvedSite, true
+				}
+			}
+		}
+	} else {
+		siteID = media.BookSourceSite
+		if bookSrcs := s.currentBookSources(); bookSrcs != nil {
+			if hasFrozen {
+				if prov, _, perr := bookSrcs.ResolveProvider(params.URL, opts); perr == nil {
+					source = prov
+				}
+			} else {
+				resolvedSrc, resolvedBook, rerr := bookSrcs.ResolveDownload(exportCtx, params.URL, opts)
+				if rerr != nil {
+					return restorePaused(rerr)
+				}
+				source, book, hasFrozen = resolvedSrc, resolvedBook, true
+			}
+		}
+	}
+	if !hasFrozen {
+		return restorePaused(errors.New("无法读取已冻结的作品目录，已保留本地章节缓存"))
+	}
+	if book.CoverPreview == "" && params.CoverPreview != "" {
+		book.CoverPreview = params.CoverPreview
+	}
+
+	publishedPath, exportedCount, err := media.ExportCachedBookArchive(exportCtx, source, book, opts.ChapterIDs, params.OutputDir, opts.Format, func(p media.BookArchiveProgress) {
+		s.emitDownload(params.TaskID, "document", ProgressInfo{
+			Stage:          "publishing",
+			ArchiveReady:   p.Ready,
+			ArchiveTotal:   p.Total,
+			ArchiveFailed:  p.Failed,
+			ArchiveSkipped: prevProgress.ArchiveSkipped,
+		})
+	})
+	if err != nil {
+		log.Printf("[book-archive] task=%s stage=export-partial source=%s err=%v", params.TaskID, opts.SourceID, err)
+		return restorePaused(err)
+	}
+
+	exportTitle := book.Title
+	totalInBook := max(book.ChapterCount, len(book.Chapters))
+	if (exportedCount < totalInBook || exportedCount < len(opts.ChapterIDs)) && !strings.HasSuffix(exportTitle, "（选集）") {
+		exportTitle += "（选集）"
+	}
+	data := &extractor.MediaInfo{
+		Title:     exportTitle,
+		Author:    book.Author,
+		SiteID:    siteID,
+		ID:        book.ID,
+		SourceURL: book.SourceURL,
+		Type:      extractor.MediaTypeDocument,
+	}
+	params.URL = book.SourceURL
+	if params.CoverPreview == "" && book.CoverPreview != "" {
+		params.CoverPreview = book.CoverPreview
+	}
+	historyWarnings := 0
+	if s.completeDownload(context.WithoutCancel(ctx), params, data, "document", "document", publishedPath, 1, false, s.now()) {
+		historyWarnings = 1
+	}
+
+	s.downloadMu.Lock()
+	cancel()
+	t.cancel, t.done, t.ctx, t.latest = nil, nil, nil, nil
+	terminal := ProgressInfo{
+		Stage:        "finished",
+		ArchiveReady: exportedCount,
+		ArchiveTotal: len(opts.ChapterIDs),
+		FinalPath:    publishedPath,
+		Result:       &media.BatchResult{Succeeded: 1, HistoryWarnings: historyWarnings},
+	}
+	t.Task.Stage = "finished"
+	t.Task.Progress = terminal
+	t.RecoverHistory = hasTaskReceipts(work)
+	if !t.RecoverHistory {
+		if cleanupErr := s.clearTaskWork(t); cleanupErr != nil {
+			t.Cleanup = true
+			terminal.Message = "任务结束，无法清理任务工作目录"
+		}
+	}
+	if err := s.saveDownloadQueueLocked(); err != nil {
+		terminal.Message = "无法保存下载队列检查点"
+	}
+	s.setDownloadStageLocked(t, terminal)
+	summary := s.takeTaskCompletion(params.TaskID)
+	close(done)
+	s.forgetTerminalDownloadLocked(t)
+	s.scheduleDownloadsLocked()
+	s.postDownloadTray(ProgressInfo{Stage: "starting"})
+	s.downloadMu.Unlock()
+	if summary.Count > 0 {
+		s.notifyTaskCompleted(summary)
+	}
+	return nil
 }
 
 // resolveNativeBookArchive 统一分派实现 NativeBookExtractor 契约的原生文学平台目录与章节来源解析。

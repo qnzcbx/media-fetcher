@@ -1,7 +1,24 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { CircleStop, ExternalLink, File, FolderOpen, Link, Pause, Play, RotateCcw, Trash2 } from "@lucide/vue";
+import {
+  BookDown,
+  CircleStop,
+  ExternalLink,
+  File,
+  FolderOpen,
+  Info,
+  Link,
+  Pause,
+  Play,
+  RotateCcw,
+  Trash2,
+} from "@lucide/vue";
 import type { GalleryCard } from "../../composables/useDownloads";
+import {
+  canExportPartialProgress,
+  canResumeProgress,
+  hasTaskErrorDetails,
+} from "../../utils/downloadStatus";
 import { viewableSource } from "../../utils/url";
 
 const props = defineProps<{
@@ -9,12 +26,34 @@ const props = defineProps<{
   anchor: HTMLElement | null;
   busy?: boolean;
 }>();
-const emit = defineEmits<{ action: [action: "file" | "folder" | "source" | "copy" | "recycle" | "retry" | "cancel" | "pause" | "resume"] }>();
+const emit = defineEmits<{
+  action: [
+    action:
+      | "file"
+      | "folder"
+      | "source"
+      | "copy"
+      | "recycle"
+      | "retry"
+      | "cancel"
+      | "pause"
+      | "resume"
+      | "export-partial"
+      | "details",
+  ];
+}>();
 const element = ref<HTMLElement | null>(null);
 defineExpose({ element });
 
 const finished = computed(() => props.card.status === "done");
 const canRetry = computed(() => props.card.status === "failed" || props.card.status === "cancelled");
+const canResume = computed(() => canResumeProgress(props.card.status, props.card.taskProgress));
+const canExportPartial = computed(() =>
+  canExportPartialProgress(props.card.status, props.card.taskProgress),
+);
+const canViewDetails = computed(() =>
+  hasTaskErrorDetails(props.card.status, props.card.taskProgress, props.card.progress),
+);
 const hasSource = computed(() => viewableSource(props.card.sourceUrl));
 const fileUnavailable = computed(() => props.card.fileState === "missing" || props.card.fileState === "unavailable");
 
@@ -62,6 +101,12 @@ watch(() => [props.anchor, props.card.status, props.card.retry, hasSource.value]
         </button>
       </template>
     </template>
+    <button v-if="canExportPartial" type="button" :disabled="busy" @click="emit('action', 'export-partial')">
+      <BookDown :size="16" aria-hidden="true" /> 导出已获取章节
+    </button>
+    <button v-if="canViewDetails" type="button" @click="emit('action', 'details')">
+      <Info :size="16" aria-hidden="true" /> 查看详情
+    </button>
     <button v-if="canRetry && (card.retry || card.restoredTask)" type="button" :disabled="busy" @click="emit('action', 'retry')">
       <RotateCcw :size="16" aria-hidden="true" /> 重试
     </button>
@@ -71,7 +116,7 @@ watch(() => [props.anchor, props.card.status, props.card.retry, hasSource.value]
     <button v-if="['queued', 'running'].includes(card.status)" type="button" :disabled="busy" @click="emit('action', 'pause')">
       <Pause :size="16" aria-hidden="true" /> 暂停下载
     </button>
-    <button v-if="card.status === 'paused'" type="button" :disabled="busy" @click="emit('action', 'resume')">
+    <button v-if="canResume" type="button" :disabled="busy" @click="emit('action', 'resume')">
       <Play :size="16" aria-hidden="true" /> 继续下载
     </button>
     <button v-if="!finished && !canRetry" type="button" :disabled="busy || card.status === 'cancelling'" @click="emit('action', 'cancel')">

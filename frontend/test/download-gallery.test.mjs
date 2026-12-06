@@ -319,6 +319,126 @@ try {
   await retryGroup.act(retryGroup.cards.value.find(card => card.id === originalTask + "-2"), "retry");
   assert.deepEqual(retired, [originalTask]);
 
+  // 04.1.N.7: 结构化错误摘要、浮动通知去重、部分章节导出确认与首页平台分类契约。
+  const { formatDownloadErrorSummary, canExportPartialProgress, canResumeProgress } =
+    await vite.ssrLoadModule("/src/utils/downloadStatus.ts");
+  assert.equal(
+    formatDownloadErrorSummary({
+      stage: "error",
+      errorCode: "content_protected",
+      message: "extractor: 接口拒绝访问或返回错误：https://book.qq.com/secret",
+    }),
+    "该内容受平台保护，暂不支持直接归档",
+  );
+  assert.equal(
+    formatDownloadErrorSummary({
+      stage: "paused",
+      pauseReason: "partial_blocked",
+      errorCode: "content_protected",
+      message: "部分章节受平台保护，已获取 130 / 153 章",
+      archiveReady: 130,
+      archiveTotal: 153,
+    }),
+    "部分章节受平台保护，已获取 130 / 153 章",
+  );
+  assert.equal(
+    canExportPartialProgress("paused", { stage: "paused", canExportPartial: true, archiveReady: 130 }),
+    true,
+  );
+  assert.equal(
+    canResumeProgress("paused", { stage: "paused", pauseReason: "partial_blocked", canResume: false }),
+    false,
+  );
+
+  // DownloadListItem 部分失败文学任务展示简洁状态且绝不暴露 extractor 原文。
+  const partialBookHtml = await renderRow({
+    id: "qq-1", taskId: "qq-task", siteId: "qqreader", kind: "document", title: "急急如律令",
+    sourceUrl: "https://book.qq.com/book-detail/59745972", finalPath: "", thumbnail: "",
+    createdAt: "", completedAt: "", status: "paused", resourceId: 1, codec: "",
+    taskProgress: {
+      stage: "paused", pauseReason: "partial_blocked", errorCode: "content_protected",
+      message: "部分章节受平台保护，已获取 59 / 64 章",
+      errorDetail: "extractor: 内容受加密或平台保护限制",
+      archiveReady: 59, archiveTotal: 64, archiveFailed: 5, canResume: false, canExportPartial: true,
+    },
+  });
+  assert.match(partialBookHtml, /QQ 阅读 · 部分章节未完成 · 已获取 59 \/ 64 章/);
+  assert.doesNotMatch(partialBookHtml, /extractor:/);
+
+  // 浮动通知去重：重复事件不重复弹，syncTasks 恢复历史暂停任务不弹旧通知，导出需显式确认。
+  let exportCalls = 0;
+  const bookFlow = createDownloads({
+    ...api,
+    tasks: async () => [{
+      taskId: "restored-qq", siteId: "qqreader", title: "诡秘之主", kind: "document",
+      sourceUrl: "https://book.qq.com/book-detail/1", createdAt: "", stage: "paused",
+      progress: {
+        stage: "paused", pauseReason: "partial_blocked", errorCode: "content_protected",
+        message: "部分章节受平台保护，已获取 130 / 153 章",
+        archiveReady: 130, archiveTotal: 153, archiveFailed: 23, canResume: false, canExportPartial: true,
+      },
+    }],
+    exportPartial: async (taskId) => {
+      exportCalls++;
+      assert.equal(taskId, "restored-qq");
+    },
+  });
+  await bookFlow.syncTasks();
+  assert.equal(bookFlow.toasts.value.length, 0);
+  await bookFlow.act(bookFlow.cards.value[0], "export-partial");
+  assert.equal(exportCalls, 0);
+  assert.deepEqual(bookFlow.exportPartialConfirmation.value, {
+    taskId: "restored-qq", cardId: "restored-qq", title: "诡秘之主", total: 153, ready: 130, missing: 23,
+  });
+  await bookFlow.confirmExportPartial();
+  assert.equal(exportCalls, 1);
+  assert.equal(bookFlow.exportPartialConfirmation.value, undefined);
+
+  // 实时失败只弹 1 条通知，同任务同错误重复推送不重复弹窗。
+  const liveToast = createDownloads(api);
+  await liveToast.doDownload(
+    { ...params, Mode: "archive", SelectedImage: [], BookArchive: { SourceID: "qqreader", Format: "epub", ChapterIDs: ["1", "2"] } },
+    { siteId: "qqreader", id: "59745972", title: "急急如律令" },
+    {},
+  );
+  const liveTaskId = latest;
+  const pausedEvent = event("paused", "", liveTaskId, {
+    pauseReason: "partial_blocked", errorCode: "content_protected",
+    message: "部分章节受平台保护，已获取 59 / 64 章",
+    archiveReady: 59, archiveTotal: 64, archiveFailed: 5, canResume: false, canExportPartial: true,
+  });
+  liveToast.handleProgress(pausedEvent);
+  liveToast.handleProgress(pausedEvent);
+  assert.equal(liveToast.toasts.value.length, 1);
+  assert.match(liveToast.toasts.value[0].summary, /已获取 59 \/ 64 章/);
+  liveToast.clearAllToastTimers();
+
+  // 首页平台分类：常用 8、媒体 7、书籍 5（LOFTER 同时属于媒体与书籍；同 taskId 多文件历史合并计 1 次）。
+  const { getSitesForCategory, resolveFrequentSites } =
+    await vite.ssrLoadModule("/src/utils/supportedSites.ts");
+  assert.deepEqual(
+    getSitesForCategory("frequent", []).map((s) => s.id),
+    ["bilibili", "youtube", "bluesky", "lofter", "fanqie", "jjwxc", "qidian", "qqreader"],
+  );
+  assert.deepEqual(
+    getSitesForCategory("media", []).map((s) => s.id),
+    ["bilibili", "youtube", "twitter", "bluesky", "instagram", "tiktok", "lofter"],
+  );
+  assert.deepEqual(
+    getSitesForCategory("books", []).map((s) => s.id),
+    ["lofter", "fanqie", "jjwxc", "qidian", "qqreader"],
+  );
+  const ranked = resolveFrequentSites([
+    { id: "a1", taskId: "t-img", siteId: "twitter", status: "done" },
+    { id: "a2", taskId: "t-img", siteId: "twitter", status: "done" },
+    { id: "a3", taskId: "t-img", siteId: "twitter", status: "done" },
+    { id: "b1", taskId: "t-tk1", siteId: "tiktok", status: "done" },
+    { id: "b2", taskId: "t-tk2", siteId: "tiktok", status: "done" },
+  ]);
+  assert.equal(ranked.length, 8);
+  assert.equal(ranked[0].id, "tiktok");
+  assert.equal(ranked[1].id, "twitter");
+
   console.log("下载图库任务状态回归通过");
 } finally {
   await vite.close();

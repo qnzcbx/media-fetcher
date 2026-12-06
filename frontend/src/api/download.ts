@@ -11,6 +11,7 @@ export const downloadAPI = {
   resume: DesktopService.resumeDownload,
   retry: DesktopService.retryDownload,
   dismiss: DesktopService.dismissDownload,
+  exportPartial: DesktopService.exportPartialBookArchive,
   tasks: DesktopService.getDownloadTasks,
   history: DesktopService.downloadHistory,
   duration: DesktopService.downloadDuration,

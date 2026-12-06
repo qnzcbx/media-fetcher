@@ -5,6 +5,7 @@ import type { GalleryCard } from "../../composables/useDownloads";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
 import { resolveSourceBrand } from "../../utils/fileMetadata";
+import { formatDownloadErrorSummary } from "../../utils/downloadStatus";
 import BrandIcon from "../icons/BrandIcon.vue";
 import DownloadActionMenu from "./DownloadActionMenu.vue";
 import DownloadProgressOverlay from "./DownloadProgressOverlay.vue";
@@ -36,9 +37,9 @@ const {
 const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, rootRef);
 const hasCover = computed(() => !!coverSource.value && !imageFailed.value);
 const coverTooltip = computed(() => {
-  const msg = props.card.taskProgress?.message || props.card.progress?.message;
-  if (props.card.status !== "done" && msg) {
-    return `${props.card.title || "下载资源"} — ${msg}`;
+  const p = props.card.taskProgress ?? props.card.progress;
+  if (props.card.status !== "done" && (p?.errorCode || p?.message)) {
+    return `${props.card.title || "下载资源"} — ${formatDownloadErrorSummary(p)}`;
   }
   return props.card.title || "下载资源";
 });

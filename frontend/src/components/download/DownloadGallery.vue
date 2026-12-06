@@ -3,7 +3,7 @@ import { ChevronRight, Grid2X2 } from "@lucide/vue";
 import type { GalleryCard } from "../../composables/useDownloads";
 import DownloadCard from "./DownloadCard.vue";
 
-const props = defineProps<{ cards: GalleryCard[]; busy: boolean; error: string }>();
+const props = defineProps<{ cards: GalleryCard[]; busy: boolean; error?: string }>();
 const emit = defineEmits<{
   action: [card: GalleryCard, action: string];
   openDrawer: [];
@@ -24,7 +24,6 @@ const emit = defineEmits<{
         </button>
       </div>
     </header>
-    <p v-if="error" role="alert" class="error-text">{{ error }}</p>
     <div class="grid recent">
       <DownloadCard
         v-for="card in cards.slice(0, 4)"

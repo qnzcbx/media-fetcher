@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { ref, watch, computed } from "vue";
 import { formatFileSize, formatDuration, resolveSourceBrand } from "../../utils/fileMetadata";
-import { pauseReasonLabel, progressText, stageLabel, taskTransferText } from "../../utils/downloadStatus";
+import {
+  formatDownloadErrorSummary,
+  pauseReasonLabel,
+  progressText,
+  stageLabel,
+  taskTransferText,
+} from "../../utils/downloadStatus";
 import { isSelectableCard } from "../../composables/useGallerySelection";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
@@ -97,6 +103,27 @@ const metadata = computed(() => {
 
 const joinBrandMeta = (text: string) =>
   [sourceBrand.value?.name, text].filter(Boolean).join(" · ");
+
+const failedMetaText = computed(() =>
+  joinBrandMeta(formatDownloadErrorSummary(props.card.progress ?? props.card.taskProgress)),
+);
+
+const pausedOrPendingMetaText = computed(() => {
+  const tp = props.card.taskProgress;
+  if (props.card.status === "paused") {
+    const reasonText = pauseReasonLabel(tp?.pauseReason);
+    if (tp?.archiveTotal) {
+      const unit = isBookSite(props.card.siteId) ? "章" : "篇";
+      return joinBrandMeta(`${reasonText} · 已获取 ${tp.archiveReady} / ${tp.archiveTotal} ${unit}`);
+    }
+    return joinBrandMeta(reasonText);
+  }
+  const base = joinBrandMeta(stageLabel(props.card.status));
+  if (tp?.archiveTotal) {
+    return `${base} · ${taskTransferText(tp, isBookSite(props.card.siteId))}`;
+  }
+  return base;
+});
 </script>
 
 <template>
@@ -161,16 +188,10 @@ const joinBrandMeta = (text: string) =>
           <span>{{ card.taskProgress?.archiveTotal ? "获取作品" : progressText(card.progress) || "下载中" }}</span>
           <span v-if="taskTransferText(card.taskProgress, isBookSite(card.siteId))"> · {{ taskTransferText(card.taskProgress, isBookSite(card.siteId)) }}</span>
         </span>
-        <span class="meta-text" v-else-if="card.status === 'failed'">{{ joinBrandMeta(card.progress?.message || card.taskProgress?.message || "下载失败") }}</span>
+        <span class="meta-text" v-else-if="card.status === 'failed'">{{ failedMetaText }}</span>
         <span class="meta-text" v-else-if="card.status === 'cancelled'">{{ joinBrandMeta("已取消") }}</span>
-        <span class="meta-text" v-else-if="['queued', 'cancelling', 'processing', 'paused', 'pausing'].includes(card.status)" :title="card.taskProgress?.message || ''">
-          {{
-            joinBrandMeta(
-              card.taskProgress?.message ||
-                (card.status === "paused" ? pauseReasonLabel(card.taskProgress?.pauseReason) : stageLabel(card.status)),
-            )
-          }}
-          <span v-if="card.taskProgress?.archiveTotal"> · {{ taskTransferText(card.taskProgress, isBookSite(card.siteId)) }}</span>
+        <span class="meta-text" v-else-if="['queued', 'cancelling', 'processing', 'paused', 'pausing'].includes(card.status)">
+          {{ pausedOrPendingMetaText }}
         </span>
         <span class="meta-text" v-else>
           {{

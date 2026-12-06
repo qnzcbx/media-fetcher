@@ -681,11 +681,11 @@ func parseChapterResponse(raw []byte, fallbackTitle string) (*html.Node, error) 
 	if d == nil {
 		return nil, fmt.Errorf("%w：QQ 阅读未返回章节数据", extractor.ErrAPIDenied)
 	}
-	if d.CheckRisk != nil || d.UserCheckRisk != nil {
+	if hasMeaningfulValue(d.CheckRisk) || hasMeaningfulValue(d.UserCheckRisk) {
 		return nil, fmt.Errorf("%w：QQ 阅读触发访问风控校验", extractor.ErrAPIDenied)
 	}
-	if d.Encrypt || d.FontEncrypt || d.FontResponse != nil {
-		return nil, fmt.Errorf("%w：该章节受内容或字体加密保护，不支持匿名归档", extractor.ErrAPIDenied)
+	if d.Encrypt || d.FontEncrypt || hasMeaningfulValue(d.FontResponse) {
+		return nil, fmt.Errorf("%w：该章节受内容或字体加密保护，不支持匿名归档", extractor.ErrContentProtected)
 	}
 	if d.AuthStatus != 1 || d.ChapterVIP != 0 || d.OnlyMonthRead || d.ShowGotoApp != 0 {
 		return nil, fmt.Errorf("%w：该章节需要会员、购买或前往客户端阅读，匿名模式下不可归档", extractor.ErrAPIDenied)
@@ -716,6 +716,29 @@ func parseChapterResponse(raw []byte, fallbackTitle string) (*html.Node, error) 
 		root.AppendChild(p)
 	}
 	return root, nil
+}
+
+// hasMeaningfulValue 区分真实风控/字体加密载荷与空对象、false、0、空字符串等无害默认值。
+func hasMeaningfulValue(v any) bool {
+	switch val := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return val
+	case string:
+		return strings.TrimSpace(val) != ""
+	case json.Number:
+		s := strings.TrimSpace(val.String())
+		return s != "" && s != "0" && s != "0.0"
+	case float64:
+		return val != 0
+	case map[string]any:
+		return len(val) > 0
+	case []any:
+		return len(val) > 0
+	default:
+		return true
+	}
 }
 
 func extractParagraphs(rawContent, chapterTitle string) []string {

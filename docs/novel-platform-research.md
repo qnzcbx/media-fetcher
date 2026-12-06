@@ -200,3 +200,33 @@ MFetch 共享作品身份、题名、作者、来源、简介、语言、封面�
   - **EPUBCheck 5.3.0**：`0 fatals / 0 errors / 0 warnings / 0 infos`；
   - **LocalReader 与按需发现**（`TestLiveQQReaderBookSourceSwitch`）：`core/ebook.Open` 正常读取封面、3 项大纲与首章正文；`DiscoverBookSources` 发现同名异作者候选（《急急如律令》/ 九包子）并准确标为 `mismatch` 不误用原站封面；Playwright 核验 11 平台明暗主题与零横向溢出。
 - **工程检查与产物对比**：`gofmt`、`go vet ./core/... ./pkg/... ./cmd/...`、`CGO_ENABLED=0 go build ./...`、全部 22 个 Go 包测试、`vue-tsc` + Vite、`test:clipboard` / `test:downloads` / `test:preferences` / `test:creative-logo`、Playwright 截图核验与 `pnpm run mygo:build` 全部通过；零新增依赖，`frontend/src/mygo.ts` 无漂移，`build/windows-amd64/MFetch.exe` 从 `18,898,432` 字节增至 `18,957,312` 字节（约 `+57.5 KiB`）。
+
+---
+
+## 阶段 `04.1.N.7` 复核记录：QQ 阅读章节状态、AO3 实测结论与异常归档
+
+### 1. QQ 阅读上架后免费章节失败原因实测确认
+
+对用户复现的真实样本《急急如律令》（`59745972`，公开标记 64 章）与《捞尸人》（`51637401`，公开标记 113 章）逐项核查目录接口 `/api/book/detail/chapters` 与正文接口 `/api/book/read`：
+
+- 目录接口仅返回 `chapterName`、`cid`、`free`、`publishTime`、`purchased`，不含任何加密或 VIP 卷标记。
+- 所有**首次出现付费章之前**的 `free=1` 章节（《急急如律令》前 59 章、《捞尸人》前 30 章）均返回 `authStatus=1, chapterVipFlag=0, encrypt=false, fontEncrypt=false, fontResponse=null` 与完整明文正文。
+- 所有**进入 VIP 卷之后**的 `free=1` 公告/番外/请假条（《急急如律令》后 5 章如目录第 65 项、《捞尸人》后 83 章如 `cid=64 《求月票!》`、`cid=69 《抱歉，请假睡觉。》`），虽然价格为 0 且 `authStatus=1`，但正文接口实际返回 `chapterVipFlag=1, encrypt=true, fontEncrypt=true`，正文为 Base64 加密密文，且 `fontResponse` 携带真实阅文防盗版 CSS/随机 TTF/WOFF2 字体混淆载荷。
+- 因此本阶段**保留**全部真实加密与权限拦截语义，仅加固 `fontResponse` / `checkRisk` / `userCheckRisk` 对空对象/`false`/`0`/空串等无害默认值的判定，并将加密/字体保护归类为 `extractor.ErrContentProtected`；同时修正 `core/media/book_source.go` 中错误章节编号错用选章下标与并发回包顺序漂移问题，改按真实目录顺序与真实标题报告且不再对公告/番外虚构 `第 X 章` 前缀。
+
+### 2. AO3（Archive of Our Own）官方电子书下载实测结论：**NO-GO（受 Cloudflare 机器人风控阻断）**
+
+- 实测 `https://archiveofourown.org/` 首页返回 `HTTP 200`，但所有作品页与官方下载端点在 Python 与 Go 原生 HTTP 客户端下均被 Cloudflare 拦截：
+  - `GET https://archiveofourown.org/faq/downloading-fanworks` → `HTTP 429`（`Server: cloudflare`，无 `Retry-After`）
+  - `GET https://archiveofourown.org/works/1000?view_adult=true` → `HTTP 429`（`Server: cloudflare`）
+  - `GET https://archiveofourown.org/works/1095479?view_adult=true` → `HTTP 429`（`Server: cloudflare`）
+  - `GET https://archiveofourown.org/downloads/1000/work.epub` → `HTTP 429`（Python）/ 响应头超时（Go）
+  - 响应正文明确提示 Cloudflare 机器人校验拦截（*"The bot servers are currently overloaded, please try again later. You are seeing this page because our systems think you may be a robot."*）。
+- 按本项目安全与边界原则（不绕过反机器人校验、不引入浏览器自动化运行时、不为无法完整交付正文/电子书的平台新建部分支持适配器），AO3 结论为 **NO-GO**，不接入代码，不加入首页「书籍」分类。
+
+### 3. 文学部分失败保留缓存、显式确认导出与下载错误体系
+
+- 文学归档出现部分章节失败时（无论剩余章节是瞬时网络/限频失败，还是不可恢复的加密/访问限制），只要已有已校验成功章节，任务停留在可决策暂停态（`partial_blocked` / `chapter_failed` / `network` / `rate_limit`），保留任务工作目录、冻结 `catalog.json` 与已缓存章节；绝不自动发布不完整成品。
+- 用户可在任务菜单或任务详情弹窗中主动选择「导出已获取章节」，经显式二次确认后仅使用本地已校验缓存按原目录顺序与分卷结构生成「（选集）」并原子发布、写入历史，发布成功后再清理工作目录；CLI 同步新增显式 opt-in 参数 `-export-partial`（默认关闭）。
+- 建立统一结构化下载错误分类、脱敏技术详情、应用内非阻塞浮动通知（按任务/阶段/错误码去重，历史恢复与切换页面不重复弹窗）与任务详情弹窗；首页新增居中轻量分类标签「常用 / 媒体 / 书籍」（`LOFTER` 同时归属媒体与书籍，分类仅作展示分组，绝不限制跨分类链接解析）。
+- 工程产物对照：`build/windows-amd64/MFetch.exe` 为 `19,014,656` 字节（较 `d5a2525` 基线 `18,957,312` 字节增加 `+57,344` 字节 / 约 `+56.0 KiB`），零新增 Go 或前端依赖。

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
 
 	"media-fetcher/core/auth"
 	"media-fetcher/core/downloader"
@@ -15,7 +16,10 @@ import (
 	"media-fetcher/core/media"
 )
 
-var mediaErrorURL = regexp.MustCompile(`https?://[^\s"'<>]+`)
+var (
+	mediaErrorURL    = regexp.MustCompile(`https?://[^\s"'<>]+`)
+	mediaErrorSecret = regexp.MustCompile(`(?i)\b(cookie|authorization|token|sessdata|bili_jct|dedeuserid|passport|secret|password)\s*[:=]\s*[^\s;,&"']+`)
+)
 
 type mediaError struct {
 	code, message string
@@ -25,10 +29,24 @@ type mediaError struct {
 func (e mediaError) Error() string { return "[" + e.code + "] " + e.message }
 func (e mediaError) Unwrap() error { return e.cause }
 
+func sanitizeErrorDetail(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = mediaErrorURL.ReplaceAllString(s, "<URL>")
+	s = mediaErrorSecret.ReplaceAllString(s, "$1=<已隐藏>")
+	if r := []rune(s); len(r) > 600 {
+		s = string(r[:600]) + "…"
+	}
+	return s
+}
+
 func classifyMediaError(err error) mediaError {
 	problem := mediaError{code: "failed", message: "操作失败，请重试。", cause: err}
 	var output *outputFailure
 	var status *downloader.HTTPStatusError
+	var rl *extractor.RateLimitError
 	var path *os.PathError
 	var network net.Error
 	switch {
@@ -39,21 +57,72 @@ func classifyMediaError(err error) mediaError {
 	case errors.Is(err, extractor.ErrResourceExpired), errors.As(err, &status) && status.Code == http.StatusGone:
 		problem.code, problem.message = "resource_expired", "媒体下载链接已失效，请重新解析。"
 	case errors.Is(err, extractor.ErrUnsupportedMedia):
-		problem.code, problem.message = "unsupported_media", mediaErrorURL.ReplaceAllString(err.Error(), "<URL>")
-	case errors.As(err, &status) && (status.Code >= 500 && status.Code <= 599 || status.Code == http.StatusTooManyRequests):
-		problem.code, problem.message = "network", mediaErrorURL.ReplaceAllString(err.Error(), "<URL>")
+		problem.code, problem.message = "unsupported_media", sanitizeErrorDetail(err.Error())
+	case errors.As(err, &rl), errors.As(err, &status) && status.Code == http.StatusTooManyRequests:
+		problem.code, problem.message = "rate_limit", "来源请求过于频繁，请稍后重试。"
+	case errors.As(err, &status) && status.Code >= 500 && status.Code <= 599:
+		problem.code, problem.message = "network", sanitizeErrorDetail(err.Error())
+	case errors.Is(err, extractor.ErrContentProtected):
+		problem.code, problem.message = "content_protected", "该内容受平台保护，暂不支持直接归档。"
 	case errors.Is(err, extractor.ErrAPIDenied), errors.Is(err, downloader.ErrInvalidHTTPStatus):
-		problem.code, problem.message = "access_denied", mediaErrorURL.ReplaceAllString(err.Error(), "<URL>")
+		problem.code, problem.message = "access_denied", sanitizeErrorDetail(err.Error())
 	case errors.Is(err, extractor.ErrNetworkFailed), errors.Is(err, context.DeadlineExceeded), errors.Is(err, downloader.ErrIncompleteDownload), errors.As(err, &network):
-		problem.code, problem.message = "network", mediaErrorURL.ReplaceAllString(err.Error(), "<URL>")
+		problem.code, problem.message = "network", sanitizeErrorDetail(err.Error())
 	case errors.Is(err, downloader.ErrOutputFailed), errors.As(err, &output), errors.As(err, &path):
-		problem.code, problem.message = "output_failed", mediaErrorURL.ReplaceAllString(err.Error(), "<URL>")
+		problem.code, problem.message = "output_failed", sanitizeErrorDetail(err.Error())
 	case errors.Is(err, extractor.ErrInvalidURL):
 		problem.code, problem.message = "invalid_url", "无法识别该链接。"
 	case err != nil:
-		problem.message = mediaErrorURL.ReplaceAllString(err.Error(), "<URL>")
+		problem.message = sanitizeErrorDetail(err.Error())
 	}
 	return problem
+}
+
+// classifyDownloadError 返回稳定的错误类别、面向用户的简短中文说明，以及脱敏后的技术详情。
+func classifyDownloadError(err error) (code, userMessage, detail string) {
+	if err == nil {
+		return "", "", ""
+	}
+	detail = sanitizeErrorDetail(err.Error())
+	var bf *media.BookArchiveFailure
+	if errors.As(err, &bf) {
+		switch {
+		case bf.RateLimited:
+			code = "rate_limit"
+		case bf.CircuitBroken || bf.Retryable:
+			code = "network"
+		default:
+			code = classifyMediaError(bf.Cause).code
+		}
+		return code, bf.UserMessage(), detail
+	}
+	problem := classifyMediaError(err)
+	code = problem.code
+	switch code {
+	case "cancelled":
+		userMessage = "操作已取消"
+	case "credential_expired":
+		userMessage = "登录状态已失效，请重新登录"
+	case "resource_expired":
+		userMessage = "资源链接已失效，请重新解析"
+	case "rate_limit":
+		userMessage = "来源请求过于频繁，请稍后重试"
+	case "network":
+		userMessage = "网络连接异常，请检查网络后重试"
+	case "content_protected":
+		userMessage = "该内容受平台保护，暂不支持直接归档"
+	case "access_denied":
+		userMessage = "来源暂不允许访问该内容"
+	case "unsupported_media":
+		userMessage = "暂不支持下载当前媒体类型"
+	case "output_failed":
+		userMessage = "文件保存失败，请检查下载目录和磁盘空间"
+	case "invalid_url":
+		userMessage = "无法识别该链接"
+	default:
+		userMessage = "下载失败，请稍后重试"
+	}
+	return code, userMessage, detail
 }
 
 // taskProgress 以文件交付计数为准，历史写入故障单列为警告。
@@ -73,8 +142,15 @@ func taskProgress(ctx context.Context, result media.BatchResult, err error) Prog
 		}
 		err = errors.New("下载任务仍有未完成的资源")
 	}
-	problem := classifyMediaError(err)
-	event.ErrorCode = problem.code
+	code, userMsg, detail := classifyDownloadError(err)
+	event.ErrorCode = code
+	event.ErrorDetail = detail
+	var bf *media.BookArchiveFailure
+	if errors.As(err, &bf) {
+		event.ArchiveReady = bf.Ready
+		event.ArchiveTotal = bf.Total
+		event.ArchiveFailed = bf.Failed
+	}
 	if result.Succeeded > 0 {
 		event.Stage = "partial"
 		event.Message = fmt.Sprintf("已下载 %d 项，%d 项失败。", result.Succeeded, result.Failed)
@@ -88,11 +164,16 @@ func taskProgress(ctx context.Context, result media.BatchResult, err error) Prog
 	}
 	result.Failed += result.Pending
 	result.Pending = 0
-	event.Stage, event.Message = "error", problem.message
+	event.Stage, event.Message = "error", userMsg
 	return event
 }
 
 func (s *DesktopService) emitItemError(taskID, itemID string, err error) {
-	problem := classifyMediaError(err)
-	s.emitDownload(taskID, itemID, ProgressInfo{Stage: "item-error", ErrorCode: problem.code, Message: problem.message})
+	code, userMsg, detail := classifyDownloadError(err)
+	s.emitDownload(taskID, itemID, ProgressInfo{
+		Stage:       "item-error",
+		ErrorCode:   code,
+		Message:     userMsg,
+		ErrorDetail: detail,
+	})
 }

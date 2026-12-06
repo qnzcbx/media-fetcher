@@ -114,9 +114,12 @@ func TestMediaTaskOutcomes(t *testing.T) {
 		{"credential_expired", extractor.ErrCredentialExpired},
 		{"resource_expired", extractor.ErrResourceExpired},
 		{"resource_expired", &downloader.HTTPStatusError{Code: 410}},
+		{"rate_limit", &extractor.RateLimitError{StatusCode: 429, RetryAfter: 5 * time.Second}},
+		{"rate_limit", &downloader.HTTPStatusError{Code: 429}},
 		{"network", &downloader.HTTPStatusError{Code: 500}},
 		{"network", &downloader.HTTPStatusError{Code: 502}},
 		{"network", &downloader.HTTPStatusError{Code: 503}},
+		{"content_protected", extractor.ErrContentProtected},
 		{"access_denied", &downloader.HTTPStatusError{Code: 403}},
 		{"unsupported_media", extractor.ErrUnsupportedMedia},
 		{"output_failed", &outputFailure{errors.New("目录不可写")}},
@@ -126,6 +129,10 @@ func TestMediaTaskOutcomes(t *testing.T) {
 		if got.code != pair.code || !errors.Is(got, pair.err) {
 			t.Fatalf("错误 = %v，期望类别 %s", got, pair.code)
 		}
+	}
+	code, userMsg, detail := classifyDownloadError(fmt.Errorf("%w: https://secret.example/x?cookie=abc token=xyz123", extractor.ErrContentProtected))
+	if code != "content_protected" || strings.Contains(userMsg, "extractor:") || strings.Contains(detail, "https://") || strings.Contains(detail, "xyz123") {
+		t.Fatalf("下载错误分类或脱敏异常: code=%q msg=%q detail=%q", code, userMsg, detail)
 	}
 	partial := taskProgress(t.Context(), media.BatchResult{Succeeded: 1, Failed: 1, HistoryWarnings: 1}, extractor.ErrNetworkFailed)
 	if partial.Stage != "partial" || !strings.Contains(partial.Message, "历史记录保存失败") {

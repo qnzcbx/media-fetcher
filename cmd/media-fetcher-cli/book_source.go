@@ -30,6 +30,7 @@ func handleBook(ctx context.Context, args []string) (runErr error) {
 	format := fs.String("format", "epub", "归档格式 epub/txt/md/docx")
 	chapters := fs.String("chapters", "", "章节序号或区间，例如 1,4-7")
 	resume := fs.Bool("resume", false, "保留并恢复已完成章节")
+	exportPartial := fs.Bool("export-partial", false, "部分章节失败时显式将已获取章节导出为选集（默认不导出）")
 	allowTun := fs.Bool("allow-tun-fakeip", false, "允许该书源域名在 TUN Fake IP（198.18.0.0/15）环境下访问")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -94,7 +95,16 @@ func handleBook(ctx context.Context, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
-	path, err := media.ArchiveBookSource(ctx, source, book, ids, out, *format, func(p media.BookArchiveProgress) {
+	archiveCtx := ctx
+	if *exportPartial && !downloader.PersistentWorkspace(archiveCtx) {
+		tmpWork, err := os.MkdirTemp("", "mfetch-book-partial-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmpWork)
+		archiveCtx = downloader.WithWorkspace(archiveCtx, tmpWork)
+	}
+	path, err := media.ArchiveBookSource(archiveCtx, source, book, ids, out, *format, func(p media.BookArchiveProgress) {
 		if p.Publishing {
 			fmt.Fprintf(os.Stderr, "正在生成最终文档（已成功 %d / %d 章）...\n", p.Ready, p.Total)
 			return
@@ -104,6 +114,20 @@ func handleBook(ctx context.Context, args []string) (runErr error) {
 		}
 	})
 	if err != nil {
+		var bf *media.BookArchiveFailure
+		if errors.As(err, &bf) && bf.Ready > 0 {
+			if *exportPartial {
+				fmt.Fprintf(os.Stderr, "%s，正在按 -export-partial 要求导出已获取的 %d 章为选集...\n", bf.UserMessage(), bf.Ready)
+				exported, count, exportErr := media.ExportCachedBookArchive(archiveCtx, source, book, ids, out, *format, nil)
+				if exportErr != nil {
+					return fmt.Errorf("导出已获取章节失败: %w（原始原因：%v）", exportErr, bf)
+				}
+				fmt.Fprintf(os.Stderr, "已将已获取的 %d / %d 章导出为选集（跳过 %d 章未获取）\n", count, bf.Total, bf.Total-count)
+				fmt.Fprintln(os.Stdout, exported)
+				return nil
+			}
+			return fmt.Errorf("%s（未自动生成不完整成品；如需将已获取章节导出为选集，请显式附加 -export-partial）：%w", bf.UserMessage(), bf)
+		}
 		return err
 	}
 	fmt.Fprintln(os.Stdout, path)

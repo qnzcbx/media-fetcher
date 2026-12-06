@@ -14,6 +14,8 @@ var (
 	ErrNetworkFailed = errors.New("extractor: 网络请求失败")
 	// ErrAPIDenied 表示上游接口拒绝访问或返回业务错误码。
 	ErrAPIDenied = errors.New("extractor: 接口拒绝访问或返回错误")
+	// ErrContentProtected 表示内容受平台加密、字体混淆或反爬保护，当前无法直接归档。
+	ErrContentProtected = errors.New("extractor: 内容受加密或平台保护限制")
 	// ErrCredentialExpired 表示当前凭证无效、已过期或已被注销。
 	ErrCredentialExpired = errors.New("extractor: 凭证无效或已过期")
 	// ErrResourceExpired 表示 CDN 流地址已过期或媒体资源已失效。

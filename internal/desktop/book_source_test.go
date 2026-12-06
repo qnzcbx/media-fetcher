@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1017,4 +1019,339 @@ func TestLiveQQReaderBookSourceSwitch(t *testing.T) {
 			t.Fatalf("高置信切源后未优先保留 QQ 阅读原站封面")
 		}
 	}
+}
+
+type controllableNativeBookExtractor struct {
+	siteID string
+	rev    string
+	book   extractor.BookSourceWork
+
+	mu      sync.Mutex
+	calls   map[string]int
+	failMap map[string]error
+}
+
+func (c *controllableNativeBookExtractor) SiteID() string        { return c.siteID }
+func (c *controllableNativeBookExtractor) Revision() string      { return c.rev }
+func (c *controllableNativeBookExtractor) Match(raw string) bool { return raw == c.book.SourceURL }
+func (c *controllableNativeBookExtractor) ParseBookID(raw string) (string, error) {
+	if raw == c.book.SourceURL {
+		return c.book.ID, nil
+	}
+	return "", extractor.ErrInvalidURL
+}
+func (c *controllableNativeBookExtractor) InspectBook(_ context.Context, _ string) (extractor.BookSourceWork, error) {
+	return c.book, nil
+}
+func (c *controllableNativeBookExtractor) Extract(_ context.Context, _ string, _ extractor.ExtractOptions) (*extractor.MediaInfo, error) {
+	b := c.book
+	return &extractor.MediaInfo{
+		ID: b.ID, SiteID: c.siteID, Title: b.Title, Author: b.Author,
+		Type: extractor.MediaTypeDocument, SourceURL: b.SourceURL, IsAnonymous: true, BookSource: &b,
+	}, nil
+}
+func (c *controllableNativeBookExtractor) BookChapterAdapter(_ string) extractor.BookChapterSource {
+	return c
+}
+func (c *controllableNativeBookExtractor) Cover(context.Context, string) ([]byte, string, error) {
+	return nil, "", nil
+}
+func (c *controllableNativeBookExtractor) Body(_ context.Context, ch booksource.Chapter, _ map[string]bool) (*html.Node, error) {
+	c.mu.Lock()
+	if c.calls == nil {
+		c.calls = map[string]int{}
+	}
+	c.calls[ch.ID]++
+	err := c.failMap[ch.ID]
+	c.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	doc := &html.Node{Type: html.DocumentNode}
+	p := &html.Node{Type: html.ElementNode, Data: "p"}
+	p.AppendChild(&html.Node{Type: html.TextNode, Data: "完整正文内容：" + ch.Title})
+	doc.AppendChild(p)
+	return doc, nil
+}
+func (c *controllableNativeBookExtractor) callCount(id string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls[id]
+}
+func (c *controllableNativeBookExtractor) setFail(id string, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failMap == nil {
+		c.failMap = map[string]error{}
+	}
+	if err == nil {
+		delete(c.failMap, id)
+	} else {
+		c.failMap[id] = err
+	}
+}
+
+func waitForDesktopTaskIdle(t *testing.T, svc *DesktopService, taskID string) DownloadTask {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		svc.downloadMu.Lock()
+		var found *queuedDownload
+		for _, item := range svc.downloadTasks {
+			if item.Task.TaskID == taskID {
+				found = item
+				break
+			}
+		}
+		if found == nil {
+			svc.downloadMu.Unlock()
+			return DownloadTask{TaskID: taskID, Stage: "finished"}
+		}
+		if found.done == nil && found.Task.Stage != "queued" && found.Task.Stage != "running" && found.Task.Stage != "processing" {
+			task := found.Task
+			svc.downloadMu.Unlock()
+			return task
+		}
+		svc.downloadMu.Unlock()
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("等待任务 %s 进入静息态超时", taskID)
+	return DownloadTask{}
+}
+
+func TestPartialBookArchiveCacheRetentionResumeExportRestartAndCancel(t *testing.T) {
+	rev := strings.Repeat("a", 64)
+	makeBook := func() extractor.BookSourceWork {
+		return extractor.BookSourceWork{
+			ID: "59745972", Title: "急急如律令", Author: "作者甲", Description: "完整作品简介",
+			SourceID: "qqreader", SourceName: "QQ 阅读", SourceURL: "https://book.qq.com/book-detail/59745972",
+			Revision: rev, ActiveSourceKind: "original", ChapterCount: 5,
+			Chapters: []extractor.BookSourceChapter{
+				{ID: "1", Title: "第1章 启程", Volume: "第一卷", Order: 1, AccessStatus: extractor.ChapterAccessAvailable},
+				{ID: "2", Title: "第2章 暗潮", Volume: "第一卷", Order: 2, AccessStatus: extractor.ChapterAccessAvailable},
+				{ID: "3", Title: "第3章 付费", Volume: "第二卷", Order: 3, Locked: true, AccessStatus: extractor.ChapterAccessLocked},
+				{ID: "4", Title: "求月票!", Volume: "第二卷", Order: 4, AccessStatus: extractor.ChapterAccessAvailable},
+			},
+		}
+	}
+
+	// 场景 1：部分成功 + 不可恢复保护失败 -> 保留缓存，不自动发布，重启保留，导出失败不丢缓存，导出成功后写历史并清理工作目录。
+	t.Run("部分成功不可恢复失败_保留缓存_重启恢复_导出失败保缓存_确认导出成功并清理", func(t *testing.T) {
+		historyDir := t.TempDir()
+		outDir := t.TempDir()
+		ext := &controllableNativeBookExtractor{
+			siteID: "qqreader", rev: rev, book: makeBook(),
+			failMap: map[string]error{"4": extractor.ErrContentProtected},
+		}
+		reg := extractor.NewRegistry()
+		reg.Register(ext)
+		svc := &DesktopService{registry: reg, historyDir: historyDir, lifecycleInited: true}
+		if err := svc.SetDownloadSettings(DownloadSettings{ParallelTasks: 1, Connections: 2, Adaptive: true, AutoResume: true}); err != nil {
+			t.Fatal(err)
+		}
+
+		taskID := "11111111111111111111111111111111"
+		if err := svc.StartDownload(DownloadParams{
+			TaskID: taskID, Title: "急急如律令", MediaID: "59745972",
+			URL: ext.book.SourceURL, Mode: "archive", OutputDir: outDir,
+			VideoID: -1, AudioID: -1,
+			BookArchive: &mediacore.BookArchiveOptions{
+				SourceID: "qqreader", Revision: rev, Format: "epub",
+				ChapterIDs: []string{"1", "2", "4"}, ActiveSourceKind: "original",
+				ActiveSourceURL: ext.book.SourceURL,
+			},
+		}); err != nil {
+			t.Fatalf("启动归档失败: %v", err)
+		}
+
+		task := waitForDesktopTaskIdle(t, svc, taskID)
+		if task.Stage != "paused" || task.Progress.PauseReason != "partial_blocked" {
+			t.Fatalf("部分成功不可恢复失败应停留在 partial_blocked 暂停态，实际 %+v", task)
+		}
+		if task.Progress.ArchiveReady != 2 || task.Progress.ArchiveTotal != 3 || task.Progress.ArchiveFailed != 1 {
+			t.Fatalf("章节统计异常: %+v", task.Progress)
+		}
+		if task.Progress.CanResume || !task.Progress.CanExportPartial {
+			t.Fatalf("可继续/可导出状态异常: %+v", task.Progress)
+		}
+		if strings.Contains(task.Progress.Message, "extractor:") {
+			t.Fatalf("界面文案不应暴露底层 extractor 前缀: %q", task.Progress.Message)
+		}
+		if entries, _ := os.ReadDir(outDir); len(entries) != 0 {
+			t.Fatalf("未经用户确认不应发布任何成品文件: %+v", entries)
+		}
+		workDir := filepath.Join(historyDir, "queue-work", taskID)
+		if _, err := os.Stat(workDir); err != nil {
+			t.Fatalf("任务工作目录与章节缓存应被保留: %v", err)
+		}
+		if err := svc.ResumeDownload(taskID); err == nil {
+			t.Fatal("partial_blocked 任务不应允许无意义的继续下载")
+		}
+
+		// 模拟应用重启：即使开启 AutoResume，也必须保留 partial_blocked 任务与缓存，且不重跑章节请求。
+		beforeRestartCalls := ext.callCount("1") + ext.callCount("2") + ext.callCount("4")
+		svc2 := &DesktopService{registry: reg, historyDir: historyDir, lifecycleInited: true}
+		if err := svc2.loadDownloadQueue(); err != nil {
+			t.Fatalf("重启加载队列失败: %v", err)
+		}
+		restoredTasks := svc2.GetDownloadTasks()
+		if len(restoredTasks) != 1 || restoredTasks[0].Stage != "paused" || !restoredTasks[0].Progress.CanExportPartial || restoredTasks[0].Progress.ArchiveReady != 2 {
+			t.Fatalf("重启后未保留部分缓存任务状态: %+v", restoredTasks)
+		}
+		if ext.callCount("1")+ext.callCount("2")+ext.callCount("4") != beforeRestartCalls {
+			t.Fatal("重启不应自动重试不可恢复的 partial_blocked 任务")
+		}
+
+		// 模拟导出失败（输出路径被替换为普通文件导致目录校验失败）：必须报错且保留 workDir 与暂停态。
+		svc2.downloadMu.Lock()
+		origOut := svc2.downloadTasks[0].Intent.OutputDir
+		badOut := filepath.Join(t.TempDir(), "not-a-dir")
+		if err := os.WriteFile(badOut, []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		svc2.downloadTasks[0].Intent.OutputDir = badOut
+		svc2.downloadMu.Unlock()
+
+		if err := svc2.ExportPartialBookArchive(taskID); err == nil {
+			t.Fatal("输出目录不可用时导出应失败")
+		}
+		if _, err := os.Stat(workDir); err != nil {
+			t.Fatalf("导出失败后绝不能删除章节缓存: %v", err)
+		}
+		svc2.downloadMu.Lock()
+		svc2.downloadTasks[0].Intent.OutputDir = origOut
+		svc2.downloadMu.Unlock()
+
+		// 用户确认导出已获取章节：不发任何章节正文请求，输出（选集）.epub，写入历史并清理工作目录。
+		callsBeforeExport := ext.callCount("1") + ext.callCount("2") + ext.callCount("4")
+		if err := svc2.ExportPartialBookArchive(taskID); err != nil {
+			t.Fatalf("确认导出已获取章节失败: %v", err)
+		}
+		if ext.callCount("1")+ext.callCount("2")+ext.callCount("4") != callsBeforeExport {
+			t.Fatal("导出已获取章节不应发起任何章节正文网络请求")
+		}
+		if _, err := os.Stat(workDir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("导出成功后应清理任务工作目录，err=%v", err)
+		}
+		records, err := svc2.DownloadHistory()
+		if err != nil || len(records) != 1 {
+			t.Fatalf("导出成功后应写入 1 条下载历史: len=%d err=%v", len(records), err)
+		}
+		if !strings.Contains(records[0].Title, "（选集）") || !strings.Contains(filepath.Base(records[0].FinalPath), "（选集）") {
+			t.Fatalf("部分导出应沿用（选集）标题与文件名: %+v", records[0])
+		}
+		f, err := os.Open(records[0].FinalPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		info, _ := f.Stat()
+		opened, err := ebook.Open(f, info.Size())
+		if err != nil {
+			t.Fatalf("部分导出 EPUB 无法被本地阅读器打开: %v", err)
+		}
+		if len(opened.ReadingOrder) != 2 || opened.Author != "作者甲" || opened.Description != "完整作品简介" {
+			t.Fatalf("部分导出 EPUB 章节数或元数据异常: readingOrder=%d author=%q desc=%q", len(opened.ReadingOrder), opened.Author, opened.Description)
+		}
+	})
+
+	// 场景 2：部分成功 + 瞬时网络失败 -> 暂停保留缓存 -> 恢复仅补抓失败章不重抓已缓存章并完成。
+	t.Run("部分成功网络失败_继续下载复用缓存并完成", func(t *testing.T) {
+		historyDir := t.TempDir()
+		outDir := t.TempDir()
+		ext := &controllableNativeBookExtractor{
+			siteID: "qqreader", rev: rev, book: makeBook(),
+			failMap: map[string]error{"2": extractor.ErrNetworkFailed},
+		}
+		reg := extractor.NewRegistry()
+		reg.Register(ext)
+		svc := &DesktopService{registry: reg, historyDir: historyDir, lifecycleInited: true}
+		taskID := "22222222222222222222222222222222"
+		if err := svc.StartDownload(DownloadParams{
+			TaskID: taskID, Title: "急急如律令", MediaID: "59745972",
+			URL: ext.book.SourceURL, Mode: "archive", OutputDir: outDir,
+			VideoID: -1, AudioID: -1,
+			BookArchive: &mediacore.BookArchiveOptions{
+				SourceID: "qqreader", Revision: rev, Format: "epub",
+				ChapterIDs: []string{"1", "2"}, ActiveSourceKind: "original",
+				ActiveSourceURL: ext.book.SourceURL,
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		task := waitForDesktopTaskIdle(t, svc, taskID)
+		if task.Stage != "paused" || !task.Progress.CanResume || !task.Progress.CanExportPartial || task.Progress.ArchiveReady != 1 {
+			t.Fatalf("网络部分失败应进入可继续且可导出暂停态: %+v", task)
+		}
+		ch1CallsBeforeResume := ext.callCount("1")
+		ext.setFail("2", nil)
+		if err := svc.ResumeDownload(taskID); err != nil {
+			t.Fatalf("恢复下载失败: %v", err)
+		}
+		finalTask := waitForDesktopTaskIdle(t, svc, taskID)
+		if finalTask.Stage != "finished" {
+			t.Fatalf("恢复后应完成归档，实际 %+v", finalTask)
+		}
+		if ext.callCount("1") != ch1CallsBeforeResume {
+			t.Fatalf("恢复时不应重抓已缓存第 1 章，调用数 %d -> %d", ch1CallsBeforeResume, ext.callCount("1"))
+		}
+	})
+
+	// 场景 3：0 章成功 + 不可恢复失败 -> 终态 error，不可导出，清理工作目录；取消暂停任务同样清理工作目录。
+	t.Run("全失败不可导出与用户取消清理工作目录", func(t *testing.T) {
+		historyDir := t.TempDir()
+		outDir := t.TempDir()
+		ext := &controllableNativeBookExtractor{
+			siteID: "qqreader", rev: rev, book: makeBook(),
+			failMap: map[string]error{"4": extractor.ErrContentProtected},
+		}
+		reg := extractor.NewRegistry()
+		reg.Register(ext)
+		svc := &DesktopService{registry: reg, historyDir: historyDir, lifecycleInited: true}
+		allFailID := "33333333333333333333333333333333"
+		if err := svc.StartDownload(DownloadParams{
+			TaskID: allFailID, Title: "急急如律令", MediaID: "59745972",
+			URL: ext.book.SourceURL, Mode: "archive", OutputDir: outDir,
+			VideoID: -1, AudioID: -1,
+			BookArchive: &mediacore.BookArchiveOptions{
+				SourceID: "qqreader", Revision: rev, Format: "epub",
+				ChapterIDs: []string{"4"}, ActiveSourceKind: "original",
+				ActiveSourceURL: ext.book.SourceURL,
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		failTask := waitForDesktopTaskIdle(t, svc, allFailID)
+		if failTask.Stage != "error" || failTask.Progress.CanExportPartial || failTask.Progress.ErrorCode != "content_protected" {
+			t.Fatalf("0 章成功不可恢复失败应为 error 且不可导出: %+v", failTask)
+		}
+		if _, err := os.Stat(filepath.Join(historyDir, "queue-work", allFailID)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("0 章成功失败任务应清理工作目录: %v", err)
+		}
+
+		// 部分成功任务由用户显式取消后，应清理工作目录。
+		cancelID := "44444444444444444444444444444444"
+		if err := svc.StartDownload(DownloadParams{
+			TaskID: cancelID, Title: "急急如律令", MediaID: "59745972",
+			URL: ext.book.SourceURL, Mode: "archive", OutputDir: outDir,
+			VideoID: -1, AudioID: -1,
+			BookArchive: &mediacore.BookArchiveOptions{
+				SourceID: "qqreader", Revision: rev, Format: "epub",
+				ChapterIDs: []string{"1", "4"}, ActiveSourceKind: "original",
+				ActiveSourceURL: ext.book.SourceURL,
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		pausedTask := waitForDesktopTaskIdle(t, svc, cancelID)
+		if pausedTask.Stage != "paused" {
+			t.Fatalf("期望 paused，实际 %+v", pausedTask)
+		}
+		if err := svc.CancelDownload(cancelID); err != nil {
+			t.Fatalf("取消暂停任务失败: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(historyDir, "queue-work", cancelID)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("用户取消部分失败任务后应清理工作目录: %v", err)
+		}
+	})
 }

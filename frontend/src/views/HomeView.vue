@@ -82,7 +82,7 @@ defineExpose({ capture });
       @inputActivity="logoHost.onInputActivity"
     />
 
-    <SupportedSites />
+    <SupportedSites :historyCards="cards" />
 
     <div
       v-if="!mediaInfo && autoFillNotice"

@@ -26,11 +26,13 @@ export const stageLabel = (stage?: string) => STAGE_LABELS[stage ?? ""] ?? "下�
 export const pauseReasonLabel = (reason?: string) => {
   switch (reason) {
     case "network":
-      return "网络中断 · 等待恢复";
+      return "网络中断 · 可继续";
     case "rate_limit":
-      return "来源限频 · 等待恢复";
+      return "来源限频 · 可继续";
     case "chapter_failed":
-      return "部分章节失败 · 等待恢复";
+      return "部分章节未完成 · 可继续";
+    case "partial_blocked":
+      return "部分章节未完成";
     case "source_changed":
       return "书源规则已变化";
     case "disk":
@@ -46,7 +48,8 @@ export const shortPauseLabel = (reason?: string) => {
     case "rate_limit":
       return "等待恢复";
     case "chapter_failed":
-      return "部分失败";
+    case "partial_blocked":
+      return "部分未完成";
     case "source_changed":
       return "规则已变";
     case "disk":
@@ -54,6 +57,77 @@ export const shortPauseLabel = (reason?: string) => {
     default:
       return "已暂停";
   }
+};
+
+export const errorCodeLabel = (code?: string) => {
+  switch (code) {
+    case "network":
+      return "网络连接异常，请检查网络后重试";
+    case "rate_limit":
+      return "来源请求过于频繁，请稍后重试";
+    case "credential_expired":
+      return "登录状态已失效，请重新登录";
+    case "resource_expired":
+      return "资源链接已失效，请重新解析";
+    case "content_protected":
+      return "该内容受平台保护，暂不支持直接归档";
+    case "access_denied":
+      return "来源暂不允许访问该内容";
+    case "unsupported_media":
+      return "暂不支持下载当前媒体类型";
+    case "output_failed":
+      return "文件保存失败，请检查下载目录和磁盘空间";
+    case "cancelled":
+      return "操作已取消";
+    case "invalid_url":
+      return "无法识别该链接";
+    default:
+      return "下载失败，请稍后重试";
+  }
+};
+
+// 将进度对象收敛为面向用户的简短中文摘要，绝不把原始 extractor 错误链直接露出到界面。
+export const formatDownloadErrorSummary = (progress?: ProgressInfo): string => {
+  if (!progress) return "下载失败，请稍后重试";
+  const raw = (progress.message ?? "").replace(/^\[[a-z_]+\]\s*/i, "").trim();
+  const looksRawTechnical =
+    !raw ||
+    /\bextractor:/i.test(raw) ||
+    /https?:\/\//i.test(raw) ||
+    /context (canceled|deadline exceeded)/i.test(raw);
+  if (!looksRawTechnical) {
+    return raw;
+  }
+  if (progress.archiveTotal > 0 && progress.archiveReady > 0) {
+    return `部分章节未完成，已获取 ${progress.archiveReady} / ${progress.archiveTotal} 章`;
+  }
+  if (progress.errorCode) {
+    return errorCodeLabel(progress.errorCode);
+  }
+  if (progress.pauseReason && progress.pauseReason !== "user") {
+    return pauseReasonLabel(progress.pauseReason);
+  }
+  return "下载失败，请稍后重试";
+};
+
+export const canExportPartialProgress = (status?: string, progress?: ProgressInfo) =>
+  status === "paused" && Boolean(progress?.canExportPartial) && (progress?.archiveReady ?? 0) > 0;
+
+export const canResumeProgress = (status?: string, progress?: ProgressInfo) =>
+  status === "paused" && progress?.pauseReason !== "partial_blocked" && progress?.canResume !== false;
+
+export const hasTaskErrorDetails = (status?: string, taskProgress?: ProgressInfo, progress?: ProgressInfo) => {
+  const p = taskProgress ?? progress;
+  if (status === "failed") return true;
+  if (status === "paused") {
+    return Boolean(
+      p?.archiveTotal ||
+      p?.errorCode ||
+      p?.errorDetail ||
+      (p?.pauseReason && p.pauseReason !== "user"),
+    );
+  }
+  return Boolean(p?.errorCode || p?.errorDetail);
 };
 
 // 活动任务不可加入移除选择。

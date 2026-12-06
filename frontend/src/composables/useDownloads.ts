@@ -7,7 +7,12 @@ import type {
   ProgressInfo,
   DeletePlan,
 } from "../mygo";
-import { isActiveStatus, isProcessingStage } from "../utils/downloadStatus";
+import {
+  canExportPartialProgress,
+  formatDownloadErrorSummary,
+  isActiveStatus,
+  isProcessingStage,
+} from "../utils/downloadStatus";
 import { decodeMediaError } from "../utils/parseError";
 import type { MediaPreviews } from "./useMediaPreview";
 
@@ -24,6 +29,26 @@ export type GalleryCard = DownloadRecord & {
   retry?: Request;
 };
 
+export interface DownloadToastItem {
+  id: string;
+  key: string;
+  taskId: string;
+  cardId: string;
+  title: string;
+  summary: string;
+  tone: "warning" | "error";
+  canExportPartial?: boolean;
+}
+
+export interface PartialExportPrompt {
+  taskId: string;
+  cardId: string;
+  title: string;
+  total: number;
+  ready: number;
+  missing: number;
+}
+
 export function createDownloads(api = downloadAPI) {
   const cards = ref<GalleryCard[]>([]);
   const error = ref("");
@@ -37,6 +62,14 @@ export function createDownloads(api = downloadAPI) {
     deleteFiles: boolean;
   }>();
   const managementError = ref("");
+  const toasts = ref<DownloadToastItem[]>([]);
+  const detailsCardId = ref<string | null>(null);
+  const detailsCard = computed(() =>
+    detailsCardId.value ? cards.value.find((card) => card.id === detailsCardId.value) : undefined,
+  );
+  const exportPartialConfirmation = ref<PartialExportPrompt>();
+  const exportingPartial = ref(false);
+  const exportPartialError = ref("");
   const active = ref(new Map<string, { terminal: boolean; cards: GalleryCard[] }>());
   const submitting = ref(false);
   const isDownloading = computed(() => [...active.value.values()].some(task =>
@@ -47,6 +80,77 @@ export function createDownloads(api = downloadAPI) {
   }, 0));
   const dismissed = new Set<string>();
   const pendingTaskEvents = new Map<string, ProgressInfo>();
+  const seenToastKeys = new Set<string>();
+  const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const dismissToast = (id: string) => {
+    const timer = toastTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      toastTimers.delete(id);
+    }
+    toasts.value = toasts.value.filter((item) => item.id !== id);
+  };
+
+  const clearToastDedupeForTask = (taskId: string) => {
+    for (const key of seenToastKeys) {
+      if (key.startsWith(taskId + ":")) seenToastKeys.delete(key);
+    }
+  };
+
+  const pushDownloadToast = (
+    taskId: string,
+    card: GalleryCard | undefined,
+    event: ProgressInfo,
+    tone: "warning" | "error",
+  ) => {
+    const reasonKey = event.errorCode || event.pauseReason || event.stage;
+    const dedupeKey = `${taskId}:${event.stage}:${reasonKey}`;
+    if (seenToastKeys.has(dedupeKey)) return;
+    seenToastKeys.add(dedupeKey);
+    const id = `${dedupeKey}:${Date.now()}`;
+    const cardTitle = card?.title?.trim() || "下载任务";
+    const title =
+      event.stage === "paused" && event.archiveTotal > 0
+        ? `《${cardTitle}》部分章节未完成`
+        : event.stage === "partial"
+          ? `《${cardTitle}》部分下载未完成`
+          : `《${cardTitle}》下载失败`;
+    const summary = formatDownloadErrorSummary(event);
+    const next: DownloadToastItem = {
+      id,
+      key: dedupeKey,
+      taskId,
+      cardId: card?.id ?? taskId,
+      title,
+      summary,
+      tone,
+      canExportPartial: canExportPartialProgress(event.stage === "paused" ? "paused" : card?.status, event),
+    };
+    const trimmed = toasts.value.filter((item) => item.taskId !== taskId);
+    while (trimmed.length >= 3) {
+      const oldest = trimmed.shift();
+      if (oldest) {
+        const timer = toastTimers.get(oldest.id);
+        if (timer) {
+          clearTimeout(timer);
+          toastTimers.delete(oldest.id);
+        }
+      }
+    }
+    toasts.value = [...trimmed, next];
+    const timer = setTimeout(() => dismissToast(id), 7000);
+    const maybeNodeTimer = timer as unknown as { unref?: () => void };
+    if (typeof maybeNodeTimer.unref === "function") {
+      maybeNodeTimer.unref();
+    }
+    toastTimers.set(id, timer);
+  };
+
+  const clearAllToastTimers = () => {
+    for (const timer of toastTimers.values()) clearTimeout(timer);
+    toastTimers.clear();
+  };
 
   const syncTasks = async () => {
     if (!api.tasks) return;
@@ -64,7 +168,8 @@ export function createDownloads(api = downloadAPI) {
       };
       active.value.set(task.taskId, { terminal: false, cards: [card] });
       cards.value = [active.value.get(task.taskId)!.cards[0], ...cards.value];
-      handleProgress(pending ?? { ...task.progress, taskId: task.taskId, itemId: "", stage: task.stage });
+      // 恢复既有任务快照时不重弹历史失败通知，避免切换视图或重启后误骚扰。
+      handleProgress(pending ?? { ...task.progress, taskId: task.taskId, itemId: "", stage: task.stage }, { silentToast: true });
     }
   };
 
@@ -73,7 +178,7 @@ export function createDownloads(api = downloadAPI) {
     cards.value = [record, ...cards.value];
   };
 
-  const handleProgress = (event: ProgressInfo) => {
+  const handleProgress = (event: ProgressInfo, options?: { silentToast?: boolean }) => {
     const task = active.value.get(event.taskId);
     if (!task) {
       if (event.record && event.stage === "done") recordOutput(event.record);
@@ -105,14 +210,29 @@ export function createDownloads(api = downloadAPI) {
         dismissed.add(event.taskId);
         active.value.delete(event.taskId);
         if (event.message) error.value = event.message;
+        if (!options?.silentToast && (event.stage === "error" || event.stage === "partial")) {
+          const primaryCard = task.cards.find((c) => c.status === "failed") ?? task.cards[0];
+          pushDownloadToast(event.taskId, primaryCard, event, event.stage === "partial" ? "warning" : "error");
+        }
         void refreshFileStates().catch(() => {});
       } else {
+        if (event.stage === "queued" || event.stage === "running") {
+          clearToastDedupeForTask(event.taskId);
+        }
         for (const card of task.cards) {
           if (card.status === "done" || card.status === "failed") continue;
           if (event.stage === "queued") card.progress = undefined;
           card.status = event.stage;
           card.taskProgress = event;
           if (card.restoredTask || !card.progress && event.overallTotal > 0) card.progress = event;
+        }
+        if (
+          !options?.silentToast &&
+          event.stage === "paused" &&
+          event.pauseReason &&
+          event.pauseReason !== "user"
+        ) {
+          pushDownloadToast(event.taskId, task.cards[0], event, "warning");
         }
       }
       return;
@@ -409,9 +529,67 @@ export function createDownloads(api = downloadAPI) {
     }
   };
 
+  const openTaskDetails = (card: GalleryCard) => {
+    detailsCardId.value = card.id;
+  };
+
+  const closeTaskDetails = () => {
+    detailsCardId.value = null;
+  };
+
+  const requestExportPartial = (card: GalleryCard) => {
+    const progress = card.taskProgress;
+    if (!canExportPartialProgress(card.status, progress) || !progress) return;
+    exportPartialError.value = "";
+    const total = progress.archiveTotal || progress.archiveReady;
+    const ready = progress.archiveReady;
+    exportPartialConfirmation.value = {
+      taskId: card.taskId,
+      cardId: card.id,
+      title: card.title || "文学作品",
+      total,
+      ready,
+      missing: Math.max(0, total - ready),
+    };
+  };
+
+  const cancelExportPartial = () => {
+    if (exportingPartial.value) return;
+    exportPartialConfirmation.value = undefined;
+    exportPartialError.value = "";
+  };
+
+  const confirmExportPartial = async () => {
+    const prompt = exportPartialConfirmation.value;
+    if (!prompt || exportingPartial.value || !api.exportPartial) return;
+    exportingPartial.value = true;
+    exportPartialError.value = "";
+    try {
+      await api.exportPartial(prompt.taskId);
+      exportPartialConfirmation.value = undefined;
+      if (detailsCardId.value === prompt.cardId) {
+        detailsCardId.value = null;
+      }
+      await refreshFileStates().catch(() => {});
+    } catch (cause) {
+      const decoded = decodeMediaError(cause);
+      exportPartialError.value = decoded.message || "导出已获取章节失败，已保留本地缓存，请稍后重试。";
+    } finally {
+      exportingPartial.value = false;
+    }
+  };
+
   const act = async (card: GalleryCard, action: string) => {
     try {
       error.value = "";
+      if (action === "details") {
+        openTaskDetails(card);
+        return;
+      }
+      if (action === "export-partial") {
+        requestExportPartial(card);
+        return;
+      }
       if (action === "file" || action === "folder") await refreshFileStates();
       if (action === "cancel") {
         await doCancel(card.taskId);
@@ -440,8 +618,9 @@ export function createDownloads(api = downloadAPI) {
       } else {
         await api.open(card.id, action);
       }
-    } catch {
-      managementError.value = "操作失败，请检查下载记录或本地文件";
+    } catch (cause) {
+      const decoded = decodeMediaError(cause);
+      managementError.value = decoded.message || "操作失败，请检查下载记录或本地文件";
     }
   };
 
@@ -451,6 +630,18 @@ export function createDownloads(api = downloadAPI) {
     confirmRecycle,
     refreshFileStates,
     recycleMultiple,
+    toasts,
+    dismissToast,
+    clearAllToastTimers,
+    detailsCard,
+    openTaskDetails,
+    closeTaskDetails,
+    exportPartialConfirmation,
+    exportingPartial,
+    exportPartialError,
+    requestExportPartial,
+    confirmExportPartial,
+    cancelExportPartial,
     cards,
     error,
     submitError,
@@ -489,12 +680,13 @@ export const useDownloads = () => {
   };
   onMounted(() => {
     window.addEventListener("focus", focus);
-    unsubscribe = downloadAPI.subscribe(state.handleProgress);
+    unsubscribe = downloadAPI.subscribe((event) => state.handleProgress(event));
     void state.loadHistory();
     void state.syncTasks().catch(() => {});
   });
   onUnmounted(() => {
     unsubscribe?.();
+    state.clearAllToastTimers();
     window.removeEventListener("focus", focus);
   });
   return state;

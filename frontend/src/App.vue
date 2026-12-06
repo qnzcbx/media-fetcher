@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import RecycleConfirmation from "./components/download/RecycleConfirmation.vue";
+import PartialExportConfirmation from "./components/download/PartialExportConfirmation.vue";
+import DownloadTaskDetailModal from "./components/download/DownloadTaskDetailModal.vue";
+import DownloadToast from "./components/common/DownloadToast.vue";
 import LifecycleModal from "./components/common/LifecycleModal.vue";
 import MediaCollectionGrid from "./components/media/MediaCollectionGrid.vue";
 import ResourcePicker from "./components/media/ResourcePicker.vue";
@@ -42,10 +45,20 @@ const downloads = useDownloads();
 const {
   isDownloading,
   cards,
-  error: downloadError,
   submitError,
   submitting,
   globalSpeed,
+  toasts,
+  dismissToast,
+  detailsCard,
+  openTaskDetails,
+  closeTaskDetails,
+  exportPartialConfirmation,
+  exportingPartial,
+  exportPartialError,
+  requestExportPartial,
+  confirmExportPartial,
+  cancelExportPartial,
   act,
   removeMultiple,
   recycleMultiple,
@@ -223,12 +236,20 @@ const captureEnabled = computed(
     lifecycleModalMode.value === null,
 );
 const galleryError = computed(
-  () => downloadError.value || (recycleConfirmation.value ? "" : managementError.value),
+  () => (recycleConfirmation.value ? "" : managementError.value),
 );
 
 function handleDownloadAction(card: GalleryCard, action: string) {
   if (action === "view") openViewer(card.id);
   else void act(card, action);
+}
+
+function handleOpenToastDetails(toast: { cardId: string; taskId: string; id: string }) {
+  dismissToast(toast.id);
+  const found =
+    cards.value.find((card) => card.id === toast.cardId) ??
+    cards.value.find((card) => card.taskId === toast.taskId);
+  if (found) openTaskDetails(found);
 }
 
 // 切换页面、打开抽屉或弹窗时统一收起已展开的更多操作菜单。
@@ -313,6 +334,35 @@ const openCredentials = () => {
     :error="managementError"
     @cancel="recycleConfirmation = undefined"
     @confirm="confirmRecycle"
+  />
+  <DownloadTaskDetailModal
+    :card="detailsCard"
+    :busy="isRemoving || exportingPartial"
+    @close="closeTaskDetails"
+    @resume="
+      (card) => {
+        closeTaskDetails();
+        void act(card, 'resume');
+      }
+    "
+    @exportPartial="
+      (card) => {
+        closeTaskDetails();
+        requestExportPartial(card);
+      }
+    "
+  />
+  <PartialExportConfirmation
+    :prompt="exportPartialConfirmation"
+    :busy="exportingPartial"
+    :error="exportPartialError"
+    @cancel="cancelExportPartial"
+    @confirm="confirmExportPartial"
+  />
+  <DownloadToast
+    :toasts="toasts"
+    @dismiss="dismissToast"
+    @openDetails="handleOpenToastDetails"
   />
   <LifecycleModal
     :mode="lifecycleModalMode"

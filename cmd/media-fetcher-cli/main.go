@@ -364,6 +364,7 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	saveMode := fs.String("save", "separate", "LOFTER 合集保存方式 separate/merge")
 	works := fs.String("works", "", "LOFTER 合集作品序号，从 1 开始并用逗号分隔")
 	chapters := fs.String("chapters", "", "小说章节序号或区间，例如 1,4-7")
+	exportPartial := fs.Bool("export-partial", false, "部分章节失败时显式将已获取章节导出为选集（默认不导出）")
 	requireAuth := fs.Bool("require-auth", false, "必须使用登录账号")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -457,7 +458,16 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 		if err != nil {
 			return err
 		}
-		path, err := mediacore.ArchiveBookSource(ctx, source, book, ids, out, fmtChoice, func(p mediacore.BookArchiveProgress) {
+		archiveCtx := ctx
+		if *exportPartial && !downloader.PersistentWorkspace(archiveCtx) {
+			tmpWork, err := os.MkdirTemp("", "mfetch-partial-work-*")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(tmpWork)
+			archiveCtx = downloader.WithWorkspace(archiveCtx, tmpWork)
+		}
+		path, err := mediacore.ArchiveBookSource(archiveCtx, source, book, ids, out, fmtChoice, func(p mediacore.BookArchiveProgress) {
 			if p.Publishing {
 				fmt.Fprintf(os.Stderr, "正在生成最终文档（已成功 %d / %d 章）...\n", p.Ready, p.Total)
 				return
@@ -467,6 +477,20 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 			}
 		})
 		if err != nil {
+			var bf *mediacore.BookArchiveFailure
+			if errors.As(err, &bf) && bf.Ready > 0 {
+				if *exportPartial {
+					fmt.Fprintf(os.Stderr, "%s，正在按 -export-partial 要求导出已获取的 %d 章为选集...\n", bf.UserMessage(), bf.Ready)
+					exported, count, exportErr := mediacore.ExportCachedBookArchive(archiveCtx, source, book, ids, out, fmtChoice, nil)
+					if exportErr != nil {
+						return fmt.Errorf("导出已获取章节失败: %w（原始原因：%v）", exportErr, bf)
+					}
+					fmt.Fprintf(os.Stderr, "已将已获取的 %d / %d 章导出为选集（跳过 %d 章未获取）\n", count, bf.Total, bf.Total-count)
+					fmt.Fprintln(os.Stdout, exported)
+					return nil
+				}
+				return fmt.Errorf("%s（未自动生成不完整成品；如需将已获取章节导出为选集，请显式附加 -export-partial）：%w", bf.UserMessage(), bf)
+			}
 			return err
 		}
 		fmt.Fprintln(os.Stdout, path)

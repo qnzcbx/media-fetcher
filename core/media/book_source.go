@@ -55,15 +55,17 @@ var ErrBookArchivePending = errors.New("书源暂时不可用，继续时复用�
 
 // BookArchiveFailure 保留归档局部失败或网络熔断时的完整统计与根因，不再抹除底层错误。
 type BookArchiveFailure struct {
-	Ready             int
-	Total             int
-	Failed            int
-	Retryable         bool
-	RateLimited       bool
-	CircuitBroken     bool
-	FirstChapterOrder int
-	FirstChapterTitle string
-	Cause             error
+	Ready              int
+	Total              int
+	Failed             int
+	RetryableCount     int
+	UnrecoverableCount int
+	Retryable          bool
+	RateLimited        bool
+	CircuitBroken      bool
+	FirstChapterOrder  int
+	FirstChapterTitle  string
+	Cause              error
 }
 
 func (e *BookArchiveFailure) Error() string {
@@ -76,11 +78,51 @@ func (e *BookArchiveFailure) Error() string {
 	case e.Retryable:
 		prefix = "网络暂时不可用"
 	}
-	if e.FirstChapterOrder > 0 {
-		return fmt.Sprintf("%s（已成功 %d / %d 章，失败 %d 章；第 %d 章《%s》：%v）",
-			prefix, e.Ready, e.Total, e.Failed, e.FirstChapterOrder, e.FirstChapterTitle, e.Cause)
+	if e.FirstChapterTitle != "" && e.FirstChapterOrder > 0 {
+		return fmt.Sprintf("%s（已成功 %d / %d 章，失败 %d 章；《%s》（目录第 %d 项）：%v）",
+			prefix, e.Ready, e.Total, e.Failed, e.FirstChapterTitle, e.FirstChapterOrder, e.Cause)
+	}
+	if e.FirstChapterTitle != "" {
+		return fmt.Sprintf("%s（已成功 %d / %d 章，失败 %d 章；《%s》：%v）",
+			prefix, e.Ready, e.Total, e.Failed, e.FirstChapterTitle, e.Cause)
 	}
 	return fmt.Sprintf("%s（已成功 %d / %d 章，失败 %d 章：%v）", prefix, e.Ready, e.Total, e.Failed, e.Cause)
+}
+
+// UserMessage 返回适合界面直接展示的简短中文状态摘要，不暴露底层错误链。
+func (e *BookArchiveFailure) UserMessage() string {
+	switch {
+	case e.RateLimited:
+		if e.Ready > 0 {
+			return fmt.Sprintf("来源请求过于频繁，已获取 %d / %d 章", e.Ready, e.Total)
+		}
+		return "来源请求过于频繁，请稍后重试"
+	case e.CircuitBroken || e.Retryable:
+		if e.Ready > 0 {
+			return fmt.Sprintf("网络连接中断，已获取 %d / %d 章", e.Ready, e.Total)
+		}
+		return "网络连接异常，请检查网络后重试"
+	case errors.Is(e.Cause, extractor.ErrContentProtected):
+		if e.Ready > 0 {
+			return fmt.Sprintf("部分章节受平台保护，已获取 %d / %d 章", e.Ready, e.Total)
+		}
+		return "所选章节受平台保护，暂不支持直接归档"
+	case errors.Is(e.Cause, extractor.ErrAPIDenied):
+		if e.Ready > 0 {
+			return fmt.Sprintf("部分章节暂不可访问，已获取 %d / %d 章", e.Ready, e.Total)
+		}
+		return "所选章节暂不可访问"
+	case errors.Is(e.Cause, extractor.ErrResourceExpired):
+		if e.Ready > 0 {
+			return fmt.Sprintf("部分章节已失效，已获取 %d / %d 章", e.Ready, e.Total)
+		}
+		return "所选章节已失效，请重新解析"
+	default:
+		if e.Ready > 0 {
+			return fmt.Sprintf("部分章节未完成，已获取 %d / %d 章", e.Ready, e.Total)
+		}
+		return "章节获取失败，请稍后重试"
+	}
 }
 
 func (e *BookArchiveFailure) Unwrap() []error {
@@ -96,6 +138,7 @@ func isRetryableBookError(ctx context.Context, err error) bool {
 	}
 	if errors.Is(err, context.Canceled) ||
 		errors.Is(err, extractor.ErrAPIDenied) ||
+		errors.Is(err, extractor.ErrContentProtected) ||
 		errors.Is(err, extractor.ErrResourceExpired) ||
 		errors.Is(err, extractor.ErrInvalidURL) ||
 		errors.Is(err, extractor.ErrUnsupportedMedia) {
@@ -199,9 +242,10 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 		return "", errors.New("请选择至少一章")
 	}
 	byID := make(map[string]booksource.Chapter, len(book.Chapters))
+	catalogOrder := make(map[string]int, len(book.Chapters))
 	catalog := make(map[string]bool, len(book.Chapters))
 	skippedInBook := 0
-	for _, chapter := range book.Chapters {
+	for i, chapter := range book.Chapters {
 		if chapter.Locked || (chapter.AccessStatus != "" &&
 			chapter.AccessStatus != extractor.ChapterAccessAvailable &&
 			chapter.AccessStatus != extractor.ChapterAccessAuthorized) {
@@ -209,6 +253,11 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 		}
 		if chapter.ID != "" {
 			byID[chapter.ID] = chapter
+			order := chapter.Order
+			if order <= 0 {
+				order = i + 1
+			}
+			catalogOrder[chapter.ID] = order
 			if chapter.URL != "" {
 				catalog[chapter.URL] = true
 			}
@@ -264,6 +313,8 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 		mu                  sync.Mutex
 		progressMu          sync.Mutex
 		failedCount         int
+		retryableFailed     int
+		unrecoverableFailed int
 		lastEmittedReady    = -1
 		lastEmittedFailed   = -1
 		emittedPublishing   bool
@@ -272,6 +323,7 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 		circuitBroken       bool
 		anyRetryable        bool
 		anyRateLimited      bool
+		firstFailSelIdx     int
 		firstFailOrder      int
 		firstFailTitle      string
 		firstFailErr        error
@@ -351,18 +403,25 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 						var rl *RateLimitError
 						isRL := errors.As(err, &rl)
 						isNet := isRL || errors.Is(err, extractor.ErrNetworkFailed) || errors.Is(err, context.DeadlineExceeded)
+						chOrder := catalogOrder[ch.ID]
 
 						mu.Lock()
 						failedCount++
-						if firstFailErr == nil {
-							firstFailOrder = idx + 1
+						// 按真实目录顺序固定记录首个失败章节，避免并发回包次序漂移或错用选章切片下标。
+						if firstFailErr == nil ||
+							(chOrder > 0 && (firstFailOrder == 0 || chOrder < firstFailOrder)) ||
+							(chOrder == firstFailOrder && idx < firstFailSelIdx) {
+							firstFailSelIdx = idx
+							firstFailOrder = chOrder
 							firstFailTitle = ch.Title
 							firstFailErr = err
 						}
 						if isNet {
 							anyRetryable = true
+							retryableFailed++
 							consecutiveNetFails++
 						} else {
+							unrecoverableFailed++
 							consecutiveNetFails = 0
 						}
 						if isRL {
@@ -426,32 +485,136 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 		}
 		if failedCount > 0 {
 			return "", &BookArchiveFailure{
-				Ready:             ready,
-				Total:             len(selected),
-				Failed:            failedCount,
-				Retryable:         anyRetryable,
-				RateLimited:       anyRateLimited,
-				CircuitBroken:     circuitBroken,
-				FirstChapterOrder: firstFailOrder,
-				FirstChapterTitle: firstFailTitle,
-				Cause:             firstFailErr,
+				Ready:              ready,
+				Total:              len(selected),
+				Failed:             failedCount,
+				RetryableCount:     retryableFailed,
+				UnrecoverableCount: unrecoverableFailed,
+				Retryable:          anyRetryable,
+				RateLimited:        anyRateLimited,
+				CircuitBroken:      circuitBroken,
+				FirstChapterOrder:  firstFailOrder,
+				FirstChapterTitle:  firstFailTitle,
+				Cause:              firstFailErr,
 			}
 		}
 	}
 
 	// 阶段三：严格按原始选章顺序流式/按需装配最终成品，再原子发布。
+	title := book.Title
+	totalInBook := max(book.ChapterCount, len(book.Chapters))
+	if len(ids) < totalInBook && !strings.HasSuffix(title, "（选集）") {
+		title += "（选集）"
+	}
+	emitProgress(true)
+	return assembleAndPublishBook(ctx, source, book, title, selected, chapterDirs, chapterKeys, inMemory, persistent, dir, format)
+}
+
+// ExportCachedBookArchive 仅在用户显式确认后调用：不发起任何章节正文网络请求，
+// 仅按原目录顺序校验并装配工作区中已成功缓存的章节，生成「（选集）」成品并原子发布。
+func ExportCachedBookArchive(ctx context.Context, source BookChapterSource, book booksource.Book, ids []string, dir, format string, progress func(BookArchiveProgress)) (string, int, error) {
+	switch format {
+	case "txt", "md", "docx", "epub":
+	default:
+		return "", 0, errors.New("不支持的书源归档格式")
+	}
+	if len(ids) == 0 {
+		return "", 0, errors.New("请选择至少一章")
+	}
+	if !downloader.PersistentWorkspace(ctx) {
+		return "", 0, errors.New("当前任务没有可导出的本地章节缓存")
+	}
+	byID := make(map[string]booksource.Chapter, len(book.Chapters))
+	for _, chapter := range book.Chapters {
+		if chapter.ID != "" {
+			byID[chapter.ID] = chapter
+		}
+	}
+	existingDirs := downloader.ExistingWorkSubdirectories(ctx)
+	readySelected := make([]booksource.Chapter, 0, len(ids))
+	readyDirs := make([]string, 0, len(ids))
+	readyKeys := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	totalText := 0
+
+	rev := book.Revision
+	if source != nil && source.Revision() != "" {
+		rev = source.Revision()
+	}
+
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return "", 0, err
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		ch, exists := byID[id]
+		if !exists {
+			continue
+		}
+		key := rev + ":" + book.SourceID + ":" + book.ID + ":" + ch.ID
+		if !existingDirs[downloader.ResourceWorkspaceKey("booksource-chapter:"+key)] {
+			continue
+		}
+		cdir, _, err := downloader.ResourceWorkspace(ctx, "booksource-chapter:"+key)
+		if err != nil {
+			return "", 0, err
+		}
+		cached, _, ok := ebook.RestoreChapter(ctx, cdir, key)
+		if !ok {
+			continue
+		}
+		totalText += chapterTextBytes(cached.Body)
+		if totalText > maxBookTextBytes {
+			return "", 0, errors.New("书源归档正文超过单册体积上限（128 MiB），请缩小选章范围")
+		}
+		readySelected = append(readySelected, ch)
+		readyDirs = append(readyDirs, cdir)
+		readyKeys = append(readyKeys, key)
+	}
+	if len(readySelected) == 0 {
+		return "", 0, errors.New("没有已缓存的有效章节可导出")
+	}
+
+	title := book.Title
+	totalInBook := max(book.ChapterCount, len(book.Chapters))
+	if (len(readySelected) < totalInBook || len(readySelected) < len(ids)) && !strings.HasSuffix(title, "（选集）") {
+		title += "（选集）"
+	}
+	if progress != nil {
+		progress(BookArchiveProgress{
+			Ready:      len(readySelected),
+			Total:      len(ids),
+			Failed:     max(0, len(ids)-len(readySelected)),
+			Publishing: true,
+		})
+	}
+	published, err := assembleAndPublishBook(ctx, source, book, title, readySelected, readyDirs, readyKeys, nil, true, dir, format)
+	if err != nil {
+		return "", 0, err
+	}
+	return published, len(readySelected), nil
+}
+
+func assembleAndPublishBook(
+	ctx context.Context,
+	source BookChapterSource,
+	book booksource.Book,
+	title string,
+	selected []booksource.Chapter,
+	chapterDirs []string,
+	chapterKeys []string,
+	inMemory []ebook.Chapter,
+	persistent bool,
+	dir, format string,
+) (string, error) {
 	temp, err := os.MkdirTemp("", "mfetch-booksource-*")
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(temp)
-
-	title := book.Title
-	totalInBook := max(book.ChapterCount, len(book.Chapters))
-	if len(ids) < totalInBook {
-		title += "（选集）"
-	}
-	emitProgress(true)
 
 	loadChapter := func(index int) (ebook.Chapter, error) {
 		if err := ctx.Err(); err != nil {
@@ -462,7 +625,7 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 		}
 		cached, _, ok := ebook.RestoreChapter(ctx, chapterDirs[index], chapterKeys[index])
 		if !ok {
-			return ebook.Chapter{}, fmt.Errorf("第 %d 章（%s）检查点校验失败，请重新获取", index+1, selected[index].Title)
+			return ebook.Chapter{}, fmt.Errorf("章节《%s》检查点校验失败，请重新获取", selected[index].Title)
 		}
 		return cached, nil
 	}
@@ -484,7 +647,7 @@ func ArchiveBookSource(ctx context.Context, source BookChapterSource, book books
 			mimeType string
 			coverErr error
 		)
-		if book.Cover != "" {
+		if book.Cover != "" && source != nil {
 			data, mimeType, coverErr = source.Cover(ctx, book.Cover)
 			if ctx.Err() != nil {
 				return "", ctx.Err()

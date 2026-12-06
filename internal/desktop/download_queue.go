@@ -205,20 +205,31 @@ func (s *DesktopService) loadDownloadQueue() error {
 		}
 		prevProg := t.Task.Progress
 		t.Task.Stage = "paused"
-		if data.Settings.AutoResume && !t.Held {
+		// 剩余章节已确认为不可恢复限制时，即使开启 AutoResume 也不自动重启空打请求。
+		if data.Settings.AutoResume && !t.Held && prevProg.PauseReason != "partial_blocked" {
 			t.Task.Stage = "queued"
 		}
+		if prevProg.PauseReason == "partial_blocked" {
+			t.Held = true
+		}
 		t.Task.Progress = ProgressInfo{
-			TaskID:        t.Task.TaskID,
-			Stage:         t.Task.Stage,
-			Message:       prevProg.Message,
-			PauseReason:   prevProg.PauseReason,
-			ArchiveReady:  prevProg.ArchiveReady,
-			ArchiveTotal:  prevProg.ArchiveTotal,
-			ArchiveFailed: prevProg.ArchiveFailed,
+			TaskID:           t.Task.TaskID,
+			Stage:            t.Task.Stage,
+			Message:          prevProg.Message,
+			ErrorCode:        prevProg.ErrorCode,
+			ErrorDetail:      prevProg.ErrorDetail,
+			PauseReason:      prevProg.PauseReason,
+			ArchiveReady:     prevProg.ArchiveReady,
+			ArchiveTotal:     prevProg.ArchiveTotal,
+			ArchiveFailed:    prevProg.ArchiveFailed,
+			ArchiveSkipped:   prevProg.ArchiveSkipped,
+			CanResume:        prevProg.CanResume,
+			CanExportPartial: prevProg.CanExportPartial,
 		}
 		if t.Task.Stage == "queued" {
 			t.Task.Progress.Message = ""
+			t.Task.Progress.ErrorCode = ""
+			t.Task.Progress.ErrorDetail = ""
 			t.Task.Progress.PauseReason = ""
 		}
 		s.downloadTasks = append(s.downloadTasks, t)
@@ -265,12 +276,17 @@ func (s *DesktopService) persistDownloadQueueLocked(adding bool) error {
 		intent.PreviewURLs, intent.CoverPreview = nil, ""
 		task := t.Task
 		task.Progress = ProgressInfo{
-			Stage:         task.Stage,
-			Message:       task.Progress.Message,
-			PauseReason:   task.Progress.PauseReason,
-			ArchiveReady:  task.Progress.ArchiveReady,
-			ArchiveTotal:  task.Progress.ArchiveTotal,
-			ArchiveFailed: task.Progress.ArchiveFailed,
+			Stage:            task.Stage,
+			Message:          task.Progress.Message,
+			ErrorCode:        task.Progress.ErrorCode,
+			ErrorDetail:      task.Progress.ErrorDetail,
+			PauseReason:      task.Progress.PauseReason,
+			ArchiveReady:     task.Progress.ArchiveReady,
+			ArchiveTotal:     task.Progress.ArchiveTotal,
+			ArchiveFailed:    task.Progress.ArchiveFailed,
+			ArchiveSkipped:   task.Progress.ArchiveSkipped,
+			CanResume:        task.Progress.CanResume,
+			CanExportPartial: task.Progress.CanExportPartial,
 		}
 		data.Tasks = append(data.Tasks, &queuedDownload{Task: task, Intent: intent, Held: t.Held, Owner: t.Owner, Cleanup: t.Cleanup, RecoverHistory: t.RecoverHistory})
 	}
@@ -466,49 +482,77 @@ func (s *DesktopService) runQueuedDownload(ctx context.Context, t *queuedDownloa
 	if terminal.Stage == "cancelled" && err == nil && result.Pending == 0 {
 		terminal = taskProgress(context.WithoutCancel(ctx), result, nil)
 	}
-	if errors.Is(err, mediacore.ErrBookArchivePending) && terminal.Stage != "cancelled" {
+	var bf *mediacore.BookArchiveFailure
+	hasBookFailure := errors.As(err, &bf)
+	if (errors.Is(err, mediacore.ErrBookArchivePending) || (hasBookFailure && bf.Ready > 0)) && terminal.Stage != "cancelled" {
 		t.Held = true
 		reason := "network"
-		msg := err.Error()
+		canResume := true
+		canExport := false
+		code, msg, detail := classifyDownloadError(err)
 		ready := t.Task.Progress.ArchiveReady
 		total := t.Task.Progress.ArchiveTotal
 		failed := t.Task.Progress.ArchiveFailed
-		var bf *mediacore.BookArchiveFailure
-		if errors.As(err, &bf) {
+		skipped := t.Task.Progress.ArchiveSkipped
+		if hasBookFailure {
 			ready, total, failed = bf.Ready, bf.Total, bf.Failed
+			canExport = bf.Ready > 0
 			switch {
 			case bf.RateLimited:
 				reason = "rate_limit"
-			case bf.CircuitBroken:
-				reason = "network"
+				canResume = true
+			case bf.CircuitBroken || bf.Retryable:
+				if bf.UnrecoverableCount > 0 {
+					reason = "chapter_failed"
+				} else {
+					reason = "network"
+				}
+				canResume = true
 			default:
-				reason = "chapter_failed"
+				// 所有剩余失败章均属于不可恢复限制，保留已获取缓存等待用户决定导出或取消。
+				reason = "partial_blocked"
+				canResume = false
 			}
-			msg = bf.Error()
 		} else if errors.Is(err, mediacore.ErrBookSourceChanged) {
 			reason = "source_changed"
+			canResume = false
 		}
 		terminal = ProgressInfo{
-			Stage:         "paused",
-			PauseReason:   reason,
-			Message:       msg,
-			ArchiveReady:  ready,
-			ArchiveTotal:  total,
-			ArchiveFailed: failed,
+			Stage:            "paused",
+			PauseReason:      reason,
+			ErrorCode:        code,
+			Message:          msg,
+			ErrorDetail:      detail,
+			ArchiveReady:     ready,
+			ArchiveTotal:     total,
+			ArchiveFailed:    failed,
+			ArchiveSkipped:   skipped,
+			CanResume:        canResume,
+			CanExportPartial: canExport,
 		}
 	}
 	if errors.Is(err, mediacore.ErrLofterArchivePending) && terminal.Stage != "cancelled" {
 		t.Held = true
-		terminal = ProgressInfo{Stage: "paused", PauseReason: "network", Message: mediacore.ErrLofterArchivePending.Error(),
-			ArchiveReady: result.Succeeded, ArchiveTotal: result.Succeeded + result.Pending + result.Failed}
+		terminal = ProgressInfo{
+			Stage:        "paused",
+			PauseReason:  "network",
+			ErrorCode:    "network",
+			Message:      mediacore.ErrLofterArchivePending.Error(),
+			ArchiveReady: result.Succeeded,
+			ArchiveTotal: result.Succeeded + result.Pending + result.Failed,
+			CanResume:    true,
+		}
 	}
 	if t.Task.Stage == "pausing" && terminal.Stage == "cancelled" {
 		terminal = ProgressInfo{
-			Stage:         "paused",
-			PauseReason:   "user",
-			ArchiveReady:  t.Task.Progress.ArchiveReady,
-			ArchiveTotal:  t.Task.Progress.ArchiveTotal,
-			ArchiveFailed: t.Task.Progress.ArchiveFailed,
+			Stage:            "paused",
+			PauseReason:      "user",
+			ArchiveReady:     t.Task.Progress.ArchiveReady,
+			ArchiveTotal:     t.Task.Progress.ArchiveTotal,
+			ArchiveFailed:    t.Task.Progress.ArchiveFailed,
+			ArchiveSkipped:   t.Task.Progress.ArchiveSkipped,
+			CanResume:        true,
+			CanExportPartial: params.BookArchive != nil && t.Task.Progress.ArchiveReady > 0,
 		}
 	}
 	t.Task.Stage = terminal.Stage
@@ -550,6 +594,9 @@ func (s *DesktopService) updateTaskProgress(info ProgressInfo) {
 	for _, t := range s.downloadTasks {
 		if t.Task.TaskID != info.TaskID || t.done == nil {
 			continue
+		}
+		if t.latest == nil {
+			t.latest = make(map[string]ProgressInfo)
 		}
 		switch info.Stage {
 		case "done", "item-error", "item-skipped":
@@ -832,6 +879,9 @@ func (s *DesktopService) changeDownload(taskID, action string) error {
 			stage = "pausing"
 		case action == "paused" && old == "queued":
 		case action == "queued" && old == "paused":
+			if t.Task.Progress.PauseReason == "partial_blocked" {
+				return errors.New("剩余章节受平台限制，无法继续获取，可选择导出已获取章节或取消任务")
+			}
 		case action == "cancelled" && (old == "running" || old == "pausing" || old == "processing"):
 			stage = "cancelling"
 		case action == "cancelled" && (old == "queued" || old == "paused"):
@@ -861,6 +911,9 @@ func (s *DesktopService) changeDownload(taskID, action string) error {
 			nextInfo.ArchiveReady = t.Task.Progress.ArchiveReady
 			nextInfo.ArchiveTotal = t.Task.Progress.ArchiveTotal
 			nextInfo.ArchiveFailed = t.Task.Progress.ArchiveFailed
+			nextInfo.ArchiveSkipped = t.Task.Progress.ArchiveSkipped
+			nextInfo.CanResume = true
+			nextInfo.CanExportPartial = t.Intent.BookArchive != nil && t.Task.Progress.ArchiveReady > 0
 		}
 		s.setDownloadStageLocked(t, nextInfo)
 		s.scheduleDownloadsLocked()

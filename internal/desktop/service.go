@@ -496,7 +496,10 @@ type ProgressInfo struct {
 	FinalPath         string                 `json:"finalPath"`
 	Result            *mediacore.BatchResult `json:"result,omitempty"`
 	ErrorCode         string                 `json:"errorCode,omitempty"`
-	PauseReason       string                 `json:"pauseReason,omitempty"` // "user" | "network" | "rate_limit" | "chapter_failed" | "source_changed" | "disk"
+	ErrorDetail       string                 `json:"errorDetail,omitempty"`
+	PauseReason       string                 `json:"pauseReason,omitempty"` // "user" | "network" | "rate_limit" | "chapter_failed" | "partial_blocked" | "source_changed" | "disk"
+	CanResume         bool                   `json:"canResume,omitempty"`
+	CanExportPartial  bool                   `json:"canExportPartial,omitempty"`
 }
 
 func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
