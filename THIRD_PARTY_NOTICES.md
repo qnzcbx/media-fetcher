@@ -38,6 +38,8 @@ TikTok 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/
 
 Pinterest 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/pinterest.svg)（CC0-1.0 项目），保留原始路径与 viewBox，颜色沿用应用主题。商标权归相应权利人。
 
+Threads 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/threads.svg)（CC0-1.0 项目），保留原始路径与 viewBox，颜色沿用应用主题。商标权归相应权利人。
+
 番茄小说首页入口图标由 Media Fetcher 原创极简几何线条绘制（48 × 48 坐标系，MIT），仅用于标明支持的平台，不表示官方合作关系。
 
 ## 四、LOFTER 导出与本地阅读

@@ -18,6 +18,7 @@ import (
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/ebook"
 	"media-fetcher/core/extractor"
+	"media-fetcher/core/extractor/threads"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/pkg/fsutil"
 )
@@ -70,6 +71,12 @@ func ArticleImageDownloader(site string, base *http.Client) LofterImageDownload 
 					continue
 				}
 				client = twitter.ImageClient(base)
+			case threads.SiteID:
+				if !threads.IsCoverURL(raw) {
+					failed = errors.Join(failed, fmt.Errorf("%w: 文章图片地址超出受信任 CDN 边界", extractor.ErrAPIDenied))
+					continue
+				}
+				client = threads.ImageClient(base)
 			default:
 				return "", extractor.ErrUnsupportedMedia
 			}

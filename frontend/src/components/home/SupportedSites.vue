@@ -192,6 +192,9 @@ const onTabKeydown = (event: KeyboardEvent, index: number) => {
 [data-site="instagram"] {
   --site-badge-background: var(--site-badge-instagram);
 }
+[data-site="threads"] {
+  --site-badge-background: var(--site-badge-threads);
+}
 [data-site="tiktok"] {
   --site-badge-background: var(--site-badge-tiktok);
 }

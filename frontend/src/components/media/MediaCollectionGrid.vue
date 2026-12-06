@@ -49,7 +49,7 @@ const articleKindLabel = computed(() => {
     case "article":
       return "长文文章";
     case "long_post":
-      return "长推文";
+      return "长文帖";
     default:
       return "帖子正文";
   }

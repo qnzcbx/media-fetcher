@@ -142,4 +142,39 @@ func TestArchiveArticleAllFormats(t *testing.T) {
 			t.Fatalf("截断正文应拒绝导出，实际 %v", err)
 		}
 	})
+
+	t.Run("Threads 长文附件与非受信任图片域名拦截", func(t *testing.T) {
+		threadsDoc := &extractor.MediaInfo{
+			SiteID:    "threads",
+			ID:        "DOOS4_rjtbR",
+			Title:     "Threads Essay",
+			Author:    "The Verge",
+			SourceURL: "https://www.threads.com/@verge/post/DOOS4_rjtbR",
+			Type:      extractor.MediaTypeDocument,
+			Article: &extractor.ArticleWork{
+				ID:           "DOOS4_rjtbR",
+				Kind:         "long_post",
+				Title:        "Threads Essay",
+				Author:       "The Verge",
+				AuthorHandle: "verge",
+				SourceURL:    "https://www.threads.com/@verge/post/DOOS4_rjtbR",
+				PublishedAt:  1796413820000,
+				WordCount:    28,
+				Paragraphs:   []string{"Intro note", "Long body text."},
+				Complete:     true,
+				HTML:         `<p>Intro note</p><hr><h2>Threads Essay</h2><p>Long body <strong>text</strong>.</p>`,
+			},
+		}
+		var out ArticleArchiveOutput
+		res, err := ArchiveArticle(t.Context(), threadsDoc, outDir, ArticleArchiveOptions{Format: "epub"}, nil, func(o ArticleArchiveOutput) {
+			out = o
+		}, nil)
+		if err != nil || res.Succeeded != 1 || out.Path == "" {
+			t.Fatalf("Threads EPUB 归档失败: res=%+v err=%v", res, err)
+		}
+		dl := ArticleImageDownloader("threads", nil)
+		if _, err := dl(t.Context(), "bad", extractor.ImageItem{URL: "https://evil.example/img.jpg"}, downloader.DownloadOptions{OutputDir: outDir}); !errors.Is(err, extractor.ErrAPIDenied) {
+			t.Fatalf("非受信任 CDN 应返回 ErrAPIDenied，实际 %v", err)
+		}
+	})
 }

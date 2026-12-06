@@ -21,6 +21,7 @@ import (
 	"media-fetcher/core/extractor/pinterest"
 	"media-fetcher/core/extractor/qidian"
 	"media-fetcher/core/extractor/qqreader"
+	"media-fetcher/core/extractor/threads"
 	"media-fetcher/core/extractor/tiktok"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/core/extractor/youtube"
@@ -33,6 +34,7 @@ func NewRegistry(credService *auth.CredentialService) *extractor.Registry {
 	reg.Register(twitter.New(credService))
 	reg.Register(bluesky.New())
 	reg.Register(instagram.New())
+	reg.Register(threads.New())
 	reg.Register(tiktok.New())
 	reg.Register(pinterest.New())
 	reg.Register(lofter.New(credService))
@@ -45,7 +47,7 @@ func NewRegistry(credService *auth.CredentialService) *extractor.Registry {
 
 func IsCollectionSite(site string) bool {
 	switch site {
-	case "twitter", bluesky.SiteID, instagram.SiteID, tiktok.SiteID, pinterest.SiteID:
+	case "twitter", bluesky.SiteID, instagram.SiteID, threads.SiteID, tiktok.SiteID, pinterest.SiteID:
 		return true
 	default:
 		return false
@@ -67,6 +69,9 @@ func OpenBatch(ext extractor.Extractor, raw string) (func(context.Context, extra
 	switch e := ext.(type) {
 	case *instagram.Extractor:
 		batch := instagram.NewDownloadBatch(e, raw)
+		return batch.Extract, batch.Download, func() {}
+	case *threads.Extractor:
+		batch := threads.NewDownloadBatch(e, raw)
 		return batch.Extract, batch.Download, func() {}
 	case *tiktok.Extractor:
 		batch := tiktok.NewDownloadBatch(raw)
@@ -103,6 +108,9 @@ func CleanSource(raw string) string {
 		return cleaned
 	}
 	if cleaned := instagram.CleanSource(raw); cleaned != "" {
+		return cleaned
+	}
+	if cleaned := threads.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}
 	if cleaned := tiktok.CleanSource(raw); cleaned != "" {
@@ -161,6 +169,9 @@ func ValidateSelections(selections []MediaSelection, site string) error {
 		}
 		if site == instagram.SiteID {
 			valid = instagram.ValidSelection(selected.PostID, selected.MediaID, selected.StreamKey)
+		}
+		if site == threads.SiteID {
+			valid = threads.ValidSelection(selected.PostID, selected.MediaID, selected.StreamKey)
 		}
 		if site == tiktok.SiteID {
 			valid = tiktok.ValidSelection(selected.PostID, selected.MediaID, selected.StreamKey)

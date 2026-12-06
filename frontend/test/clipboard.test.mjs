@@ -161,6 +161,25 @@ try {
   assert.equal(isAutoDetectableMediaURL("https://www.pinterest.com/search/pins/?q=poster"), false);
   assert.equal(isAutoDetectableMediaURL("https://www.pinterest.com/someuser/some-board/"), false);
 
+  // Threads 帖子链接（threads.com / threads.net /t /share）清洗及非单帖/仿冒拒绝
+  assert.equal(
+    extractSingleSupportedURL("看看这条 Threads https://www.threads.net/@threads/post/DgifrpYEmWa?xmt=AQFo#top"),
+    "https://www.threads.com/@threads/post/DgifrpYEmWa",
+  );
+  assert.equal(
+    extractSingleSupportedURL("https://threads.com/t/DaGcWDwj8tW/?slof=1"),
+    "https://www.threads.com/t/DaGcWDwj8tW",
+  );
+  assert.equal(
+    extractSingleSupportedURL("https://www.threads.com/share/BBkykdNbKs?xmt=1"),
+    "https://www.threads.com/share/BBkykdNbKs",
+  );
+  assert.equal(isAutoDetectableMediaURL("https://www.threads.com/"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.threads.com/@zuck"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.threads.com/search?q=ai"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.threads.com.evil.org/@zuck/post/DfihFPxkaZ1"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.threads.com:8443/@zuck/post/DfihFPxkaZ1"), false);
+
   // 同一链接重复出现（仅追踪参数不同）归并后仍为唯一链接
   assert.equal(
     extractSingleSupportedURL("https://youtu.be/jNQXAC9IVRw?si=aaa 和 https://youtu.be/jNQXAC9IVRw?si=bbb"),

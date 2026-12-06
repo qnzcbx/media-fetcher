@@ -5,6 +5,7 @@ const SITE_NAMES: Record<string, string> = {
   twitter: "X",
   bluesky: "Bluesky",
   instagram: "Instagram",
+  threads: "Threads",
   tiktok: "TikTok",
   pinterest: "Pinterest",
   youtube: "YouTube",

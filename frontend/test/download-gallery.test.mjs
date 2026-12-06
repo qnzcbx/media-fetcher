@@ -413,7 +413,7 @@ try {
   assert.match(liveToast.toasts.value[0].summary, /已获取 59 \/ 64 章/);
   liveToast.clearAllToastTimers();
 
-  // 首页平台分类：常用 8、媒体 8（含 Pinterest）、书籍 5（LOFTER 同时属于媒体与书籍；同 taskId 多文件历史合并计 1 次）。
+  // 首页平台分类：常用 8、媒体 9（含 Threads 与 Pinterest）、书籍 5（LOFTER 同时属于媒体与书籍；同 taskId 多文件历史合并计 1 次）。
   const { getSitesForCategory, resolveFrequentSites } =
     await vite.ssrLoadModule("/src/utils/supportedSites.ts");
   assert.deepEqual(
@@ -422,7 +422,7 @@ try {
   );
   assert.deepEqual(
     getSitesForCategory("media", []).map((s) => s.id),
-    ["bilibili", "youtube", "twitter", "bluesky", "instagram", "tiktok", "pinterest", "lofter"],
+    ["bilibili", "youtube", "twitter", "bluesky", "instagram", "threads", "tiktok", "pinterest", "lofter"],
   );
   assert.deepEqual(
     getSitesForCategory("books", []).map((s) => s.id),
@@ -430,6 +430,8 @@ try {
   );
   assert.deepEqual(resolveSourceBrand({ siteId: "pinterest", sourceUrl: "" }), { id: "pinterest", name: "Pinterest" });
   assert.deepEqual(resolveSourceBrand({ siteId: "", sourceUrl: "https://pin.it/JiNmL8uct" }), { id: "pinterest", name: "Pinterest" });
+  assert.deepEqual(resolveSourceBrand({ siteId: "threads", sourceUrl: "" }), { id: "threads", name: "Threads" });
+  assert.deepEqual(resolveSourceBrand({ siteId: "", sourceUrl: "https://www.threads.net/@threads/post/DgifrpYEmWa" }), { id: "threads", name: "Threads" });
   const ranked = resolveFrequentSites([
     { id: "a1", taskId: "t-img", siteId: "twitter", status: "done" },
     { id: "a2", taskId: "t-img", siteId: "twitter", status: "done" },

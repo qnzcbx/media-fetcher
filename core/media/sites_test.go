@@ -16,6 +16,7 @@ func TestRegistryAndCollectionSites(t *testing.T) {
 		{"twitter", "https://x.com/i/web/status/100/video/1", true},
 		{"bluesky", "https://bsky.app/profile/example.com/post/3ltest", true},
 		{"instagram", "https://www.instagram.com/reel/Abcd/", true},
+		{"threads", "https://www.threads.com/@threads/post/DgifrpYEmWa", true},
 		{"tiktok", "https://vt.tiktok.com/Share12/", true},
 		{"pinterest", "https://pin.it/JiNmL8uct", true},
 		{"lofter", "https://example.lofter.com/post/abc_def", false},
@@ -31,7 +32,7 @@ func TestRegistryAndCollectionSites(t *testing.T) {
 			}
 		})
 	}
-	if len(reg.All()) != 12 {
+	if len(reg.All()) != 13 {
 		t.Fatalf("注册站点数 = %d", len(reg.All()))
 	}
 	if _, err := reg.Find("https://www.gongzicp.com/novel-273600.html"); err == nil {
@@ -47,6 +48,7 @@ func TestPreviewClientBoundaries(t *testing.T) {
 		{"lofter", "https://imglf0.lf127.net/cover.jpg"},
 		{"bluesky", "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:fixture/cover@jpeg"},
 		{"instagram", "https://scontent.cdninstagram.com/cover.jpg"},
+		{"threads", "https://scontent-lax3-2.cdninstagram.com/v/cover.jpg"},
 		{"pinterest", "https://i.pinimg.com/736x/b4/58/52/b458520fd5c0bc09b7143b6cb97d70bf.jpg"},
 		{"fanqie", "https://p6-novel-sign.byteimg.com/novel-pic/sample.jpg"},
 		{"jjwxc", "https://i5-static.jjwxc.net/tmp/backend/authorspace/sample.png"},

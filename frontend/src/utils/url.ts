@@ -18,6 +18,9 @@ const QQREADER_READ_RE = /^\/book-read\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/
 const URL_TOKEN_RE = /(?:https?|at):\/\/[^\s<>"'，。！？；【】（）]+/g;
 const BLUESKY_POST_RE = /^\/profile\/([^/]+)\/post\/([A-Za-z0-9._~:-]{1,512})\/?$/;
 const INSTAGRAM_POST_RE = /^\/(p|reel|tv)\/([A-Za-z0-9_-]{1,32})\/?$/;
+const THREADS_POST_RE = /^\/@([A-Za-z0-9._]{1,64})\/post\/([A-Za-z0-9_-]{4,32})\/?$/;
+const THREADS_SHORT_RE = /^\/t\/([A-Za-z0-9_-]{4,32})\/?$/;
+const THREADS_SHARE_RE = /^\/share\/([A-Za-z0-9_-]{4,32})\/?$/;
 const TIKTOK_POST_RE = /^\/@[A-Za-z0-9_.-]{0,64}\/(?:video|photo)\/[1-9][0-9]{0,19}\/?$/;
 const TIKTOK_SHARE_RE = /^\/t\/[A-Za-z0-9]{4,24}\/?$/;
 const TIKTOK_SHORT_RE = /^\/[A-Za-z0-9]{4,24}\/?$/;
@@ -72,7 +75,7 @@ export const extractSupportedURL = (text: string): string => {
     const candidate = link.replace(/[\]）)]+$/, "");
     const siteId = getSiteIdFromURL(candidate);
     if (siteId === "bluesky") return blueskyPostURL(candidate);
-    if (siteId === "instagram" || siteId === "tiktok" || siteId === "pinterest" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader") return cleanSupportedURL(candidate);
+    if (siteId === "instagram" || siteId === "threads" || siteId === "tiktok" || siteId === "pinterest" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader") return cleanSupportedURL(candidate);
     if (siteId) return new URL(candidate).href;
   }
   return "";
@@ -100,6 +103,15 @@ export const cleanSupportedURL = (rawUrl: string): string => {
     if (siteId === "instagram") {
       const post = INSTAGRAM_POST_RE.exec(parsed.pathname);
       return post ? `https://www.instagram.com/${post[1]}/${post[2]}/` : "";
+    }
+    if (siteId === "threads") {
+      const post = THREADS_POST_RE.exec(parsed.pathname);
+      if (post) return `https://www.threads.com/@${post[1]}/post/${post[2]}`;
+      const short = THREADS_SHORT_RE.exec(parsed.pathname);
+      if (short) return `https://www.threads.com/t/${short[1]}`;
+      const share = THREADS_SHARE_RE.exec(parsed.pathname);
+      if (share) return `https://www.threads.com/share/${share[1]}`;
+      return "";
     }
     if (siteId === "tiktok") {
       const pathname = parsed.pathname.replace(/\/$/, "");
@@ -186,7 +198,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
 export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return false;
-  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok" || siteId === "pinterest" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader") return true;
+  if (siteId === "bluesky" || siteId === "instagram" || siteId === "threads" || siteId === "tiktok" || siteId === "pinterest" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader") return true;
   try {
     const parsed = new URL(rawUrl);
     if (siteId === "youtube" || siteId === "twitter") return true;
@@ -226,6 +238,9 @@ export const getSiteIdFromURL = (url: string): string => {
     const host = hostname.toLowerCase();
     if (host === "instagram.com" || host === "www.instagram.com") {
       return protocol === "https:" && !parsed.port && INSTAGRAM_POST_RE.test(pathname) ? "instagram" : "";
+    }
+    if (host === "threads.com" || host === "www.threads.com" || host === "threads.net" || host === "www.threads.net") {
+      return !parsed.port && (THREADS_POST_RE.test(pathname) || THREADS_SHORT_RE.test(pathname) || THREADS_SHARE_RE.test(pathname)) ? "threads" : "";
     }
     if (host === "tiktok.com" || host === "www.tiktok.com") {
       return protocol === "https:" && !parsed.port && (TIKTOK_POST_RE.test(pathname) || TIKTOK_SHARE_RE.test(pathname)) ? "tiktok" : "";

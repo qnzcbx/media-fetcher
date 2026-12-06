@@ -17,6 +17,7 @@ import (
 	"media-fetcher/core/extractor/pinterest"
 	"media-fetcher/core/extractor/qidian"
 	"media-fetcher/core/extractor/qqreader"
+	"media-fetcher/core/extractor/threads"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/pkg/httpguard"
 )
@@ -75,6 +76,8 @@ func PreviewURL(site, raw string) string {
 		ok = bluesky.IsCoverURL(raw)
 	case instagram.SiteID:
 		ok = instagram.IsMediaURL(raw)
+	case threads.SiteID:
+		ok = threads.IsCoverURL(raw)
 	case pinterest.SiteID:
 		ok = pinterest.IsCoverURL(raw)
 	case "twitter":
@@ -95,6 +98,8 @@ func PreviewClient(site, raw string, creds *auth.CredentialService) *http.Client
 		client = bluesky.PreviewClient()
 	case instagram.SiteID:
 		client = instagram.MediaClient(10 * time.Second)
+	case threads.SiteID:
+		client = threads.PreviewClient()
 	case pinterest.SiteID:
 		client = pinterest.PreviewClient()
 	case lofter.SiteID:
