@@ -6,6 +6,7 @@ const SITE_NAMES: Record<string, string> = {
   bluesky: "Bluesky",
   instagram: "Instagram",
   tiktok: "TikTok",
+  pinterest: "Pinterest",
   youtube: "YouTube",
   bilibili: "Bilibili",
   lofter: "LOFTER",
@@ -13,7 +14,6 @@ const SITE_NAMES: Record<string, string> = {
   jjwxc: "晋江文学城",
   qidian: "起点中文网",
   qqreader: "QQ 阅读",
-  gongzicp: "长佩文学",
 };
 
 const props = withDefaults(

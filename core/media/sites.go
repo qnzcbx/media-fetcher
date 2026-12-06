@@ -15,10 +15,10 @@ import (
 	"media-fetcher/core/extractor/bilibili"
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/fanqie"
-	"media-fetcher/core/extractor/gongzicp"
 	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/core/extractor/jjwxc"
 	"media-fetcher/core/extractor/lofter"
+	"media-fetcher/core/extractor/pinterest"
 	"media-fetcher/core/extractor/qidian"
 	"media-fetcher/core/extractor/qqreader"
 	"media-fetcher/core/extractor/tiktok"
@@ -34,18 +34,18 @@ func NewRegistry(credService *auth.CredentialService) *extractor.Registry {
 	reg.Register(bluesky.New())
 	reg.Register(instagram.New())
 	reg.Register(tiktok.New())
+	reg.Register(pinterest.New())
 	reg.Register(lofter.New(credService))
 	reg.Register(fanqie.New())
 	reg.Register(jjwxc.New())
 	reg.Register(qidian.New())
 	reg.Register(qqreader.New())
-	reg.Register(gongzicp.New())
 	return reg
 }
 
 func IsCollectionSite(site string) bool {
 	switch site {
-	case "twitter", bluesky.SiteID, instagram.SiteID, tiktok.SiteID:
+	case "twitter", bluesky.SiteID, instagram.SiteID, tiktok.SiteID, pinterest.SiteID:
 		return true
 	default:
 		return false
@@ -55,7 +55,7 @@ func IsCollectionSite(site string) bool {
 // IsNativeBookSite 判断站点是否为采用统一 NativeBookExtractor 契约的原生文学平台。
 func IsNativeBookSite(site string) bool {
 	switch site {
-	case fanqie.SiteID, jjwxc.SiteID, qidian.SiteID, qqreader.SiteID, gongzicp.SiteID:
+	case fanqie.SiteID, jjwxc.SiteID, qidian.SiteID, qqreader.SiteID:
 		return true
 	default:
 		return false
@@ -96,9 +96,6 @@ func CleanSource(raw string) string {
 	if cleaned := qqreader.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}
-	if cleaned := gongzicp.CleanSource(raw); cleaned != "" {
-		return cleaned
-	}
 	if cleaned := twitter.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}
@@ -109,6 +106,9 @@ func CleanSource(raw string) string {
 		return cleaned
 	}
 	if cleaned := tiktok.CleanSource(raw); cleaned != "" {
+		return cleaned
+	}
+	if cleaned := pinterest.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -164,6 +164,9 @@ func ValidateSelections(selections []MediaSelection, site string) error {
 		}
 		if site == tiktok.SiteID {
 			valid = tiktok.ValidSelection(selected.PostID, selected.MediaID, selected.StreamKey)
+		}
+		if site == pinterest.SiteID {
+			valid = pinterest.ValidSelection(selected.PostID, selected.MediaID, selected.StreamKey)
 		}
 		if !valid || selected.PostID != postID || seen[selected.MediaID] {
 			return errors.New("无效的媒体选择")

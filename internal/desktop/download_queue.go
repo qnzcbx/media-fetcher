@@ -148,12 +148,32 @@ func (s *DesktopService) loadDownloadQueue() error {
 			continue
 		}
 		ext, err := s.registry.Find(t.Intent.URL)
-		missingSource := err != nil && t.Task.SiteID == mediacore.BookSourceSite && t.Intent.BookArchive != nil &&
+		altBookReady := err != nil && t.Intent.BookArchive != nil &&
+			t.Intent.BookArchive.ActiveSourceKind == "alternative" &&
+			validateDownload(t.Intent, mediacore.BookSourceSite) == nil &&
+			s.currentBookSources() != nil
+		missingSource := err != nil && !altBookReady && t.Intent.BookArchive != nil &&
 			validateDownload(t.Intent, mediacore.BookSourceSite) == nil
 		if missingSource && !terminalDownload(t.Task.Stage) && t.Task.Stage != "cancelling" {
+			prevProg := t.Task.Progress
+			msg := "本地书源当前不可用"
+			if t.Task.SiteID != mediacore.BookSourceSite {
+				msg = "原平台已不再支持"
+			}
 			t.Held = true
 			t.Task.Stage = "paused"
-			t.Task.Progress = ProgressInfo{TaskID: t.Task.TaskID, Stage: "paused", Message: "本地书源当前不可用"}
+			t.Task.Progress = ProgressInfo{
+				TaskID:           t.Task.TaskID,
+				Stage:            "paused",
+				PauseReason:      "source_changed",
+				Message:          msg,
+				ArchiveReady:     prevProg.ArchiveReady,
+				ArchiveTotal:     prevProg.ArchiveTotal,
+				ArchiveFailed:    prevProg.ArchiveFailed,
+				ArchiveSkipped:   prevProg.ArchiveSkipped,
+				CanResume:        false,
+				CanExportPartial: prevProg.ArchiveReady > 0,
+			}
 			seen[t.Task.TaskID] = true
 			s.downloadTasks = append(s.downloadTasks, t)
 			continue
@@ -166,7 +186,7 @@ func (s *DesktopService) loadDownloadQueue() error {
 			archive.Format = "md"
 			intent.LofterArchive = &archive
 		}
-		if !missingSource && (err != nil || ext.SiteID() != t.Task.SiteID || validateDownload(intent, ext.SiteID()) != nil) {
+		if !missingSource && !altBookReady && (err != nil || ext.SiteID() != t.Task.SiteID || validateDownload(intent, ext.SiteID()) != nil) {
 			invalidTasks++
 			continue
 		}
@@ -441,7 +461,12 @@ func (s *DesktopService) runQueuedDownload(ctx context.Context, t *queuedDownloa
 	if err == nil {
 		ext, err = s.registry.Find(params.URL)
 		if err != nil && params.BookArchive != nil {
-			err = errors.Join(mediacore.ErrBookArchivePending, err)
+			if params.BookArchive.ActiveSourceKind == "alternative" && s.currentBookSources() != nil {
+				// 备选书源仍可用时允许按冻结目录继续下载，不因原平台移除而丢失任务。
+				err = nil
+			} else {
+				err = errors.Join(mediacore.ErrBookArchivePending, err)
+			}
 		}
 	} else {
 		err = &outputFailure{err}

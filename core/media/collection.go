@@ -10,6 +10,7 @@ import (
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bluesky"
+	"media-fetcher/core/extractor/pinterest"
 	"media-fetcher/core/extractor/twitter"
 )
 
@@ -38,6 +39,9 @@ func CollectionFetcher(site string, client *http.Client, batch downloader.MediaP
 		case bluesky.SiteID:
 			opts.MaxBytes = bluesky.DownloadLimit(stream)
 			fetchClient = bluesky.DownloadClient(stream)
+		case pinterest.SiteID:
+			opts.MaxBytes = pinterest.DownloadLimit(stream)
+			fetchClient = pinterest.DownloadClient()
 		case "twitter":
 			opts.Filename = "source.mp4"
 		default:
@@ -49,6 +53,9 @@ func CollectionFetcher(site string, client *http.Client, batch downloader.MediaP
 		}
 		if site == bluesky.SiteID {
 			return path, stream.Container, bluesky.ValidateFile(ctx, path, stream)
+		}
+		if site == pinterest.SiteID {
+			return path, stream.Container, pinterest.ValidateFile(ctx, path, stream)
 		}
 		return downloader.PrepareProgressiveMP4(ctx, path, work, mode, audioFormat, stream.HasAudio, func(stage string) {
 			if progress != nil {

@@ -11,10 +11,10 @@ import (
 	"media-fetcher/core/extractor/bilibili"
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/fanqie"
-	"media-fetcher/core/extractor/gongzicp"
 	"media-fetcher/core/extractor/instagram"
 	"media-fetcher/core/extractor/jjwxc"
 	"media-fetcher/core/extractor/lofter"
+	"media-fetcher/core/extractor/pinterest"
 	"media-fetcher/core/extractor/qidian"
 	"media-fetcher/core/extractor/qqreader"
 	"media-fetcher/core/extractor/twitter"
@@ -41,8 +41,6 @@ func previewHost(site, host string) bool {
 		return qidian.CoverHost(host)
 	case qqreader.SiteID:
 		return qqreader.CoverHost(host)
-	case gongzicp.SiteID:
-		return gongzicp.CoverHost(host)
 	}
 	return false
 }
@@ -65,8 +63,6 @@ func PreviewURL(site, raw string) string {
 		return qidian.NormalizeCover(raw)
 	case qqreader.SiteID:
 		return qqreader.NormalizeCover(raw)
-	case gongzicp.SiteID:
-		return gongzicp.NormalizeCover(raw)
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" ||
@@ -79,6 +75,8 @@ func PreviewURL(site, raw string) string {
 		ok = bluesky.IsCoverURL(raw)
 	case instagram.SiteID:
 		ok = instagram.IsMediaURL(raw)
+	case pinterest.SiteID:
+		ok = pinterest.IsCoverURL(raw)
 	case "twitter":
 		ok = twitter.IsCoverURL(raw)
 	default:
@@ -97,6 +95,8 @@ func PreviewClient(site, raw string, creds *auth.CredentialService) *http.Client
 		client = bluesky.PreviewClient()
 	case instagram.SiteID:
 		client = instagram.MediaClient(10 * time.Second)
+	case pinterest.SiteID:
+		client = pinterest.PreviewClient()
 	case lofter.SiteID:
 		client = lofter.ImageClient(raw, creds.GetAnonymousClient(site))
 	default:

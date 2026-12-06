@@ -64,7 +64,7 @@ go run ./cmd/media-fetcher-cli download -chapters 1-3 -format epub -output ".\do
 | --- | --- |
 | `-output` | 输出目录，默认当前目录 |
 | `-account`、`-require-auth` | 指定账号或要求使用有效登录凭证，适用于解析与下载 |
-| `-media` | 多媒体帖的资源序号，从 1 开始。X 多资源帖需选定一项，也可使用帖子链接的 `/video/N` |
+| `-media` | 多媒体帖的资源序号，从 1 开始。X 多资源帖需选定一项，也可使用帖子链接的 `/video/N`；适用于 X、Bluesky、Instagram、TikTok 与 Pinterest |
 | `-video`、`-audio` | 从 0 开始选择轨道 |
 | `-video-key`、`-audio-key` | 使用解析结果中的轨道键精确选择规格 |
 | `-video-only`、`-audio-only` | 仅下载指定类型的轨道 |

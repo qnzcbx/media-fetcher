@@ -49,7 +49,7 @@ watch(
 );
 const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, rowRef);
 const isBookSite = (siteId?: string) =>
-  siteId === "booksource" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "gongzicp";
+  siteId === "booksource" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader";
 
 const pick = (action: string) => {
   closeMenu();

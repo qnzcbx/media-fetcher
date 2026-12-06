@@ -17,12 +17,12 @@ func TestRegistryAndCollectionSites(t *testing.T) {
 		{"bluesky", "https://bsky.app/profile/example.com/post/3ltest", true},
 		{"instagram", "https://www.instagram.com/reel/Abcd/", true},
 		{"tiktok", "https://vt.tiktok.com/Share12/", true},
+		{"pinterest", "https://pin.it/JiNmL8uct", true},
 		{"lofter", "https://example.lofter.com/post/abc_def", false},
 		{"fanqie", "https://fanqienovel.com/page/7276384138653862966", false},
 		{"jjwxc", "https://www.jjwxc.net/onebook.php?novelid=2368172", false},
 		{"qidian", "https://www.qidian.com/book/1010868264/", false},
 		{"qqreader", "https://book.qq.com/book-detail/59745972", false},
-		{"gongzicp", "https://www.gongzicp.com/novel-273600.html", false},
 	} {
 		t.Run(item.site, func(t *testing.T) {
 			ext, err := reg.Find(item.url)
@@ -34,6 +34,9 @@ func TestRegistryAndCollectionSites(t *testing.T) {
 	if len(reg.All()) != 12 {
 		t.Fatalf("注册站点数 = %d", len(reg.All()))
 	}
+	if _, err := reg.Find("https://www.gongzicp.com/novel-273600.html"); err == nil {
+		t.Fatal("已移除的长佩链接不应再被注册表匹配")
+	}
 }
 
 func TestPreviewClientBoundaries(t *testing.T) {
@@ -44,11 +47,11 @@ func TestPreviewClientBoundaries(t *testing.T) {
 		{"lofter", "https://imglf0.lf127.net/cover.jpg"},
 		{"bluesky", "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:fixture/cover@jpeg"},
 		{"instagram", "https://scontent.cdninstagram.com/cover.jpg"},
+		{"pinterest", "https://i.pinimg.com/736x/b4/58/52/b458520fd5c0bc09b7143b6cb97d70bf.jpg"},
 		{"fanqie", "https://p6-novel-sign.byteimg.com/novel-pic/sample.jpg"},
 		{"jjwxc", "https://i5-static.jjwxc.net/tmp/backend/authorspace/sample.png"},
 		{"qidian", "https://bookcover.yuewen.com/qdbimg/349573/1010868264/600"},
 		{"qqreader", "https://wfqqreader-1252317822.image.myqcloud.com/cover/972/59745972/t5_59745972.jpg"},
-		{"gongzicp", "https://resourcecp-cdn.gongzicp.com/uploads/sample.png"},
 	} {
 		t.Run(tc.site, func(t *testing.T) {
 			if !PreviewAllowed(tc.site, tc.url) {

@@ -14,15 +14,33 @@ const QIDIAN_LEGACY_INFO_RE = /^\/info\/([1-9][0-9]{0,18})\/?$/;
 const QIDIAN_CHAPTER_RE = /^\/chapter\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/?$/;
 const QQREADER_BOOK_RE = /^\/book-(?:detail|chapter)\/([1-9][0-9]{0,18})\/?$/;
 const QQREADER_READ_RE = /^\/book-read\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/?$/;
-const GONGZICP_NOVEL_RE = /^\/novel-([1-9][0-9]{0,18})\.html\/?$/;
-const GONGZICP_LEGACY_NOVEL_RE = /^\/novel\/index\/id\/([1-9][0-9]{0,18})\/?$/;
-const GONGZICP_READ_RE = /^\/read-([1-9][0-9]{0,18})\.html\/?$/;
 const URL_TOKEN_RE = /(?:https?|at):\/\/[^\s<>"'，。！？；【】（）]+/g;
 const BLUESKY_POST_RE = /^\/profile\/([^/]+)\/post\/([A-Za-z0-9._~:-]{1,512})\/?$/;
 const INSTAGRAM_POST_RE = /^\/(p|reel|tv)\/([A-Za-z0-9_-]{1,32})\/?$/;
 const TIKTOK_POST_RE = /^\/@[A-Za-z0-9_.-]{0,64}\/(?:video|photo)\/[1-9][0-9]{0,19}\/?$/;
 const TIKTOK_SHARE_RE = /^\/t\/[A-Za-z0-9]{4,24}\/?$/;
 const TIKTOK_SHORT_RE = /^\/[A-Za-z0-9]{4,24}\/?$/;
+const PINTEREST_PIN_RE = /^\/pin\/(?:[^/]+--)?([1-9][0-9]{0,23})(?:\/sent)?\/?$/;
+const PINTEREST_SHORT_RE = /^\/([A-Za-z0-9_-]{3,32})\/?$/;
+const PINTEREST_TLDS = new Set([
+  "com", "fr", "de", "ch", "jp", "cl", "ca", "it", "co.uk", "nz", "ru", "com.au",
+  "at", "pt", "co.kr", "es", "com.mx", "dk", "ph", "th", "com.uy", "co", "nl", "info",
+  "kr", "ie", "vn", "com.vn", "ec", "mx", "in", "pe", "co.at", "hu", "co.in", "co.nz",
+  "id", "com.ec", "com.py", "tw", "be", "uk", "com.bo", "com.pe", "se", "no", "fi", "pl",
+  "br", "com.br", "ar", "com.ar", "sg", "my", "hk",
+]);
+
+const isPinterestHost = (host: string): boolean => {
+  const idx = host.indexOf("pinterest.");
+  if (idx < 0) return false;
+  if (idx > 0) {
+    const prefix = host.slice(0, idx);
+    if (!prefix.endsWith(".")) return false;
+    const sub = prefix.slice(0, -1);
+    if (!sub || sub.includes("..")) return false;
+  }
+  return PINTEREST_TLDS.has(host.slice(idx + "pinterest.".length));
+};
 const BLUESKY_AT_RE = /^at:\/\/([^/]+)\/app\.bsky\.feed\.post\/([^/]+)$/;
 const BLUESKY_HANDLE_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
@@ -53,7 +71,7 @@ export const extractSupportedURL = (text: string): string => {
     const candidate = link.replace(/[\]）)]+$/, "");
     const siteId = getSiteIdFromURL(candidate);
     if (siteId === "bluesky") return blueskyPostURL(candidate);
-    if (siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "gongzicp") return cleanSupportedURL(candidate);
+    if (siteId === "instagram" || siteId === "tiktok" || siteId === "pinterest" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader") return cleanSupportedURL(candidate);
     if (siteId) return new URL(candidate).href;
   }
   return "";
@@ -86,6 +104,14 @@ export const cleanSupportedURL = (rawUrl: string): string => {
       const pathname = parsed.pathname.replace(/\/$/, "");
       const canonicalHost = host === "tiktok.com" ? "www.tiktok.com" : host;
       return `https://${canonicalHost}${pathname}${TIKTOK_POST_RE.test(pathname) ? "" : "/"}`;
+    }
+    if (siteId === "pinterest") {
+      if (host === "pin.it" || host === "www.pin.it") {
+        const short = PINTEREST_SHORT_RE.exec(parsed.pathname);
+        return short ? `https://pin.it/${short[1]}` : "";
+      }
+      const pin = PINTEREST_PIN_RE.exec(parsed.pathname);
+      return pin ? `https://www.pinterest.com/pin/${pin[1]}/` : "";
     }
     const kept = new URLSearchParams();
     if (siteId === "bilibili") {
@@ -144,12 +170,6 @@ export const cleanSupportedURL = (rawUrl: string): string => {
       const book = QQREADER_BOOK_RE.exec(parsed.pathname);
       if (book) return `https://book.qq.com/book-detail/${book[1]}`;
       return "";
-    } else if (siteId === "gongzicp") {
-      const novel = GONGZICP_NOVEL_RE.exec(parsed.pathname) || GONGZICP_LEGACY_NOVEL_RE.exec(parsed.pathname);
-      if (novel) return `https://www.gongzicp.com/novel-${novel[1]}.html`;
-      const read = GONGZICP_READ_RE.exec(parsed.pathname);
-      if (read) return `https://www.gongzicp.com/read-${read[1]}.html`;
-      return "";
     }
     parsed.search = kept.toString();
     parsed.hash = "";
@@ -165,7 +185,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
 export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return false;
-  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "gongzicp") return true;
+  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok" || siteId === "pinterest" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader") return true;
   try {
     const parsed = new URL(rawUrl);
     if (siteId === "youtube" || siteId === "twitter") return true;
@@ -212,6 +232,12 @@ export const getSiteIdFromURL = (url: string): string => {
     if (host === "vm.tiktok.com" || host === "vt.tiktok.com") {
       return protocol === "https:" && !parsed.port && TIKTOK_SHORT_RE.test(pathname) ? "tiktok" : "";
     }
+    if (host === "pin.it" || host === "www.pin.it") {
+      return !parsed.port && PINTEREST_SHORT_RE.test(pathname) ? "pinterest" : "";
+    }
+    if (isPinterestHost(host)) {
+      return !parsed.port && PINTEREST_PIN_RE.test(pathname) ? "pinterest" : "";
+    }
     if (["x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.twitter.com"].includes(host)) return !parsed.port && X_STATUS_RE.test(pathname) ? "twitter" : "";
     if (host === "www.bilibili.com" || host === "bilibili.com" || host === "m.bilibili.com") return "bilibili";
     if (host === "fanqienovel.com" || host === "www.fanqienovel.com") {
@@ -242,9 +268,6 @@ export const getSiteIdFromURL = (url: string): string => {
     if (host === "ubook.qq.com") {
       const bid = (searchParams.get("bid") ?? "").trim();
       return !parsed.port && pathname.replace(/\/$/, "").toLowerCase() === "/5/intro.html" && JJWXC_ID_RE.test(bid) ? "qqreader" : "";
-    }
-    if (host === "www.gongzicp.com" || host === "gongzicp.com" || host === "m.gongzicp.com") {
-      return !parsed.port && (GONGZICP_NOVEL_RE.test(pathname) || GONGZICP_LEGACY_NOVEL_RE.test(pathname) || GONGZICP_READ_RE.test(pathname)) ? "gongzicp" : "";
     }
     if (host === "lofter.com" || host.endsWith(".lofter.com")) {
       if (parsed.port) return "";

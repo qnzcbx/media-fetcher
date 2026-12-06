@@ -126,21 +126,31 @@ try {
   assert.equal(isAutoDetectableMediaURL("https://book.qq.com/"), false);
   assert.equal(isAutoDetectableMediaURL("https://book.qq.com/book-detail/0"), false);
 
-  // 长佩文学部分支持（作品/章节链接清洗与首页拒绝）
+  // 长佩文学已归档移除，不再自动识别为正式支持资源
+  assert.equal(extractSingleSupportedURL("https://www.gongzicp.com/novel-273600.html"), "");
+  assert.equal(extractSingleSupportedURL("https://m.gongzicp.com/read-1896248.html"), "");
+  assert.equal(isAutoDetectableMediaURL("https://www.gongzicp.com/novel-273600.html"), false);
+
+  // Pinterest 单 Pin 链接与 pin.it 短链清洗及非单 Pin 拒绝
   assert.equal(
-    extractSingleSupportedURL("长佩推文 https://www.gongzicp.com/novel-273600.html?from=share#top"),
-    "https://www.gongzicp.com/novel-273600.html",
+    extractSingleSupportedURL("看看这张图 https://pin.it/JiNmL8uct?utm_source=share#top"),
+    "https://pin.it/JiNmL8uct",
   );
   assert.equal(
-    extractSingleSupportedURL("长佩移动章节 https://m.gongzicp.com/read-1896248.html"),
-    "https://www.gongzicp.com/read-1896248.html",
+    extractSingleSupportedURL("https://www.pinterest.com/pin/1107041152206328981/sent/?invite_code=abc&sfo=1"),
+    "https://www.pinterest.com/pin/1107041152206328981/",
   );
   assert.equal(
-    extractSingleSupportedURL("https://www.gongzicp.com/novel/index/id/273600"),
-    "https://www.gongzicp.com/novel-273600.html",
+    extractSingleSupportedURL("https://jp.pinterest.com/pin/858146904010573850/"),
+    "https://www.pinterest.com/pin/858146904010573850/",
   );
-  assert.equal(isAutoDetectableMediaURL("https://www.gongzicp.com/"), false);
-  assert.equal(isAutoDetectableMediaURL("https://www.gongzicp.com/home/indexType"), false);
+  assert.equal(
+    extractSingleSupportedURL("https://pinterest.com/pin/dive-into-serenity-video--2885187256207927"),
+    "https://www.pinterest.com/pin/2885187256207927/",
+  );
+  assert.equal(isAutoDetectableMediaURL("https://www.pinterest.com/"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.pinterest.com/search/pins/?q=poster"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.pinterest.com/someuser/some-board/"), false);
 
   // 同一链接重复出现（仅追踪参数不同）归并后仍为唯一链接
   assert.equal(

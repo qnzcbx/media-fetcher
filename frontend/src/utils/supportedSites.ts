@@ -25,6 +25,7 @@ export const ALL_HOME_SITES: readonly SupportedSiteItem[] = [
   { id: "bluesky", label: "Bluesky" },
   { id: "instagram", label: "Instagram" },
   { id: "tiktok", label: "TikTok" },
+  { id: "pinterest", label: "Pinterest" },
   { id: "lofter", label: "LOFTER" },
   { id: "fanqie", label: "番茄小说" },
   { id: "jjwxc", label: "晋江文学城" },
@@ -54,6 +55,7 @@ const MEDIA_SITE_IDS: readonly BrandName[] = [
   "bluesky",
   "instagram",
   "tiktok",
+  "pinterest",
   "lofter",
 ];
 
