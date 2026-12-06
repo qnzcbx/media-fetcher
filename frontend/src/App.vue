@@ -13,6 +13,7 @@ import LofterPicker from "./components/media/LofterPicker.vue";
 import CredentialModal from "./components/credential/CredentialModal.vue";
 import BilibiliQRModal from "./components/credential/BilibiliQRModal.vue";
 import DownloadGalleryDrawer from "./components/download/DownloadGalleryDrawer.vue";
+import ArchiveBrowserModal from "./components/archive/ArchiveBrowserModal.vue";
 import SettingsDrawer from "./components/settings/SettingsDrawer.vue";
 import HomeView from "./views/HomeView.vue";
 import DownloadsView from "./views/DownloadsView.vue";
@@ -22,6 +23,7 @@ import { useAppLifecycle } from "./composables/useAppLifecycle";
 import { useAppNavigation } from "./composables/useAppNavigation";
 import { useCredentials } from "./composables/useCredentials";
 import { useDownloads, type GalleryCard } from "./composables/useDownloads";
+import { useArchiveBrowser } from "./composables/useArchiveBrowser";
 import { isCollectionSite, useMediaWorkflow } from "./composables/useMediaWorkflow";
 import { usePreferences } from "./composables/usePreferences";
 import { useCreativeLogoHost } from "./composables/useCreativeLogoHost";
@@ -63,6 +65,7 @@ const {
   confirmExportPartial,
   cancelExportPartial,
   act,
+  resumeWithPasscode,
   removeMultiple,
   recycleMultiple,
   managementError,
@@ -248,7 +251,48 @@ const galleryError = computed(
   () => (recycleConfirmation.value ? "" : managementError.value),
 );
 
+const archiveBrowser = useArchiveBrowser();
+const passcodePromptCard = ref<GalleryCard | null>(null);
+const passcodePromptInput = ref("");
+const passcodePromptError = ref("");
+const passcodePromptBusy = ref(false);
+
+async function submitTaskPasscode() {
+  const card = passcodePromptCard.value;
+  const code = passcodePromptInput.value.trim();
+  if (!card || !code || passcodePromptBusy.value) return;
+  passcodePromptBusy.value = true;
+  passcodePromptError.value = "";
+  try {
+    await resumeWithPasscode(card.taskId, code);
+    passcodePromptCard.value = null;
+    passcodePromptInput.value = "";
+  } catch (e: unknown) {
+    passcodePromptError.value = e instanceof Error ? e.message : "提交提取码失败";
+  } finally {
+    passcodePromptBusy.value = false;
+  }
+}
+
 function handleDownloadAction(card: GalleryCard, action: string) {
+  if (action === "archive-view") {
+    void archiveBrowser.openFromRecord(card.id);
+    return;
+  }
+  if (action === "archive-extract") {
+    void archiveBrowser.quickExtractRecord(card.id, false);
+    return;
+  }
+  if (action === "archive-extract-to") {
+    void archiveBrowser.quickExtractRecord(card.id, true);
+    return;
+  }
+  if (action === "reenter-passcode") {
+    passcodePromptCard.value = card;
+    passcodePromptInput.value = "";
+    passcodePromptError.value = "";
+    return;
+  }
   if (action === "view") {
     if (card.kind === "file") void act(card, "file");
     else openViewer(card.id);
@@ -429,7 +473,8 @@ const openCredentials = () => {
         :globalSpeed="globalSpeed"
         :highlightRecordId="highlightedRecordId"
         @action="handleDownloadAction"
-          @back="openHome"
+        @back="openHome"
+        @openLocalArchive="archiveBrowser.pickLocalArchive()"
         @removeSelected="removeMultiple"
         @recycleSelected="recycleMultiple"
       />
@@ -584,6 +629,71 @@ const openCredentials = () => {
       :qrStatus="qrStatus"
       @close="closeQRModal"
     />
+
+    <!-- Local Archive Browser Modal -->
+    <ArchiveBrowserModal
+      :open="archiveBrowser.isOpen.value"
+      :loading="archiveBrowser.loading.value"
+      :loadingDir="archiveBrowser.loadingDir.value"
+      :loadingMore="archiveBrowser.loadingMore.value"
+      :error="archiveBrowser.error.value"
+      :info="archiveBrowser.info.value"
+      :needsPassword="archiveBrowser.needsPassword.value"
+      :passwordError="archiveBrowser.passwordError.value"
+      :breadcrumbs="archiveBrowser.breadcrumbs.value"
+      :items="archiveBrowser.items.value"
+      :total="archiveBrowser.total.value"
+      :hasMore="archiveBrowser.hasMore.value"
+      :selectedPaths="archiveBrowser.selectedPaths.value"
+      :allCurrentSelected="archiveBrowser.allCurrentSelected.value"
+      :destinationMode="archiveBrowser.destinationMode.value"
+      :customDestDir="archiveBrowser.customDestDir.value"
+      :extractState="archiveBrowser.extractState.value"
+      :isExtracting="archiveBrowser.isExtracting.value"
+      @close="archiveBrowser.close()"
+      @submitPassword="archiveBrowser.submitPassword($event)"
+      @enterDir="archiveBrowser.enterDir($event)"
+      @navigateCrumb="archiveBrowser.navigateCrumb($event)"
+      @goUp="archiveBrowser.goUp()"
+      @loadMore="archiveBrowser.loadMore()"
+      @toggleSelect="archiveBrowser.toggleSelect($event)"
+      @toggleSelectAll="archiveBrowser.toggleSelectAllCurrent()"
+      @update:destinationMode="archiveBrowser.destinationMode.value = $event"
+      @chooseCustomDir="archiveBrowser.chooseCustomDir()"
+      @extractAll="archiveBrowser.startExtract(false)"
+      @extractSelected="archiveBrowser.startExtract(true)"
+      @cancelExtract="archiveBrowser.cancelExtract()"
+      @openOutputDir="archiveBrowser.openOutputDir()"
+    />
+
+    <!-- Passcode Re-entry Modal for Restarted Quark Tasks -->
+    <div
+      v-if="passcodePromptCard"
+      class="passcode-reentry-overlay"
+      @click.self="!passcodePromptBusy && (passcodePromptCard = null)"
+    >
+      <div class="passcode-reentry-card" role="dialog" aria-modal="true" aria-label="重新输入提取码">
+        <h3>重新输入提取码</h3>
+        <p>为保障隐私，应用重启后不保存提取码。请输入「{{ passcodePromptCard.title }}」的提取码以继续下载。</p>
+        <form class="passcode-reentry-form" @submit.prevent="submitTaskPasscode">
+          <input
+            v-model="passcodePromptInput"
+            type="text"
+            placeholder="请输入提取码"
+            autocomplete="off"
+            spellcheck="false"
+            maxlength="12"
+            :disabled="passcodePromptBusy"
+          />
+          <button type="submit" :disabled="!passcodePromptInput.trim() || passcodePromptBusy">
+            {{ passcodePromptBusy ? "恢复中..." : "继续下载" }}
+          </button>
+        </form>
+        <p v-if="passcodePromptError" class="passcode-reentry-error" role="alert">
+          {{ passcodePromptError }}
+        </p>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -624,5 +734,67 @@ const openCredentials = () => {
 .fade-view-leave-to {
   opacity: 0;
   transform: translateY(10px);
+}
+.passcode-reentry-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--overlay-bg);
+  backdrop-filter: blur(4px);
+}
+.passcode-reentry-card {
+  width: min(400px, 100%);
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  box-shadow: 0 20px 50px var(--shadow-color);
+  color: var(--text-main);
+}
+.passcode-reentry-card h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+.passcode-reentry-card p {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--text-sub);
+  line-height: 1.5;
+}
+.passcode-reentry-form {
+  display: flex;
+  gap: 8px;
+}
+.passcode-reentry-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text-main);
+  font-size: 14px;
+}
+.passcode-reentry-form button {
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 0;
+  background: var(--primary);
+  color: var(--primary-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.passcode-reentry-form button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.passcode-reentry-error {
+  margin-top: 10px !important;
+  margin-bottom: 0 !important;
+  color: var(--danger) !important;
 }
 </style>

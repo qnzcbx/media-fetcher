@@ -5,15 +5,23 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"media-fetcher/core/archive"
 	"media-fetcher/core/auth"
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/tiktok"
 	mediacore "media-fetcher/core/media"
 )
+
+type pendingTempCleanup struct {
+	SiteID     string
+	AccountID  string
+	TempDirFID string
+}
 
 // QuarkQRSession 夸克网盘前端二维码会话信息。
 type QuarkQRSession struct {
@@ -180,10 +188,13 @@ func (s *DesktopService) doFileShareDownload(ctx context.Context, params Downloa
 	}
 
 	opts := *params.FileDownload
+	opts.TaskID = params.TaskID
 	createdAt := time.Now()
 	var (
-		warnings  atomic.Int32
-		doneIndex atomic.Int32
+		warnings     atomic.Int32
+		doneIndex    atomic.Int32
+		publishedMu  sync.Mutex
+		publishedOut []string
 	)
 	result, err := mediacore.DownloadFileShare(
 		ctx,
@@ -223,6 +234,18 @@ func (s *DesktopService) doFileShareDownload(ctx context.Context, params Downloa
 			},
 			OnDone: func(out mediacore.FileShareItemOutput) {
 				idx := int(doneIndex.Add(1))
+				recordID := params.TaskID + "-" + out.File.ID
+				if out.CleanupFailed && out.CleanupTempDirFID != "" {
+					s.recordPendingTempCleanup(recordID, pendingTempCleanup{
+						SiteID:     ext.SiteID(),
+						AccountID:  out.CleanupAccountID,
+						TempDirFID: out.CleanupTempDirFID,
+					})
+					s.emitDownload(params.TaskID, out.File.ID, ProgressInfo{
+						Stage:   "file",
+						Message: "文件已下载，网盘临时副本清理失败。",
+					})
+				}
 				recordParams := params
 				recordParams.URL = mediacore.CleanSource(params.URL)
 				recordParams.CoverPreview = ""
@@ -234,6 +257,9 @@ func (s *DesktopService) doFileShareDownload(ctx context.Context, params Downloa
 				if s.completeDownload(context.WithoutCancel(ctx), recordParams, media, out.File.ID, out.Kind, out.FinalPath, idx, false, createdAt.Add(-time.Duration(idx))) {
 					warnings.Add(1)
 				}
+				publishedMu.Lock()
+				publishedOut = append(publishedOut, out.FinalPath)
+				publishedMu.Unlock()
 			},
 			OnError: func(file extractor.FileItem, itemErr error) {
 				if ctx.Err() == nil && !errors.Is(itemErr, context.Canceled) {
@@ -246,7 +272,82 @@ func (s *DesktopService) doFileShareDownload(ctx context.Context, params Downloa
 	if params.result != nil {
 		*params.result = result
 	}
+	// 若用户显式勾选了“下载完成后自动解压”，仅在所需压缩包/分卷齐备后触发独立异步解压：
+	// 解压失败或需要密码绝不影响本次下载成功状态，也绝不删除原压缩包。
+	if opts.AutoExtract && len(publishedOut) > 0 && ctx.Err() == nil {
+		s.triggerAutoExtract(publishedOut)
+	}
 	return err
+}
+
+func (s *DesktopService) recordPendingTempCleanup(recordID string, target pendingTempCleanup) {
+	if recordID == "" || target.TempDirFID == "" {
+		return
+	}
+	s.tempCleanupMu.Lock()
+	if s.pendingTempCleanups == nil {
+		s.pendingTempCleanups = make(map[string]pendingTempCleanup)
+	}
+	s.pendingTempCleanups[recordID] = target
+	s.tempCleanupMu.Unlock()
+}
+
+// RetryTempTransferCleanup 针对网盘临时副本清理失败的记录发起定向重试清理（仅限该记录绑定的专属临时目录与原账号）。
+func (s *DesktopService) RetryTempTransferCleanup(recordID string) error {
+	recordID = strings.TrimSpace(recordID)
+	if recordID == "" {
+		return errors.New("缺少下载记录标识")
+	}
+	s.tempCleanupMu.Lock()
+	target, ok := s.pendingTempCleanups[recordID]
+	s.tempCleanupMu.Unlock()
+	if !ok {
+		return nil
+	}
+	var fse extractor.FileShareExtractor
+	if s.registry != nil {
+		for _, ext := range s.registry.All() {
+			if ext.SiteID() == target.SiteID {
+				fse, _ = ext.(extractor.FileShareExtractor)
+				break
+			}
+		}
+	}
+	if fse == nil {
+		return errors.New("当前站点不支持重试清理临时副本")
+	}
+	finish := s.useAccount(target.SiteID, target.AccountID)
+	defer finish()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := fse.CleanupTransfer(ctx, target.AccountID, target.TempDirFID); err != nil {
+		return classifyMediaError(err)
+	}
+	s.tempCleanupMu.Lock()
+	delete(s.pendingTempCleanups, recordID)
+	s.tempCleanupMu.Unlock()
+	return nil
+}
+
+func (s *DesktopService) triggerAutoExtract(paths []string) {
+	seenEntry := make(map[string]bool)
+	for _, p := range paths {
+		if !archive.IsKnownArchiveFilename(p) {
+			continue
+		}
+		vol, err := archive.ResolveVolumeSet(p)
+		if err != nil || len(vol.MissingVolumes) > 0 {
+			continue
+		}
+		if seenEntry[vol.EntryPath] {
+			continue
+		}
+		seenEntry[vol.EntryPath] = true
+		_, _ = s.StartArchiveExtract(ArchiveExtractParams{
+			ArchivePath: vol.EntryPath,
+			Mode:        string(archive.DestinationSibling),
+		})
+	}
 }
 
 func formatHumanBytes(n int64) string {

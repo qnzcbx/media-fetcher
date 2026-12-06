@@ -90,11 +90,13 @@ type FileSelection struct {
 
 // FileDownloadOptions 描述网盘文件批量下载任务选项。
 type FileDownloadOptions struct {
+	TaskID              string          `json:"-"` // 运行时任务隔离标识，不持久化
 	Passcode            string          `json:"passcode,omitempty"`
 	Selections          []FileSelection `json:"selections"`
 	ConfirmTransfer     bool            `json:"confirmTransfer,omitempty"`
 	CleanupTempTransfer bool            `json:"cleanupTempTransfer,omitempty"`
 	TransferDirName     string          `json:"transferDirName,omitempty"`
+	AutoExtract         bool            `json:"autoExtract,omitempty"`
 }
 
 // FileDownloadPlan 描述实际执行下载时的单文件运行时计划（不持久化签名 URL 与凭证）。

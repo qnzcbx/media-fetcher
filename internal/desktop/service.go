@@ -58,26 +58,32 @@ type DesktopService struct {
 	queueReadOnly     bool
 	budget            *downloader.Budget
 	// 预览缓存与短 TTL 内存解析快照（绝不持久化签名 URL）
-	previewCache       sync.Map
-	previewMu          sync.Mutex
-	previewKeys        []previewKey
-	snapshotMu         sync.Mutex
-	snapshot           *extractSnapshot
-	lofterPreviews     map[string]bool
-	lofterImageCheck   *lofterImageCheck
-	snapshotGeneration uint64
-	snapshotTimer      *time.Timer
-	tiktokPending      context.CancelFunc
-	snapshotTTL        time.Duration
-	snapshotNow        func() time.Time
-	historyDir         string
-	historyMu          sync.Mutex
-	viewerMu           sync.Mutex
-	viewerSessions     map[string]*localViewSession
-	thumbnailJobs      map[string]*thumbnailJob // 由 historyMu 保护。
-	fileMu             sync.Mutex
-	deletePlans        map[string]deleteSnapshot
-	recycleFile        func(string) error
+	previewCache        sync.Map
+	previewMu           sync.Mutex
+	previewKeys         []previewKey
+	snapshotMu          sync.Mutex
+	snapshot            *extractSnapshot
+	lofterPreviews      map[string]bool
+	lofterImageCheck    *lofterImageCheck
+	snapshotGeneration  uint64
+	snapshotTimer       *time.Timer
+	tiktokPending       context.CancelFunc
+	snapshotTTL         time.Duration
+	snapshotNow         func() time.Time
+	historyDir          string
+	historyMu           sync.Mutex
+	viewerMu            sync.Mutex
+	viewerSessions      map[string]*localViewSession
+	thumbnailJobs       map[string]*thumbnailJob // 由 historyMu 保护。
+	fileMu              sync.Mutex
+	deletePlans         map[string]deleteSnapshot
+	recycleFile         func(string) error
+	archiveMu           sync.Mutex
+	archiveJobs         map[string]*archiveExtractJob
+	archiveSlots        chan struct{}
+	archiveEmitHook     func(ArchiveProgress)
+	tempCleanupMu       sync.Mutex
+	pendingTempCleanups map[string]pendingTempCleanup
 
 	// 原生剪贴板状态（后台仅记录变化序号，不持续读取剪贴板内容）
 	clipboardMu       sync.Mutex

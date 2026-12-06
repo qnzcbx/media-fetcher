@@ -75,3 +75,20 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## 五、本地压缩包纯 Go 解析与解压库
+
+本项目的本地压缩包浏览与解压能力（`core/archive/`）采用纯 Go 开源依赖（`CGO_ENABLED=0`），不随包分发任何外部解压 EXE/DLL 或非自由 `unRAR` 源码：
+
+| 组件 | 固定版本 | 版权归属 | 许可协议 |
+| --- | --- | --- | --- |
+| [bodgit/sevenzip](https://github.com/bodgit/sevenzip) | `v1.6.5` | Copyright (c) 2020 Matt Dainty | **BSD-3-Clause** |
+| [nwaples/rardecode/v2](https://github.com/nwaples/rardecode) | `v2.4.6` | Copyright (c) 2015 Nicholas Waples | **BSD-2-Clause** |
+| [yeka/zip](https://github.com/yeka/zip) | `v0.0.0-20231116150916-03d6312748a9` | Copyright (c) 2015 Alex Mullins & The Go Authors | **MIT License** |
+| [klauspost/compress](https://github.com/klauspost/compress) | `v1.19.0` | Copyright (c) 2012-2026 Klaus Post & The Go Authors | **BSD-3-Clause / Apache-2.0 / MIT** |
+| [ulikunitz/xz](https://github.com/ulikunitz/xz) | `v0.5.15` | Copyright (c) 2014-2025 Ulrich Kunitz | **BSD-3-Clause** |
+| [pierrec/lz4/v4](https://github.com/pierrec/lz4) | `v4.1.35` | Copyright (c) 2015-2025 Pierre Curto | **BSD-3-Clause** |
+| [andybalholm/brotli](https://github.com/andybalholm/brotli) | `v1.2.2` | Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors | **MIT License** |
+| [stangelandcl/ppmd](https://github.com/stangelandcl/ppmd) | `v0.1.1` | Copyright (c) 2024 Christian Stangeland | **MIT License** |
+| [spf13/afero](https://github.com/spf13/afero) | `v1.15.0` | Copyright (c) 2014 Steve Francia | **Apache-2.0** |
+| [hashicorp/golang-lru/v2](https://github.com/hashicorp/golang-lru) | `v2.0.7` | Copyright (c) HashiCorp, Inc. | **MPL-2.0** |

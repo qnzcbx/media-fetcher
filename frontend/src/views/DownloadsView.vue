@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { ChevronLeft } from "@lucide/vue";
+import { ChevronLeft, FileArchive } from "@lucide/vue";
 import type { GalleryCard } from "../composables/useDownloads";
 import DownloadListItem from "../components/download/DownloadListItem.vue";
 import GallerySelectionBar from "../components/download/GallerySelectionBar.vue";
@@ -18,6 +18,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   action: [card: GalleryCard, action: string];
   back: [];
+  openLocalArchive: [];
   removeSelected: [ids: string[]];
   recycleSelected: [ids: string[]];
 }>();
@@ -107,6 +108,16 @@ const handleRemove = () => {
         </div>
         <div class="right">
           <span v-if="globalSpeed" class="queue-speed">{{ formatRate(globalSpeed) }}</span>
+          <button
+            v-if="!isSelectionMode"
+            type="button"
+            class="btn-archive-open"
+            title="打开任意本地压缩包或分卷浏览与解压"
+            @click="emit('openLocalArchive')"
+          >
+            <FileArchive :size="15" aria-hidden="true" />
+            <span>打开压缩包</span>
+          </button>
           <button
             class="btn-text"
             @click="isSelectionMode ? exitSelectionMode() : enterSelectionMode()"
@@ -219,6 +230,29 @@ const handleRemove = () => {
   font-size: 20px;
   font-weight: 500;
   margin: 0;
+}
+.header .right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.btn-archive-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text-main);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+.btn-archive-open:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--hover-bg);
 }
 .btn-text {
   background: transparent;

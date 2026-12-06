@@ -21,6 +21,7 @@ import (
 
 	"media-fetcher/core/auth"
 	"media-fetcher/core/extractor"
+	"media-fetcher/pkg/fsutil"
 )
 
 const (
@@ -42,6 +43,22 @@ type transferredEntry struct {
 	tempDirFID string
 }
 
+type tempDirState string
+
+const (
+	tempDirActive   tempDirState = "active"
+	tempDirCleaning tempDirState = "cleaning"
+	tempDirFailed   tempDirState = "failed"
+)
+
+type tempDirOwnership struct {
+	accountID string
+	taskID    string
+	shareID   string
+	fileID    string
+	state     tempDirState
+}
+
 type shareSession struct {
 	shareID   string
 	passcode  string
@@ -59,24 +76,28 @@ type Extractor struct {
 	panOrigin    string
 	allowAnyHost bool // 仅用于本地可控 HTTP 单元测试
 
-	mu               sync.Mutex
-	invalidPasscodes map[string]struct{}         // key: shareID + "\x00" + passcode
-	shareSessions    map[string]*shareSession    // key: accountID + "\x00" + shareID + "\x00" + passcode
-	transferredFIDs  map[string]transferredEntry // key: accountID + "\x00" + shareID + "\x00" + sourceFID
-	createdTempDirs  map[string]struct{}         // 仅记录本实例新建的临时子目录 FID，防止误删用户其他云端目录
-	taskDelay        time.Duration
+	mu                sync.Mutex
+	invalidPasscodes  map[string]struct{}         // key: shareID + "\x00" + passcode
+	shareSessions     map[string]*shareSession    // key: accountID + "\x00" + shareID + "\x00" + passcode
+	transferredFIDs   map[string]transferredEntry // key: 严格区分账号、任务、临时/永久模式、分享与文件 ID
+	createdTempDirs   map[string]tempDirOwnership // 仅记录本实例新建的临时子目录归属及清理状态，防止误删或跨账号删除
+	taskDelay         time.Duration
+	cleanupRetryDelay time.Duration
+	cleanupTimeout    time.Duration
 }
 
 func New(credService *auth.CredentialService) *Extractor {
 	return &Extractor{
-		credService:      credService,
-		apiBase:          defaultAPIBase,
-		panOrigin:        defaultPanOrigin,
-		invalidPasscodes: make(map[string]struct{}),
-		shareSessions:    make(map[string]*shareSession),
-		transferredFIDs:  make(map[string]transferredEntry),
-		createdTempDirs:  make(map[string]struct{}),
-		taskDelay:        750 * time.Millisecond,
+		credService:       credService,
+		apiBase:           defaultAPIBase,
+		panOrigin:         defaultPanOrigin,
+		invalidPasscodes:  make(map[string]struct{}),
+		shareSessions:     make(map[string]*shareSession),
+		transferredFIDs:   make(map[string]transferredEntry),
+		createdTempDirs:   make(map[string]tempDirOwnership),
+		taskDelay:         750 * time.Millisecond,
+		cleanupRetryDelay: 350 * time.Millisecond,
+		cleanupTimeout:    12 * time.Second,
 	}
 }
 
@@ -86,6 +107,8 @@ func (e *Extractor) SetTestEndpoints(apiBase, panOrigin string) {
 	e.panOrigin = strings.TrimRight(panOrigin, "/")
 	e.allowAnyHost = true
 	e.taskDelay = 10 * time.Millisecond
+	e.cleanupRetryDelay = 10 * time.Millisecond
+	e.cleanupTimeout = 3 * time.Second
 }
 
 func (*Extractor) SiteID() string { return SiteID }
@@ -622,12 +645,12 @@ func (e *Extractor) ExpandFileSelections(ctx context.Context, rawURL, passcode, 
 	)
 
 	uniqueRel := func(prefix, name string) (string, error) {
-		safeName := SanitizeSegment(name, "file")
+		safeName := fsutil.SanitizeSegment(name, "file")
 		candidate := safeName
 		if prefix != "" {
 			candidate = path.Join(prefix, safeName)
 		}
-		clean, err := ValidateLogicalRelativePath(candidate)
+		clean, err := fsutil.ValidateLogicalRelativePath(candidate)
 		if err != nil {
 			return "", err
 		}
@@ -643,7 +666,7 @@ func (e *Extractor) ExpandFileSelections(ctx context.Context, rawURL, passcode, 
 			if prefix != "" {
 				alt = path.Join(prefix, altName)
 			}
-			altClean, err := ValidateLogicalRelativePath(alt)
+			altClean, err := fsutil.ValidateLogicalRelativePath(alt)
 			if err != nil {
 				return "", err
 			}
@@ -652,7 +675,7 @@ func (e *Extractor) ExpandFileSelections(ctx context.Context, rawURL, passcode, 
 				return altClean, nil
 			}
 		}
-		return "", ErrUnsafePath
+		return "", fsutil.ErrUnsafePath
 	}
 
 	var walkDir func(dirID, relPrefix string, depth int, ancestors map[string]bool) error
@@ -672,7 +695,7 @@ func (e *Extractor) ExpandFileSelections(ctx context.Context, rawURL, passcode, 
 		}
 		for _, child := range children {
 			if child.Kind == extractor.FileKindDirectory {
-				nextPrefix := SanitizeSegment(child.Name, "folder")
+				nextPrefix := fsutil.SanitizeSegment(child.Name, "folder")
 				if relPrefix != "" {
 					nextPrefix = path.Join(relPrefix, nextPrefix)
 				}
@@ -722,13 +745,13 @@ func (e *Extractor) ExpandFileSelections(ctx context.Context, rawURL, passcode, 
 		if sel.RelativePath != "" {
 			dirHint := path.Dir(strings.ReplaceAll(strings.TrimSpace(sel.RelativePath), `\`, "/"))
 			if dirHint != "." && dirHint != "/" && dirHint != "" {
-				if cleanHint, err := ValidateLogicalRelativePath(dirHint); err == nil {
+				if cleanHint, err := fsutil.ValidateLogicalRelativePath(dirHint); err == nil {
 					parentPrefix = cleanHint
 				}
 			}
 		}
 		if matched.Kind == extractor.FileKindDirectory {
-			dirPrefix := SanitizeSegment(matched.Name, "folder")
+			dirPrefix := fsutil.SanitizeSegment(matched.Name, "folder")
 			if parentPrefix != "" {
 				dirPrefix = path.Join(parentPrefix, dirPrefix)
 			}
@@ -820,17 +843,22 @@ func (j *quarkDownloadJar) Cookies(u *url.URL) []*http.Cookie {
 }
 
 func (e *Extractor) wrapDownloadClient(base *http.Client) *http.Client {
-	if base == nil || base.Jar == nil {
-		return base
+	if base == nil {
+		return &http.Client{Timeout: 0}
 	}
 	cp := *base
-	apiParsed, _ := url.Parse(e.apiBase + "/")
-	panParsed, _ := url.Parse(e.panOrigin + "/")
-	cp.Jar = &quarkDownloadJar{
-		base:         base.Jar,
-		apiOrigin:    apiParsed,
-		panOrigin:    panParsed,
-		allowAnyHost: e.allowAnyHost,
+	// 文件流式传输客户端显式取消总超时，避免慢速稳定大文件下载被 API 客户端的 25-30s 总超时误杀；
+	// 停滞检测与取消仍由 downloader.openResponse 及原始 Transport（含吊销/代理）负责。
+	cp.Timeout = 0
+	if base.Jar != nil {
+		apiParsed, _ := url.Parse(e.apiBase + "/")
+		panParsed, _ := url.Parse(e.panOrigin + "/")
+		cp.Jar = &quarkDownloadJar{
+			base:         base.Jar,
+			apiOrigin:    apiParsed,
+			panOrigin:    panParsed,
+			allowAnyHost: e.allowAnyHost,
+		}
 	}
 	return &cp
 }
@@ -960,8 +988,8 @@ func (e *Extractor) ResolveFileDownload(
 		}
 	}
 
-	// 路线 2：用户已确认转存——检查是否已有本任务已转存的 fid，避免刷新重试产生重复云端副本。
-	entry, err := e.ensureTransferredFile(ctx, client, usedAcc, sess, file, transferDir, opts.CleanupTempTransfer)
+	// 路线 2：用户已确认转存——检查是否已有本任务同模式已转存的 fid，避免刷新重试产生重复云端副本，同时隔离并发任务与永久模式。
+	entry, err := e.ensureTransferredFile(ctx, client, usedAcc, opts.TaskID, sess, file, transferDir, opts.CleanupTempTransfer)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1088,8 +1116,17 @@ func randomTempSuffix() string {
 	return hex.EncodeToString(b[:])
 }
 
-func (e *Extractor) ensureTransferredFile(ctx context.Context, client *http.Client, accountID string, sess *shareSession, file extractor.FileItem, dirName string, useTempSubdir bool) (transferredEntry, error) {
-	cacheKey := accountID + "\x00" + sess.shareID + "\x00" + file.ID
+func (e *Extractor) ensureTransferredFile(ctx context.Context, client *http.Client, accountID, taskID string, sess *shareSession, file extractor.FileItem, dirName string, useTempSubdir bool) (transferredEntry, error) {
+	taskScope := strings.TrimSpace(taskID)
+	if useTempSubdir && taskScope == "" {
+		taskScope = "adhoc-" + randomTempSuffix()
+	}
+	var cacheKey string
+	if useTempSubdir {
+		cacheKey = accountID + "\x00" + taskScope + "\x00temp\x00" + sess.shareID + "\x00" + file.ID
+	} else {
+		cacheKey = accountID + "\x00perm\x00" + dirName + "\x00" + sess.shareID + "\x00" + file.ID
+	}
 	e.mu.Lock()
 	if existing, ok := e.transferredFIDs[cacheKey]; ok && existing.savedFID != "" {
 		e.mu.Unlock()
@@ -1112,7 +1149,13 @@ func (e *Extractor) ensureTransferredFile(ctx context.Context, client *http.Clie
 		targetDirFID = subFID
 		tempDirFID = subFID
 		e.mu.Lock()
-		e.createdTempDirs[tempDirFID] = struct{}{}
+		e.createdTempDirs[tempDirFID] = tempDirOwnership{
+			accountID: accountID,
+			taskID:    taskScope,
+			shareID:   sess.shareID,
+			fileID:    file.ID,
+			state:     tempDirActive,
+		}
 		e.mu.Unlock()
 	}
 
@@ -1161,46 +1204,109 @@ func (e *Extractor) ensureTransferredFile(ctx context.Context, client *http.Clie
 	return entry, nil
 }
 
-// CleanupTransfer 仅清理本实例为单次下载创建的专属临时子目录（tr_*），绝不删除用户其他任何云端目录或文件。
+// CleanupTransfer 仅清理本实例为单次下载创建的专属临时子目录（tr_*），绑定原始创建账号；
+// 仅在云端删除真正成功后才移除本地归属记录，失败时保留记录以便重试，绝不删除非本实例目录、根目录或永久转存文件。
 func (e *Extractor) CleanupTransfer(ctx context.Context, accountID, tempDirFID string) error {
 	tempDirFID = strings.TrimSpace(tempDirFID)
 	if tempDirFID == "" || tempDirFID == "0" {
 		return nil
 	}
 	e.mu.Lock()
-	_, owned := e.createdTempDirs[tempDirFID]
+	own, owned := e.createdTempDirs[tempDirFID]
 	if !owned {
 		e.mu.Unlock()
 		return nil
 	}
-	delete(e.createdTempDirs, tempDirFID)
-	for k, v := range e.transferredFIDs {
-		if v.tempDirFID == tempDirFID {
-			delete(e.transferredFIDs, k)
-		}
+	if own.accountID != "" && accountID != "" && own.accountID != accountID {
+		e.mu.Unlock()
+		return fmt.Errorf("%w：临时目录不属于指定夸克账号，已拒绝跨账号清理", extractor.ErrAPIDenied)
+	}
+	if own.state == tempDirCleaning {
+		e.mu.Unlock()
+		return nil
+	}
+	own.state = tempDirCleaning
+	e.createdTempDirs[tempDirFID] = own
+	effAccount := own.accountID
+	if effAccount == "" {
+		effAccount = accountID
 	}
 	e.mu.Unlock()
 
-	client, loggedIn, _, err := e.httpClient(accountID)
-	if err != nil || !loggedIn {
-		return err
+	markFailed := func() {
+		e.mu.Lock()
+		if cur, ok := e.createdTempDirs[tempDirFID]; ok {
+			cur.state = tempDirFailed
+			e.createdTempDirs[tempDirFID] = cur
+		}
+		e.mu.Unlock()
 	}
-	cleanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	env, status, err := e.doJSON(cleanCtx, client, http.MethodPost, e.apiURL("file/delete", map[string]string{
-		"uc_param_str": "",
-	}), map[string]any{
-		"action_type":  2,
-		"filelist":     []string{tempDirFID},
-		"exclude_fids": []string{},
-	}, defaultPersonalUA)
+
+	client, loggedIn, _, err := e.httpClient(effAccount)
 	if err != nil {
+		markFailed()
 		return err
 	}
-	if status < 200 || status >= 300 || env.Code != 0 {
-		return classifyAPIError(status, env)
+	if !loggedIn {
+		markFailed()
+		return fmt.Errorf("%w：夸克账号未登录，无法清理网盘临时副本", extractor.ErrCredentialExpired)
 	}
-	return nil
+
+	timeout := e.cleanupTimeout
+	if timeout <= 0 {
+		timeout = 12 * time.Second
+	}
+	retryDelay := e.cleanupRetryDelay
+	if retryDelay <= 0 {
+		retryDelay = 350 * time.Millisecond
+	}
+
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := ctx.Err(); err != nil {
+			markFailed()
+			return err
+		}
+		cleanCtx, cancel := context.WithTimeout(ctx, timeout)
+		env, status, reqErr := e.doJSON(cleanCtx, client, http.MethodPost, e.apiURL("file/delete", map[string]string{
+			"uc_param_str": "",
+		}), map[string]any{
+			"action_type":  2,
+			"filelist":     []string{tempDirFID},
+			"exclude_fids": []string{},
+		}, defaultPersonalUA)
+		cancel()
+
+		if reqErr == nil && status >= 200 && status < 300 && env != nil && env.Code == 0 {
+			e.mu.Lock()
+			delete(e.createdTempDirs, tempDirFID)
+			for k, v := range e.transferredFIDs {
+				if v.tempDirFID == tempDirFID {
+					delete(e.transferredFIDs, k)
+				}
+			}
+			e.mu.Unlock()
+			return nil
+		}
+		if reqErr != nil {
+			lastErr = reqErr
+		} else {
+			lastErr = classifyAPIError(status, env)
+		}
+		if errors.Is(lastErr, extractor.ErrCredentialExpired) {
+			break
+		}
+		if attempt < 2 {
+			select {
+			case <-ctx.Done():
+				markFailed()
+				return ctx.Err()
+			case <-time.After(retryDelay * time.Duration(attempt+1)):
+			}
+		}
+	}
+	markFailed()
+	return lastErr
 }
 
 func (e *Extractor) createPersonalFolder(ctx context.Context, client *http.Client, parentFID, name string) (string, error) {

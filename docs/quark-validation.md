@@ -57,3 +57,21 @@
 2. **已知服务端限制**：
    - 夸克对非 SVIP 账号的较大文件存在明显的服务端带宽限速（通常 10-20 MB 以内小文件可达较快突发速度，更大文件会受服务端限速策略回落）；MFetch 遵循正常平台并发规则（单任务最高 4 并发自适应，支持 4 MiB 检查点断点续传与暂停/继续），不突破会员或风控限制。
    - 若遇到少数服务端不提供分享直链的文件，默认通过「MFetch 临时转存」专属子目录中转并在结束后自动清理临时副本。
+
+## 5. Stage 04.2.B 收尾加固与受控验证补充
+
+本轮针对低速大文件下载、临时转存并发隔离、云端清理失败恢复、跨签名地址续传边界与公共路径安全进行了收尾修复，并补齐受控测试：
+
+1. **流式传输超时与停滞检测分离（`core/downloader/budget.go`、`core/extractor/quark/quark.go`）**：
+   - 夸克 API 客户端继续保留 25-30 秒总超时，而流式下载客户端（`wrapDownloadClient`）与 `downloader.openResponse` 统一清除 `http.Client.Timeout`（置 `0`），改为“响应头等待超时 + 每次流读取无字节推进停滞超时（默认 30 秒，可配置 `IdleTimeout`）”，完整保留上下文取消、暂停、代理与会话吊销。
+   - 在 `core/downloader/timeout_test.go` 中完成受控 HTTP 测试：持续低速稳定下载（总耗时远超 API client 总超时）成功、短暂停顿后恢复成功、真正无字节推进卡死按停滞阈值及时失败、长时间不返回响应头及时失败、取消/暂停立即生效，以及分块 Range 503 瞬时错误单块重试与请求/字节指标观测。
+2. **夸克并发 Range 策略核实**：
+   - 桌面端默认单任务最高 4 并发自适应（`MaxTaskConnections = 4`、`Adaptive = true`），网盘文件在 `> 2 MiB` 且服务端返回强 `ETag` 时启用 4 MiB 分块 Range 206（`>= 8 MiB` 才按吞吐自适应递增并发；若响应缺少强 `ETag`，自动安全回落单连接整文件下载，避免无身份校验的并发拼接）。
+3. **临时转存归属隔离与清理失败恢复（`core/extractor/quark/quark.go`、`core/media/file_download.go`、`internal/desktop/file_share.go`）**：
+   - 临时转存缓存键升级为 `(accountID, taskID, mode[temp|perm], shareID, fileID)`，并发下载同一文件时各任务独享独立 `tr_*` 临时子目录，互不提前误删，且与永久转存模式彻底隔离。
+   - `CleanupTransfer` 绑定原始创建账号并增加有界重试（最多 3 次）；仅在云端 `file/delete` 真正返回成功后才移除本地归属记录；失败时保留本地下载成功结果与归属记录，向用户提示“文件已下载，网盘临时副本清理失败。”并提供定向 `RetryTempTransferCleanup` 重试入口；绝不删除根目录、`MFetch 临时转存` 根目录、非本实例目录或跨账号目录。
+4. **跨签名地址续传边界与重启后提取码重输（`core/media/file_download_test.go`、`internal/desktop/download_queue.go`）**：
+   - 定向测试证实：`core/downloader/ranges.go` 将完整 URL 哈希与强 `ETag`、大小共同作为断点身份；当签名地址刷新或同大小文件内容/ETag 发生变化时，绝不把旧分块静默拼接到新文件，宁可安全重下并保证最终 SHA-256 完整一致。
+   - 新增 `ResumeDownloadWithPasscode`：应用重启后 `queue.json` 仍绝不保存明文提取码，但用户可在界面为待恢复任务重新输入提取码（仅驻留内存）继续下载。
+5. **公共路径安全解耦（`pkg/fsutil/path_safety.go`）**：
+   - 删除 `core/extractor/quark/path.go`，彻底解除 `core/media/file_download.go` 对 `core/extractor/quark` 的耦合；全面改用 `os.Root` 边界约束的 `fsutil.PublishUniqueInRoot` 与 `fsutil.EnsureSafeDirInRoot`，彻底修复“先 `MkdirAll` 后检查符号链接/目录联接”的越界创建风险。

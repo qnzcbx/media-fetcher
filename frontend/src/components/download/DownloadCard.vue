@@ -5,6 +5,7 @@ import type { GalleryCard } from "../../composables/useDownloads";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
 import { resolveSourceBrand } from "../../utils/fileMetadata";
+import { isArchiveCard, archiveCardFormatText } from "../../utils/archive";
 import { formatDownloadErrorSummary } from "../../utils/downloadStatus";
 import BrandIcon from "../icons/BrandIcon.vue";
 import DownloadActionMenu from "./DownloadActionMenu.vue";
@@ -36,11 +37,16 @@ const {
 });
 const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, rootRef);
 const hasCover = computed(() => !!coverSource.value && !imageFailed.value);
+const isArchive = computed(() => isArchiveCard(props.card));
 const fileTypeIcon = computed(() => {
+  if (isArchive.value) return FileArchive;
   const ext = (props.card.format || props.card.finalPath?.split(".").pop() || "").toLowerCase();
-  if (["zip", "rar", "7z", "tar", "gz", "bz2", "xz"].includes(ext)) return FileArchive;
   if (["pdf", "doc", "docx", "txt", "md", "epub"].includes(ext)) return FileText;
   return File;
+});
+const primaryDoneAction = computed(() => {
+  if (props.card.kind !== "file") return "view";
+  return isArchive.value ? "archive-view" : "file";
 });
 const coverTooltip = computed(() => {
   const p = props.card.taskProgress ?? props.card.progress;
@@ -70,7 +76,7 @@ const pick = (action: string) => {
       class="cover"
       :title="coverTooltip"
       :aria-label="card.title || '下载资源'"
-      @click="!selecting && (card.status === 'done' ? pick(card.kind === 'file' ? 'file' : 'view') : toggleMenu())"
+      @click="!selecting && (card.status === 'done' ? pick(primaryDoneAction) : toggleMenu())"
     >
       <img v-if="hasCover" :src="coverSource" alt="" @error="imageFailed = true" />
       <span
@@ -92,7 +98,7 @@ const pick = (action: string) => {
         <Music v-if="card.kind === 'audio'" :size="30" class="file-tile-icon" />
         <component v-else :is="fileTypeIcon" :size="30" class="file-tile-icon" />
         <span class="article-title">{{ card.title }}</span>
-        <span v-if="card.format" class="article-format">{{ card.format.toUpperCase() }}</span>
+        <span v-if="card.format || isArchive" class="article-format">{{ isArchive ? archiveCardFormatText(card) : (card.format || "").toUpperCase() }}</span>
       </span>
       <Image v-else-if="card.kind !== 'document' && card.kind !== 'file' && card.kind !== 'audio' && !hasCover" class="placeholder" aria-hidden="true" />
       <span
@@ -121,6 +127,13 @@ const pick = (action: string) => {
         class="file-warning"
       >
         {{ card.fileState === "missing" ? "文件不存在" : "文件不可用" }}
+      </span>
+      <span
+        v-else-if="card.cleanupWarning"
+        class="file-warning"
+        :title="card.cleanupWarning"
+      >
+        临时副本清理失败
       </span>
       <Transition name="fade"><DownloadProgressOverlay :card="card" :hasCover="hasCover" /></Transition>
     </button>

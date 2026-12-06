@@ -9,6 +9,7 @@
     "mygo:generate": "mygo generate",
     "release:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release-windows.ps1",
     "test:downloads": "node frontend/test/download-gallery.test.mjs",
+    "test:archive": "node frontend/test/archive-contract.test.mjs",
     "test:credentials": "node frontend/test/credential-contract.test.mjs",
     "test:preferences": "node frontend/test/preferences.test.mjs",
     "test:creative-logo": "node frontend/test/creative-logo.test.mjs",

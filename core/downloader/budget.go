@@ -16,7 +16,27 @@ import (
 	"time"
 )
 
-const MaxTaskConnections = 4
+const (
+	MaxTaskConnections = 4
+	defaultIdleTimeout = 30 * time.Second
+)
+
+type idleTimeoutKey struct{}
+
+// WithIdleTimeout 覆盖当前流式下载上下文的响应头等待与单次读停滞超时（<=0 时使用默认 30 秒）。
+func WithIdleTimeout(ctx context.Context, d time.Duration) context.Context {
+	if d <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, idleTimeoutKey{}, d)
+}
+
+func idleTimeoutFromContext(ctx context.Context) time.Duration {
+	if d, ok := ctx.Value(idleTimeoutKey{}).(time.Duration); ok && d > 0 {
+		return d
+	}
+	return defaultIdleTimeout
+}
 
 type Budget struct {
 	connections chan struct{}
@@ -171,21 +191,24 @@ func Do(client *http.Client, req *http.Request) (*http.Response, error) {
 
 func openResponse(client *http.Client, req *http.Request) (*http.Response, error) {
 	t := taskNetwork(req.Context())
-	if t == nil {
-		return client.Do(req)
+	release := func() {}
+	if t != nil {
+		var bucket uint32
+		for _, char := range req.URL.Hostname() {
+			bucket = bucket*31 + uint32(char)
+		}
+		var err error
+		release, err = reserve(req.Context(), t.requests, t.b.hosts[bucket%uint32(len(t.b.hosts))], t.b.connections)
+		if err != nil {
+			return nil, err
+		}
 	}
-	var bucket uint32
-	for _, char := range req.URL.Hostname() {
-		bucket = bucket*31 + uint32(char)
-	}
-	release, err := reserve(req.Context(), t.requests, t.b.hosts[bucket%uint32(len(t.b.hosts))], t.b.connections)
-	if err != nil {
-		return nil, err
-	}
+	idleTimeout := idleTimeoutFromContext(req.Context())
 	ctx, cancel := context.WithCancelCause(req.Context())
-	timer := time.AfterFunc(30*time.Second, func() { cancel(errNetworkIdle) })
+	timer := time.AfterFunc(idleTimeout, func() { cancel(errNetworkIdle) })
 	req = req.WithContext(ctx)
 	transferClient := *client
+	// 流式文件传输严禁继承 API 客户端的总耗时超时；改由响应头等待 + 每次读停滞检测控制。
 	transferClient.Timeout = 0
 	resp, err := transferClient.Do(req)
 	timer.Stop()
@@ -197,7 +220,14 @@ func openResponse(client *http.Client, req *http.Request) (*http.Response, error
 		cancel(nil)
 		return nil, err
 	}
-	resp.Body = &measuredBody{ReadCloser: resp.Body, ctx: ctx, task: t, release: release, cancel: cancel}
+	resp.Body = &measuredBody{
+		ReadCloser:  resp.Body,
+		ctx:         ctx,
+		task:        t,
+		idleTimeout: idleTimeout,
+		release:     release,
+		cancel:      cancel,
+	}
 	return resp, nil
 }
 
@@ -206,7 +236,9 @@ type networkIdleError struct{}
 func (networkIdleError) Error() string { return "等待 HTTP 数据超时" }
 func (networkIdleError) Unwrap() error { return context.DeadlineExceeded }
 
-var errNetworkIdle error = networkIdleError{}
+// ErrNetworkIdle 表示等待响应头或流式读取期间发生无字节推进停滞超时。
+var ErrNetworkIdle error = networkIdleError{}
+var errNetworkIdle error = ErrNetworkIdle
 
 type bandwidth struct {
 	rate atomic.Int64
@@ -244,30 +276,36 @@ func (b *bandwidth) read(ctx context.Context, p []byte, read func([]byte) (int, 
 
 type measuredBody struct {
 	io.ReadCloser
-	ctx     context.Context
-	task    *taskBudget
-	release func()
-	cancel  context.CancelCauseFunc
-	once    sync.Once
+	ctx         context.Context
+	task        *taskBudget
+	idleTimeout time.Duration
+	release     func()
+	cancel      context.CancelCauseFunc
+	once        sync.Once
+}
+
+func (b *measuredBody) readWithIdle(p []byte) (int, error) {
+	timer := time.AfterFunc(b.idleTimeout, func() { b.cancel(errNetworkIdle) })
+	n, err := b.ReadCloser.Read(p)
+	timer.Stop()
+	if errors.Is(context.Cause(b.ctx), errNetworkIdle) {
+		return n, errNetworkIdle
+	}
+	return n, err
 }
 
 func (b *measuredBody) Read(p []byte) (int, error) {
 	t := b.task
+	if t == nil {
+		return b.readWithIdle(p)
+	}
 	for _, rate := range []int64{t.rate.rate.Load(), t.b.global.rate.Load()} {
 		if rate > 0 {
 			p = p[:min(int64(len(p)), max(1, rate/20))]
 		}
 	}
 	n, err := t.rate.read(b.ctx, p, func(p []byte) (int, error) {
-		return t.b.global.read(b.ctx, p, func(p []byte) (int, error) {
-			timer := time.AfterFunc(30*time.Second, func() { b.cancel(errNetworkIdle) })
-			n, err := b.ReadCloser.Read(p)
-			timer.Stop()
-			if errors.Is(context.Cause(b.ctx), errNetworkIdle) {
-				return n, errNetworkIdle
-			}
-			return n, err
-		})
+		return t.b.global.read(b.ctx, p, b.readWithIdle)
 	})
 	t.bytes.Add(int64(n))
 	return n, err

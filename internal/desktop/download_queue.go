@@ -885,6 +885,39 @@ func (s *DesktopService) ResumeDownload(taskID string) error {
 	return s.changeDownload(taskID, "queued")
 }
 
+// ResumeDownloadWithPasscode 为重启后或提取码失效的网盘分享任务在内存中重新注入提取码并恢复/重试（绝不持久化明文提取码）。
+func (s *DesktopService) ResumeDownloadWithPasscode(taskID, passcode string) error {
+	passcode = strings.TrimSpace(passcode)
+	if passcode == "" {
+		return errors.New("请输入有效的提取码")
+	}
+	s.downloadMu.Lock()
+	var target *queuedDownload
+	for _, t := range s.downloadTasks {
+		if t.Task.TaskID == taskID {
+			target = t
+			break
+		}
+	}
+	if target == nil || target.Intent.FileDownload == nil {
+		s.downloadMu.Unlock()
+		return errors.New("任务不存在或不是网盘分享下载任务")
+	}
+	opt := *target.Intent.FileDownload
+	opt.Passcode = passcode
+	target.Intent.FileDownload = &opt
+	stage := target.Task.Stage
+	s.downloadMu.Unlock()
+
+	if stage == "paused" {
+		return s.changeDownload(taskID, "queued")
+	}
+	if stage == "partial" || stage == "error" || stage == "cancelled" {
+		return s.RetryDownload(taskID)
+	}
+	return errors.New("当前任务状态不需要重新输入提取码")
+}
+
 func (s *DesktopService) CancelDownload(taskID string) error {
 	return s.changeDownload(taskID, "cancelled")
 }

@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -13,7 +14,6 @@ import (
 
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
-	"media-fetcher/core/extractor/quark"
 	"media-fetcher/pkg/fsutil"
 )
 
@@ -40,10 +40,14 @@ func ClassifyLocalFileKind(path string) string {
 
 // FileShareItemOutput 描述单个已安全发布的网盘文件产物。
 type FileShareItemOutput struct {
-	File      extractor.FileItem
-	FinalPath string
-	Kind      string
-	Size      int64
+	File              extractor.FileItem
+	FinalPath         string
+	Kind              string
+	Size              int64
+	CleanupFailed     bool
+	CleanupError      string
+	CleanupAccountID  string
+	CleanupTempDirFID string
 }
 
 // FileShareCallbacks 汇报批量网盘文件任务的单文件进度与交付结果。
@@ -71,32 +75,7 @@ func fileWorkSubdir(workDir, fileID string) (string, error) {
 	return os.MkdirTemp("", "mfetch-file-*")
 }
 
-// ensureSafeParentDir 逐段创建目标子目录并核验物理路径未通过符号链接或重解析点越界。
-func ensureSafeParentDir(outputRoot, targetPath string) error {
-	absRoot, err := filepath.Abs(outputRoot)
-	if err != nil {
-		return err
-	}
-	targetDir := filepath.Dir(targetPath)
-	rel, err := filepath.Rel(absRoot, targetDir)
-	if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
-		return quark.ErrUnsafePath
-	}
-	if err := os.MkdirAll(targetDir, 0755); err != nil {
-		return err
-	}
-	realRoot, err1 := filepath.EvalSymlinks(absRoot)
-	realDir, err2 := filepath.EvalSymlinks(targetDir)
-	if err1 == nil && err2 == nil {
-		realRel, relErr := filepath.Rel(realRoot, realDir)
-		if relErr != nil || strings.HasPrefix(realRel, "..") || filepath.IsAbs(realRel) {
-			return quark.ErrUnsafePath
-		}
-	}
-	return nil
-}
-
-// DownloadFileShare 复用现有公共下载引擎（Range 206、检查点断点恢复、限速与 PublishUnique）
+// DownloadFileShare 复用现有公共下载引擎（Range 206、检查点断点恢复、限速与 os.Root 边界发布）
 // 执行通用网盘单文件、多文件及多级文件夹下载，并保留原始目录层级。
 func DownloadFileShare(
 	ctx context.Context,
@@ -109,6 +88,11 @@ func DownloadFileShare(
 ) (BatchResult, error) {
 	if fse == nil {
 		return BatchResult{}, extractor.ErrUnsupportedMedia
+	}
+	if strings.TrimSpace(opts.TaskID) == "" {
+		var b [6]byte
+		_, _ = rand.Read(b[:])
+		opts.TaskID = "run-" + hex.EncodeToString(b[:])
 	}
 	files, err := fse.ExpandFileSelections(ctx, rawURL, opts.Passcode, accountID, opts.Selections)
 	if err != nil {
@@ -132,7 +116,10 @@ func DownloadFileShare(
 			continue
 		}
 
-		finalTarget, pathErr := quark.SafeTargetPath(outputDir, file.RelativePath)
+		cleanRel, pathErr := fsutil.ValidateLogicalRelativePath(file.RelativePath)
+		if pathErr == nil {
+			_, pathErr = fsutil.SafeTargetPath(outputDir, cleanRel)
+		}
 		if pathErr != nil {
 			res.Failed++
 			if firstErr == nil {
@@ -144,8 +131,8 @@ func DownloadFileShare(
 			continue
 		}
 
-		publishedPath, actualSize, dlErr := downloadOneSharedFile(
-			ctx, fse, rawURL, accountID, outputDir, finalTarget, file, opts, workDir, cb.OnProgress,
+		publishedPath, actualSize, cleanupErr, cleanupTempFID, dlErr := downloadOneSharedFile(
+			ctx, fse, rawURL, accountID, outputDir, cleanRel, file, opts, workDir, cb.OnProgress,
 		)
 		if dlErr != nil {
 			if ctx.Err() != nil {
@@ -171,12 +158,19 @@ func DownloadFileShare(
 
 		res.Succeeded++
 		if cb.OnDone != nil {
-			cb.OnDone(FileShareItemOutput{
+			out := FileShareItemOutput{
 				File:      file,
 				FinalPath: publishedPath,
 				Kind:      ClassifyLocalFileKind(publishedPath),
 				Size:      actualSize,
-			})
+			}
+			if cleanupErr != nil && cleanupTempFID != "" {
+				out.CleanupFailed = true
+				out.CleanupError = cleanupErr.Error()
+				out.CleanupAccountID = accountID
+				out.CleanupTempDirFID = cleanupTempFID
+			}
+			cb.OnDone(out)
 		}
 	}
 	return res, firstErr
@@ -185,15 +179,15 @@ func DownloadFileShare(
 func downloadOneSharedFile(
 	ctx context.Context,
 	fse extractor.FileShareExtractor,
-	rawURL, accountID, outputRoot, finalTarget string,
+	rawURL, accountID, outputRoot, cleanRel string,
 	file extractor.FileItem,
 	opts extractor.FileDownloadOptions,
 	workDir string,
 	onProgress func(extractor.FileItem, int64, int64),
-) (string, int64, error) {
+) (publishedPath string, actualSize int64, cleanupErr error, failedTempDirFID string, err error) {
 	stageDir, err := fileWorkSubdir(workDir, file.ID)
 	if err != nil {
-		return "", 0, fmt.Errorf("%w: %w", downloader.ErrOutputFailed, err)
+		return "", 0, nil, "", fmt.Errorf("%w: %w", downloader.ErrOutputFailed, err)
 	}
 	ephemeralStage := workDir == ""
 	if ephemeralStage {
@@ -203,16 +197,16 @@ func downloadOneSharedFile(
 	var (
 		lastErr        error
 		tempDirToClean string
+		cleanupHandled bool
 	)
 	defer func() {
-		if tempDirToClean != "" {
-			// 仅清理本次临时中转创建的专属子目录；本地文件已安全落盘时，云端清理网络抖动不影响下载结果。
+		if tempDirToClean != "" && !cleanupHandled {
 			_ = fse.CleanupTransfer(context.WithoutCancel(ctx), accountID, tempDirToClean)
 		}
 	}()
 	for attempt := 0; attempt <= maxFileURLRefreshes; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return "", 0, err
+			return "", 0, nil, "", err
 		}
 		if attempt > 0 {
 			// 刷新时清空内存旧 token，强制重新核验分享中该文件的最新身份与大小。
@@ -220,13 +214,13 @@ func downloadOneSharedFile(
 		}
 		plan, client, err := fse.ResolveFileDownload(ctx, rawURL, accountID, file, opts)
 		if err != nil {
-			return "", 0, err
+			return "", 0, nil, "", err
 		}
 		if plan.TempTransferDirFID != "" {
 			tempDirToClean = plan.TempTransferDirFID
 		}
 		if file.Size > 0 && plan.Size > 0 && plan.Size != file.Size {
-			return "", 0, fmt.Errorf("%w：刷新后文件大小与原选择不一致，拒绝拼接", extractor.ErrResourceExpired)
+			return "", 0, nil, "", fmt.Errorf("%w：刷新后文件大小与原选择不一致，拒绝拼接", extractor.ErrResourceExpired)
 		}
 		expectedSize := plan.Size
 		if expectedSize <= 0 {
@@ -258,29 +252,33 @@ func downloadOneSharedFile(
 			if isExpiredDownloadStatus(dlErr) && attempt < maxFileURLRefreshes {
 				continue
 			}
-			return "", 0, dlErr
+			return "", 0, nil, "", dlErr
 		}
 
 		info, statErr := os.Stat(stagedPath)
 		if statErr != nil || !info.Mode().IsRegular() {
-			return "", 0, fmt.Errorf("%w：暂存文件不可读", downloader.ErrOutputFailed)
+			return "", 0, nil, "", fmt.Errorf("%w：暂存文件不可读", downloader.ErrOutputFailed)
 		}
 		if expectedSize > 0 && info.Size() != expectedSize {
 			_ = os.Remove(stagedPath)
-			return "", 0, fmt.Errorf("%w：实收大小 %d 与声明大小 %d 不一致", downloader.ErrIncompleteDownload, info.Size(), expectedSize)
+			return "", 0, nil, "", fmt.Errorf("%w：实收大小 %d 与声明大小 %d 不一致", downloader.ErrIncompleteDownload, info.Size(), expectedSize)
 		}
 
-		if err := ensureSafeParentDir(outputRoot, finalTarget); err != nil {
-			return "", 0, fmt.Errorf("%w: %w", downloader.ErrOutputFailed, err)
-		}
-		published, pubErr := fsutil.PublishUnique(ctx, stagedPath, finalTarget)
+		published, pubErr := fsutil.PublishUniqueInRoot(ctx, outputRoot, cleanRel, stagedPath)
 		if pubErr != nil {
-			return "", 0, fmt.Errorf("%w: %w", downloader.ErrOutputFailed, pubErr)
+			return "", 0, nil, "", fmt.Errorf("%w: %w", downloader.ErrOutputFailed, pubErr)
 		}
 		if !ephemeralStage {
 			_ = os.RemoveAll(stageDir)
 		}
-		return published, info.Size(), nil
+		// 本地文件已安全落盘后再执行云端临时副本清理；即使云端清理失败，本地下载仍保持成功并返回明确告警与重试目标。
+		if tempDirToClean != "" {
+			cleanupHandled = true
+			if cErr := fse.CleanupTransfer(context.WithoutCancel(ctx), accountID, tempDirToClean); cErr != nil {
+				return published, info.Size(), cErr, tempDirToClean, nil
+			}
+		}
+		return published, info.Size(), nil, "", nil
 	}
-	return "", 0, lastErr
+	return "", 0, nil, "", lastErr
 }

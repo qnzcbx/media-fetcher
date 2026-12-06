@@ -89,6 +89,7 @@ type DownloadOptions struct {
 	MaxBytes     int64         // 整文件下载的大小上限（可选，<=0 时不限制）
 	MaxRetries   int           // 分块模式下单块瞬时错误最大重试次数（<=0 默认 3）
 	RetryDelay   time.Duration // 分块重试基础退避时长（<=0 默认 500ms）
+	IdleTimeout  time.Duration // 响应头等待与单次读无数据停滞超时（<=0 默认 30s）
 	OnProgress   ProgressCallback
 	onCheckpoint func(time.Duration) // 本地基准记录检查点同步与写入时间。
 }
@@ -203,6 +204,9 @@ func (d *Downloader) Download(ctx context.Context, client *http.Client, mediaURL
 		}
 	}
 
+	if opts.IdleTimeout > 0 {
+		ctx = WithIdleTimeout(ctx, opts.IdleTimeout)
+	}
 	if err := validateDownloadURL(mediaURL); err != nil {
 		return "", err
 	}

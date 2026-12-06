@@ -47,6 +47,7 @@ type DownloadRecord struct {
 	ResourceID      int               `json:"resourceId"`
 	Codec           string            `json:"codec"`
 	FileSize        int64             `json:"fileSize,omitempty"`
+	CleanupWarning  string            `json:"cleanupWarning,omitempty"`
 }
 
 var taskIDPattern = regexp.MustCompile("^[a-f0-9]{32}$")
@@ -202,8 +203,21 @@ func (s *DesktopService) saveRecord(ctx context.Context, record DownloadRecord, 
 
 func (s *DesktopService) DownloadHistory() ([]DownloadRecord, error) {
 	s.historyMu.Lock()
-	defer s.historyMu.Unlock()
-	return readHistory(s.historyDir)
+	records, err := readHistory(s.historyDir)
+	s.historyMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	s.tempCleanupMu.Lock()
+	if len(s.pendingTempCleanups) > 0 {
+		for i := range records {
+			if _, ok := s.pendingTempCleanups[records[i].ID]; ok {
+				records[i].CleanupWarning = "文件已下载，网盘临时副本清理失败。"
+			}
+		}
+	}
+	s.tempCleanupMu.Unlock()
+	return records, nil
 }
 
 func (s *DesktopService) RemoveDownloadRecord(id string) error {

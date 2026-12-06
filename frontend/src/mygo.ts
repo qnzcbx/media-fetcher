@@ -4,6 +4,54 @@ import { bind, event } from "mygo-runtime";
 
 // ---- Types ----
 
+/** ArchiveExtractParams 配置前端发起的本地压缩包解压请求（Password 仅驻留内存，绝不落盘）。 */
+export interface ArchiveExtractParams {
+  archivePath?: string;
+  recordId?: string;
+  /** sibling | custom | current */
+  mode?: string;
+  destinationDir?: string;
+  selectedPaths?: string[];
+  password?: string;
+}
+
+export interface ArchiveInfo {
+  path: string;
+  requestedPath?: string;
+  name: string;
+  format: Format;
+  fileSize: number;
+  entryCount: number;
+  totalUncompressedSize: number;
+  encrypted: boolean;
+  needsPasswordToList: boolean;
+  isMultiVolume: boolean;
+  volumeCount: number;
+  volumes?: string[];
+  missingVolumes?: string[];
+  solid: boolean;
+}
+
+/** ArchiveProgress 描述本地压缩包异步解压的实时进度与终态结果（通过 archive-progress 事件推送）。 */
+export interface ArchiveProgress {
+  jobId: string;
+  archivePath: string;
+  archiveName: string;
+  /** queued | running | done | password_required | password_invalid | cancelled | error */
+  stage: string;
+  currentEntry?: string;
+  completedEntries: number;
+  totalEntries: number;
+  extractedBytes: number;
+  totalBytes: number;
+  speedBytesPerSec?: number;
+  indeterminate?: boolean;
+  outputDir?: string;
+  extractedCount?: number;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
 export interface ArticleArchiveOptions {
   format: string;
 }
@@ -217,6 +265,7 @@ export interface DownloadRecord {
   resourceId: number;
   codec: string;
   fileSize?: number;
+  cleanupWarning?: string;
 }
 
 export interface DownloadSettings {
@@ -240,6 +289,23 @@ export interface DownloadTask {
   progress: ProgressInfo;
 }
 
+export interface Entry {
+  id: string;
+  name: string;
+  path: string;
+  rawPath?: string;
+  parentPath: string;
+  kind: EntryKind;
+  size: number;
+  compressedSize: number;
+  modifiedAt?: number;
+  encrypted?: boolean;
+  extractable: boolean;
+  unsafeReason?: string;
+}
+
+export type EntryKind = string;
+
 export interface Episode {
   id: string;
   title: string;
@@ -260,6 +326,7 @@ export interface FileDownloadOptions {
   confirmTransfer?: boolean;
   cleanupTempTransfer?: boolean;
   transferDirName?: string;
+  autoExtract?: boolean;
 }
 
 export interface FileItem {
@@ -303,6 +370,8 @@ export interface FileShareWork {
   nextPage?: number;
 }
 
+export type Format = string;
+
 export interface ImageItem {
   index: number;
   url: string;
@@ -333,6 +402,15 @@ export interface LifecycleState {
   downloadNotifications: boolean;
   notificationsSupported: boolean;
   hasActiveDownload: boolean;
+}
+
+export interface ListPage {
+  dirPath: string;
+  items: Entry[];
+  total: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
 }
 
 export interface LocalBook {
@@ -559,6 +637,8 @@ export interface Window {}
 // ---- Services ----
 
 export const DesktopService = {
+  /** CancelArchiveExtract 取消正在执行或排队中的本地压缩包解压任务。 */
+  cancelArchiveExtract: bind<[string], void>("DesktopService.CancelArchiveExtract", (jobID: string) => [jobID]),
   /** CancelBookSourceDiscovery 取消当前进行中的备选来源查询。 */
   cancelBookSourceDiscovery: bind<[], void>("DesktopService.CancelBookSourceDiscovery", () => []),
   cancelDownload: bind<[string], void>("DesktopService.CancelDownload", (taskID: string) => [taskID]),
@@ -609,6 +689,12 @@ export const DesktopService = {
   importBookSource: bind<[], SourceInfo>("DesktopService.ImportBookSource", () => []),
   /** InitTray 在 mygo.App.WhenReady 内创建原生系统托盘；创建失败时优雅降级并禁止隐藏主窗口。 */
   initTray: bind<[], void>("DesktopService.InitTray", () => []),
+  /** InspectArchive 识别任意本地压缩包的格式、分卷完整性、加密状态与条目总数（无需提前解压）。 */
+  inspectArchive: bind<[string, string], ArchiveInfo>("DesktopService.InspectArchive", (archivePath: string, password: string) => [archivePath, password]),
+  /** InspectDownloadArchive 根据历史下载记录 ID 识别本地压缩包。 */
+  inspectDownloadArchive: bind<[string, string], ArchiveInfo>("DesktopService.InspectDownloadArchive", (recordID: string, password: string) => [recordID, password]),
+  /** ListArchiveDirectory 分页列出压缩包指定逻辑目录的直接子条目。 */
+  listArchiveDirectory: bind<[string, string, string, number, number], ListPage>("DesktopService.ListArchiveDirectory", (archivePath: string, password: string, dirPath: string, page: number, pageSize: number) => [archivePath, password, dirPath, page, pageSize]),
   /** ListBookSources 返回已配置的本地书源摘要列表（包含启用/停用状态与搜索能力）。 */
   listBookSources: bind<[], SourceInfo[]>("DesktopService.ListBookSources", () => []),
   /** ListShareDirectory 按目录 ID 与页码懒加载网盘分享子目录。 */
@@ -617,6 +703,8 @@ export const DesktopService = {
   logoutAccount: bind<[string, string], void>("DesktopService.LogoutAccount", (siteID: string, accountID: string) => [siteID, accountID]),
   /** MatchBookSource 只匹配本地配置，手动输入时不发出网络请求。 */
   matchBookSource: bind<[string], boolean>("DesktopService.MatchBookSource", (raw: string) => [raw]),
+  /** OpenArchiveOutputDir 在系统文件管理器中打开解压后的目标目录。 */
+  openArchiveOutputDir: bind<[string], void>("DesktopService.OpenArchiveOutputDir", (dirPath: string) => [dirPath]),
   /** OpenBookSourceDirectory 在系统文件管理器中打开本地书源目录。 */
   openBookSourceDirectory: bind<[], void>("DesktopService.OpenBookSourceDirectory", () => []),
   openDownloadDirectory: bind<[string], void>("DesktopService.OpenDownloadDirectory", (path: string) => [path]),
@@ -645,8 +733,16 @@ export const DesktopService = {
   /** RequestQuit 由托盘「退出」或前端「退出应用」触发；有活跃下载时先弹出确认，否则安全退出。 */
   requestQuit: bind<[], void>("DesktopService.RequestQuit", () => []),
   resumeDownload: bind<[string], void>("DesktopService.ResumeDownload", (taskID: string) => [taskID]),
+  /** ResumeDownloadWithPasscode 为重启后或提取码失效的网盘分享任务在内存中重新注入提取码并恢复/重试（绝不持久化明文提取码）。 */
+  resumeDownloadWithPasscode: bind<[string, string], void>("DesktopService.ResumeDownloadWithPasscode", (taskID: string, passcode: string) => [taskID, passcode]),
   retryDownload: bind<[string], void>("DesktopService.RetryDownload", (taskID: string) => [taskID]),
+  /** RetryTempTransferCleanup 针对网盘临时副本清理失败的记录发起定向重试清理（仅限该记录绑定的专属临时目录与原账号）。 */
+  retryTempTransferCleanup: bind<[string], void>("DesktopService.RetryTempTransferCleanup", (recordID: string) => [recordID]),
+  /** SelectArchiveExtractDir 打开系统文件夹选择框，供用户指定压缩包解压目标目录。 */
+  selectArchiveExtractDir: bind<[string], string>("DesktopService.SelectArchiveExtractDir", (current: string) => [current]),
   selectDownloadDirectory: bind<[string], string>("DesktopService.SelectDownloadDirectory", (current: string) => [current]),
+  /** SelectLocalArchive 打开系统文件选择框，让用户直接选择任意本地压缩包或分卷文件进行浏览与解压。 */
+  selectLocalArchive: bind<[], string>("DesktopService.SelectLocalArchive", () => []),
   /** SetBookSourceEnabled 启用或停用内置或自定义书源，停用后不参与链接匹配、搜索或下载。 */
   setBookSourceEnabled: bind<[string, boolean], void>("DesktopService.SetBookSourceEnabled", (sourceID: string, enabled: boolean) => [sourceID, enabled]),
   setDownloadSettings: bind<[DownloadSettings], void>("DesktopService.SetDownloadSettings", (v: DownloadSettings) => [v]),
@@ -655,6 +751,8 @@ export const DesktopService = {
   setWindow: bind<[Window | null], void>("DesktopService.SetWindow", (w: Window | null) => [w]),
   /** ShowMainWindow 恢复隐藏或最小化的主窗口并置前聚焦，保持现有页面与任务状态不变。 */
   showMainWindow: bind<[], void>("DesktopService.ShowMainWindow", () => []),
+  /** StartArchiveExtract 异步启动本地压缩包解压任务，受本地并发槽位限制，并通过 archive-progress 事件汇报真实进度与结果。 */
+  startArchiveExtract: bind<[ArchiveExtractParams], string>("DesktopService.StartArchiveExtract", (params: ArchiveExtractParams) => [params]),
   startDownload: bind<[DownloadParams], void>("DesktopService.StartDownload", (params: DownloadParams) => [params]),
   /**
    * SwitchBookSource 在原始平台与已显式绑定或发现的备选书源之间互斥切换；
@@ -672,6 +770,8 @@ export const DesktopService = {
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
+  /** ArchiveProgressEvent 向前端广播本地压缩包解压进度与终态。 */
+  archiveProgress: event<ArchiveProgress>("archive-progress"),
   /** ClipboardSignalEvent 仅传递轻量焦点与变化信号，不传递剪贴板内容。 */
   clipboardSignal: event<ClipboardSignal>("clipboard-signal"),
   progress: event<ProgressInfo>("progress"),

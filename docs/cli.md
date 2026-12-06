@@ -72,6 +72,12 @@ go run ./cmd/media-fetcher-cli extract -passcode mJJ8 "https://pan.quark.cn/s/8d
 go run ./cmd/media-fetcher-cli extract -passcode mJJ8 -dir DIR_FID -page 1 "https://pan.quark.cn/s/8d080634f207"
 go run ./cmd/media-fetcher-cli download -passcode mJJ8 -files 1,2 -output ".\downloads" -resume "https://pan.quark.cn/s/8d080634f207"
 go run ./cmd/media-fetcher-cli download -passcode mJJ8 -files 1 -confirm-transfer -output ".\downloads" "https://pan.quark.cn/s/8d080634f207"
+
+# 本地压缩包：浏览目录或安全解压 ZIP / RAR / 7Z / TAR / TAR.GZ / GZIP 及分卷压缩包（不覆盖已有文件、保留原包）
+go run ./cmd/media-fetcher-cli archive list ".\downloads\pack.7z.001"
+go run ./cmd/media-fetcher-cli archive list -password "SECRET" -dir "docs" ".\downloads\locked.rar"
+go run ./cmd/media-fetcher-cli archive extract ".\downloads\pack.zip"
+go run ./cmd/media-fetcher-cli archive extract -output ".\out" -entries "docs/readme.txt,images" -password "SECRET" ".\downloads\locked.7z"
 ```
 
 ## 参数参考
@@ -92,6 +98,7 @@ go run ./cmd/media-fetcher-cli download -passcode mJJ8 -files 1 -confirm-transfe
 | `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号；X、Threads、Bluesky 的正文/图文/长文帖，以及番茄小说、晋江文学城、起点中文网与 QQ 阅读也使用 `-format` |
 | `-chapters` | 选择番茄小说、晋江文学城、起点中文网、QQ 阅读或本地书源的章节序号或区间（从 1 开始，如 `1,4-7`） |
 | `-export-partial` | 文学归档部分章节失败时，显式将已成功获取的章节导出为「（选集）」（默认关闭，不自动输出残缺成品） |
+| `archive list` / `archive extract` | 浏览或解压本地压缩包；支持 `-password`（仅本次内存使用）、`-dir`、`-page`、`-size`、`-output`、`-into-current`、`-entries` |
 
 [本地开发与运行组件](development.md)
 

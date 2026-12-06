@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"media-fetcher/core/archive"
 	"media-fetcher/core/auth"
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
@@ -53,6 +54,26 @@ func classifyMediaError(err error) mediaError {
 	switch {
 	case errors.Is(err, context.Canceled):
 		problem.code, problem.message = "cancelled", "操作已取消。"
+	case errors.Is(err, archive.ErrPasswordRequired):
+		problem.code, problem.message = "archive_password_required", "该压缩包已加密，请输入解压密码。"
+	case errors.Is(err, archive.ErrPasswordInvalid):
+		problem.code, problem.message = "archive_password_invalid", "解压密码不正确，请核对后重试。"
+	case errors.Is(err, archive.ErrMissingVolume):
+		problem.code, problem.message = "archive_missing_volume", sanitizeErrorDetail(err.Error())
+	case errors.Is(err, archive.ErrCorruptArchive):
+		problem.code, problem.message = "archive_corrupt", "压缩包文件损坏或不完整，无法打开或解压。"
+	case errors.Is(err, archive.ErrUnsupportedFormat):
+		problem.code, problem.message = "archive_unsupported_format", sanitizeErrorDetail(err.Error())
+	case errors.Is(err, archive.ErrUnsupportedCrypto):
+		problem.code, problem.message = "archive_unsupported_crypto", "压缩包使用了当前暂不支持的加密或压缩算法。"
+	case errors.Is(err, archive.ErrUnsafeArchivePath):
+		problem.code, problem.message = "archive_unsafe_path", "压缩包包含不安全路径或链接条目，已拒绝解压。"
+	case errors.Is(err, archive.ErrDiskSpaceInsufficient):
+		problem.code, problem.message = "archive_disk_full", "目标磁盘剩余空间不足，请清理空间或更换解压目录。"
+	case errors.Is(err, archive.ErrResourceLimitExceeded):
+		problem.code, problem.message = "archive_limit_exceeded", "压缩包条目数或解压体积超出安全上限。"
+	case errors.Is(err, archive.ErrEmptySelection):
+		problem.code, problem.message = "archive_empty_selection", "未选择任何可解压的文件。"
 	case errors.Is(err, extractor.ErrPasscodeRequired):
 		problem.code, problem.message = "passcode_required", "该分享需要提取码，请输入提取码后重试。"
 	case errors.Is(err, extractor.ErrPasscodeInvalid):

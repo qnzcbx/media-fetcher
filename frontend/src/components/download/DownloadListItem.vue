@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, computed } from "vue";
 import { formatFileSize, formatDuration, resolveSourceBrand } from "../../utils/fileMetadata";
+import { isArchiveCard, archiveCardFormatText } from "../../utils/archive";
 import {
   formatDownloadErrorSummary,
   pauseReasonLabel,
@@ -56,18 +57,20 @@ const pick = (action: string) => {
   emit("action", props.card, action);
 };
 
+const isArchive = computed(() => isArchiveCard(props.card));
+
 const handleItemClick = () => {
   if (props.isSelectionMode) {
     // 活动任务不参与移除选择。
     if (selectable.value) emit("toggleSelect");
   } else if (props.card.status === "done") {
-    pick(props.card.kind === "file" ? "file" : "view");
+    pick(props.card.kind === "file" ? (isArchive.value ? "archive-view" : "file") : "view");
   }
 };
 
 const fileTypeIcon = computed(() => {
+  if (isArchive.value) return FileArchive;
   const ext = (props.card.format || props.card.finalPath?.split(".").pop() || "").toLowerCase();
-  if (["zip", "rar", "7z", "tar", "gz", "bz2", "xz"].includes(ext)) return FileArchive;
   if (["pdf", "doc", "docx", "txt", "md", "epub"].includes(ext)) return FileText;
   return File;
 });
@@ -108,9 +111,11 @@ const metadata = computed(() => {
   const formatBadge =
     props.card.format === "epub"
       ? "EPUB"
-      : props.card.kind === "file" && props.card.format
-        ? props.card.format.toUpperCase()
-        : "";
+      : isArchive.value
+        ? archiveCardFormatText(props.card)
+        : props.card.kind === "file" && props.card.format
+          ? props.card.format.toUpperCase()
+          : "";
   return [sourceBrand.value?.name, formatBadge, sizeText, duration].filter(Boolean).join(" · ");
 });
 
@@ -214,7 +219,9 @@ const pausedOrPendingMetaText = computed(() => {
               ? joinBrandMeta("文件不存在")
               : card.fileState === "unavailable"
                 ? joinBrandMeta("文件不可用")
-                : metadata
+                : card.cleanupWarning
+                  ? [metadata, card.cleanupWarning].filter(Boolean).join(" · ")
+                  : metadata
           }}
         </span>
       </div>

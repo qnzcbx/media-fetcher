@@ -20,6 +20,7 @@ import (
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/quark"
 	"media-fetcher/pkg/cookiejar"
+	"media-fetcher/pkg/fsutil"
 	"media-fetcher/pkg/vault"
 )
 
@@ -181,7 +182,7 @@ func TestDownloadFileShareRangeRefreshResumeAndFolderSafety(t *testing.T) {
 		ClassifyLocalFileKind("pack.7z") != "file" || ClassifyLocalFileKind("setup.exe") != "file" {
 		t.Fatal("本地文件类型分类异常")
 	}
-	if !errors.Is(ensureSafeParentDir(outDir, filepath.Join(outDir, "..", "escape.txt")), quark.ErrUnsafePath) {
+	if !errors.Is(fsutil.EnsureSafeParentDir(outDir, filepath.Join(outDir, "..", "escape.txt")), fsutil.ErrUnsafePath) {
 		t.Fatal("必须拒绝越界目标目录")
 	}
 }
@@ -212,4 +213,185 @@ func serveRangeBytes(w http.ResponseWriter, r *http.Request, data []byte, etag s
 	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	_, _ = w.Write(data)
+}
+
+func TestDownloadFileShareCrossSignedURLContentChangeAndCleanupFailure(t *testing.T) {
+	// 构造两个完全等长（5 MiB）但内容与 ETag 不同的版本，验证跨签名地址刷新与内容变化绝不发生静默拼接。
+	size := 5 << 20
+	payloadV1 := bytes.Repeat([]byte("VERSION-1-CONTENT-ABCDEF01234567"), size/32)
+	payloadV2 := bytes.Repeat([]byte("VERSION-2-MUTATED-9876543210FEDC"), size/32)
+	sumV2 := sha256.Sum256(payloadV2)
+
+	var (
+		genCounter      atomic.Int32
+		gen1ChunkServed atomic.Bool
+		cleanupFailMode atomic.Bool
+		deleteReqCount  atomic.Int32
+	)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/1/clouddrive/share/sharepage/token":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": 200, "code": 0,
+				"data": map[string]any{"title": "跨地址测试", "stoken": "st-x"},
+			})
+		case "/1/clouddrive/share/sharepage/detail":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": 200, "code": 0,
+				"metadata": map[string]any{"_total": 1},
+				"data": map[string]any{"list": []map[string]any{
+					{"fid": "f-big", "file_name": "mutating.bin", "size": size, "dir": false, "share_fid_token": "t-big"},
+				}},
+			})
+		case "/1/clouddrive/member":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": 200, "code": 0,
+				"data": map[string]any{"use_capacity": 0, "total_capacity": 10 << 30},
+			})
+		case "/1/clouddrive/file/sort":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": 200, "code": 0,
+				"data": map[string]any{"list": []map[string]any{
+					{"fid": "temp-root", "file_name": "MFetch 临时转存", "dir": true},
+				}},
+			})
+		case "/1/clouddrive/file":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": 200, "code": 0,
+				"data": map[string]any{"fid": "tr-sub-cleanup-fail"},
+			})
+		case "/1/clouddrive/share/sharepage/save":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": 200, "code": 0,
+				"data": map[string]any{"task_id": "sv-1"},
+			})
+		case "/1/clouddrive/task":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": 200, "code": 0,
+				"data": map[string]any{"status": 2, "finished_at": 1, "save_as": map[string]any{"save_as_top_fids": []string{"saved-big"}}},
+			})
+		case "/1/clouddrive/file/delete":
+			deleteReqCount.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			if cleanupFailMode.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": 500, "code": 50000, "message": "cloud delete error"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": 200, "code": 0, "data": map[string]any{}})
+		case "/1/clouddrive/file/download":
+			w.Header().Set("Content-Type", "application/json")
+			var body struct {
+				FIDs []string `json:"fids"`
+				Pwd  string   `json:"pwd_id"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if cleanupFailMode.Load() && body.Pwd != "" {
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": 403, "code": 23018, "message": "need transfer"})
+				return
+			}
+			gen := genCounter.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": 200, "code": 0,
+				"data": []map[string]any{{"fid": body.FIDs[0], "size": size, "download_url": fmt.Sprintf("%s/cdn/big?gen=%d", srv.URL, gen)}},
+			})
+		case "/cdn/big":
+			gen := r.URL.Query().Get("gen")
+			if gen == "1" {
+				// 首个签名地址：先成功下发首个分块，随后在第二块返回 HTTP 403 模拟签名过期。
+				rng := r.Header.Get("Range")
+				if strings.HasPrefix(rng, "bytes=0-") {
+					gen1ChunkServed.Store(true)
+					serveRangeBytes(w, r, payloadV1, `"etag-v1"`, nil)
+					return
+				}
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			// 第二个签名地址：同大小但内容与强 ETag 已更新为 V2，必须安全重下而不得把 V1 首块拼进 V2。
+			serveRangeBytes(w, r, payloadV2, `"etag-v2"`, nil)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	cred, err := auth.NewCredentialService(t.TempDir(), vault.NewMockVault("cross-url"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar := cookiejar.New(quark.SiteID, "u1")
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	jar.SetCookies(req.URL, []*http.Cookie{{Name: "__puus", Value: "ok", Path: "/"}})
+	if err := cred.RegisterOrUpdateAccount(&auth.Account{SiteID: quark.SiteID, AccountID: "u1", Name: "Tester", Status: auth.StatusActive}, jar); err != nil {
+		t.Fatal(err)
+	}
+	ext := quark.New(cred)
+	ext.SetTestEndpoints(srv.URL, srv.URL)
+
+	outDir := t.TempDir()
+	workDir := t.TempDir()
+	var outputs []FileShareItemOutput
+	res, err := DownloadFileShare(
+		context.Background(), ext, "https://pan.quark.cn/s/crossurl1234", "u1", outDir,
+		extractor.FileDownloadOptions{
+			TaskID: "cross-url-1",
+			Selections: []extractor.FileSelection{
+				{ID: "f-big", ParentID: "0", Kind: extractor.FileKindFile},
+			},
+		},
+		workDir, nil,
+		FileShareCallbacks{
+			OnDone: func(out FileShareItemOutput) { outputs = append(outputs, out) },
+		},
+	)
+	if err != nil || res.Succeeded != 1 || len(outputs) != 1 {
+		t.Fatalf("跨签名地址刷新后应安全重下并成功: res=%+v err=%v", res, err)
+	}
+	if !gen1ChunkServed.Load() {
+		t.Fatal("未先完成首个分块就跳过了第一代地址")
+	}
+	gotBytes, err := os.ReadFile(outputs[0].FinalPath)
+	if err != nil || sha256.Sum256(gotBytes) != sumV2 {
+		t.Fatal("检测到跨签名地址旧分块与同大小新内容错误拼接！")
+	}
+
+	// 验证本地下载成功但云端临时副本清理失败时：本地保持成功，且回调携带 CleanupFailed 与重试目标。
+	cleanupFailMode.Store(true)
+	outputs = nil
+	res2, err2 := DownloadFileShare(
+		context.Background(), ext, "https://pan.quark.cn/s/crossurl1234", "u1", t.TempDir(),
+		extractor.FileDownloadOptions{
+			TaskID:              "cleanup-fail-1",
+			ConfirmTransfer:     true,
+			CleanupTempTransfer: true,
+			Selections: []extractor.FileSelection{
+				{ID: "f-big", ParentID: "0", Kind: extractor.FileKindFile},
+			},
+		},
+		t.TempDir(), nil,
+		FileShareCallbacks{
+			OnDone: func(out FileShareItemOutput) { outputs = append(outputs, out) },
+		},
+	)
+	if err2 != nil || res2.Succeeded != 1 || len(outputs) != 1 {
+		t.Fatalf("云端临时副本清理失败不应推翻本地下载成功状态: res=%+v err=%v", res2, err2)
+	}
+	if !outputs[0].CleanupFailed || outputs[0].CleanupTempDirFID != "tr-sub-cleanup-fail" {
+		t.Fatalf("应明确回报云端清理失败及待重试临时目录: %+v", outputs[0])
+	}
+	// 接口恢复后，调用方可使用回报的目标重试清理成功
+	cleanupFailMode.Store(false)
+	if err := ext.CleanupTransfer(context.Background(), outputs[0].CleanupAccountID, outputs[0].CleanupTempDirFID); err != nil {
+		t.Fatalf("重试清理失败的临时目录应成功: %v", err)
+	}
 }

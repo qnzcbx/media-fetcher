@@ -66,6 +66,7 @@ const rootId = computed(() => share.value.rootId || "0");
 const passcodeInput = ref(props.passcode || "");
 const lastRejectedPasscode = ref("");
 const useTempTransfer = ref(true);
+const autoExtract = ref(false);
 
 const breadcrumbs = ref<BreadcrumbNode[]>([{ id: rootId.value, name: "根目录" }]);
 const dirCache = ref<Map<string, DirCacheEntry>>(new Map());
@@ -104,6 +105,7 @@ watch(
       selectedMap.value = new Map();
       dirError.value = "";
       useTempTransfer.value = true;
+      autoExtract.value = false;
     }
     const nextCache = new Map<string, DirCacheEntry>();
     nextCache.set(rootId.value, {
@@ -314,6 +316,7 @@ const handleDownload = () => {
     confirmTransfer: useTempTransfer.value,
     cleanupTempTransfer: useTempTransfer.value,
     transferDirName: useTempTransfer.value ? "MFetch 临时转存" : "MFetch 转存",
+    autoExtract: autoExtract.value,
   });
 };
 </script>
@@ -487,6 +490,14 @@ const handleDownload = () => {
           <span class="transfer-opt-body">
             <span class="transfer-opt-title">直链不可用时自动临时中转并清理</span>
             <span class="transfer-opt-desc">优先免转存直下；若夸克拦截直链，则借用网盘「MFetch 临时转存」中转并在结束后清理本次副本。</span>
+          </span>
+        </label>
+
+        <label class="transfer-opt transfer-opt--compact">
+          <input v-model="autoExtract" type="checkbox" :disabled="busy" />
+          <span class="transfer-opt-body">
+            <span class="transfer-opt-title">下载完成后自动解压（保留原压缩包）</span>
+            <span class="transfer-opt-desc">默认关闭；仅在压缩包及所需分卷完整下载后自动解压到同名文件夹，解压失败不影响下载结果。</span>
           </span>
         </label>
 

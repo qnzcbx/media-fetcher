@@ -643,6 +643,11 @@ export function createDownloads(api = downloadAPI) {
           await dismissUnlistedTasks([card.taskId], new Set([card.id]));
           cards.value = cards.value.filter((item) => item.id !== card.id);
         }
+      } else if (action === "retry-cleanup") {
+        await api.retryTempCleanup?.(card.id);
+        cards.value = cards.value.map((item) =>
+          item.id === card.id ? { ...item, cleanupWarning: "" } : item,
+        );
       } else if (action === "recycle") {
         await recycleMultiple([card.id]);
       } else if (action === "remove") {
@@ -656,6 +661,13 @@ export function createDownloads(api = downloadAPI) {
       const decoded = decodeMediaError(cause);
       managementError.value = decoded.message || "操作失败，请检查下载记录或本地文件";
     }
+  };
+
+  const resumeWithPasscode = async (taskId: string, passcode: string) => {
+    if (!api.resumeWithPasscode) return;
+    await api.resumeWithPasscode(taskId, passcode);
+    cards.value = cards.value.filter((item) => item.taskId !== taskId || item.status === "done");
+    await syncTasks();
   };
 
   return {
@@ -689,6 +701,7 @@ export function createDownloads(api = downloadAPI) {
     doCancel,
     loadHistory,
     act,
+    resumeWithPasscode,
     removeMultiple,
   };
 }
