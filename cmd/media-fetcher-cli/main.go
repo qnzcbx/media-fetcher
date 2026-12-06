@@ -54,6 +54,8 @@ func run(ctx context.Context, args []string, newRegistry func(*auth.CredentialSe
 		err = handleAccounts()
 	case "bili-qr":
 		err = handleBiliQR(ctx, args[1:])
+	case "quark-qr":
+		err = handleQuarkQR(ctx, args[1:])
 	case "runtime":
 		err = handleRuntime(ctx)
 	case "version":
@@ -84,6 +86,7 @@ func printUsage() {
   media-fetcher-cli book inspect|download -source RULE.json <URL>  解析或归档文学书源
   media-fetcher-cli accounts                        查看已保存的站点账号列表（脱敏）
   media-fetcher-cli bili-qr                         申请 Bilibili 扫码登录会话
+  media-fetcher-cli quark-qr                        申请夸克网盘扫码登录会话
   media-fetcher-cli runtime                         检查运行组件（yt-dlp / JS / FFmpeg）状态与来源
   media-fetcher-cli version                         查看版本信息`)
 }
@@ -104,6 +107,9 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	fs := flag.NewFlagSet("extract", flag.ContinueOnError)
 	accountID := fs.String("account", "", "使用的账号ID（留空使用匿名模式）")
 	requireAuth := fs.Bool("require-auth", false, "强制要求登录凭证，凭证不可用时不降级")
+	passcode := fs.String("passcode", "", "网盘分享提取码（仅用于需要提取码的分享）")
+	dirID := fs.String("dir", "", "网盘分享子目录ID（留空浏览根目录）")
+	page := fs.Int("page", 1, "网盘目录分页页码（从 1 开始）")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -128,13 +134,19 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 
+	_, isFileShare := ext.(extractor.FileShareExtractor)
+	displayURL := targetURL
 	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID || mediacore.IsNativeBookSite(ext.SiteID()) {
 		targetURL = mediacore.CleanSource(targetURL)
+		displayURL = targetURL
+	} else if isFileShare {
+		displayURL = mediacore.CleanSource(targetURL)
 	}
-	fmt.Printf("正在使用 [%s] 解析器解析: %s\n", ext.SiteID(), targetURL)
+	fmt.Printf("正在使用 [%s] 解析器解析: %s\n", ext.SiteID(), displayURL)
 	media, err := ext.Extract(ctx, targetURL, extractor.ExtractOptions{
 		AccountID:   *accountID,
 		RequireAuth: *requireAuth,
+		Passcode:    strings.TrimSpace(*passcode),
 	})
 	if err != nil {
 		return fmt.Errorf("解析失败: %w", err)
@@ -160,6 +172,11 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	}
 	if work := media.LofterWork; work != nil {
 		fmt.Printf("正文：%d 字，图片：%d 张\n", work.WordCount, len(media.Images))
+	}
+	if fse, ok := ext.(extractor.FileShareExtractor); ok && media.FileShare != nil {
+		if err := printFileShareExtract(ctx, fse, media, targetURL, strings.TrimSpace(*passcode), *accountID, strings.TrimSpace(*dirID), *page); err != nil {
+			return err
+		}
 	}
 	if art := media.Article; art != nil {
 		fmt.Printf("文章/正文：%s，%d 字，插图：%d 张（完整=%v，推荐格式=%s）\n", art.Kind, art.WordCount, len(art.Images), art.Complete, art.DefaultFormat)
@@ -370,6 +387,11 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	works := fs.String("works", "", "LOFTER 合集作品序号，从 1 开始并用逗号分隔")
 	chapters := fs.String("chapters", "", "小说章节序号或区间，例如 1,4-7")
 	exportPartial := fs.Bool("export-partial", false, "部分章节失败时显式将已获取章节导出为选集（默认不导出）")
+	passcode := fs.String("passcode", "", "网盘分享提取码")
+	dirID := fs.String("dir", "", "网盘分享子目录ID（留空从根目录选择）")
+	filesSpec := fs.String("files", "", "网盘文件或目录选择（从 1 开始的序号或文件ID，逗号分隔）")
+	confirmTransfer := fs.Bool("confirm-transfer", false, "允许在直下不可用时通过个人网盘临时中转下载")
+	cleanupTemp := fs.Bool("cleanup-temp", true, "配合 -confirm-transfer 使用：下载完成后自动清理本次创建的临时云端副本")
 	requireAuth := fs.Bool("require-auth", false, "必须使用登录账号")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -399,10 +421,12 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	}
 
 	nativeBook, isNativeNovel := ext.(extractor.NativeBookExtractor)
+	fileShareExt, isFileShare := ext.(extractor.FileShareExtractor)
+	var resumeWorkDir string
 	if *resume {
 		mergedEPUB := ext.SiteID() == lofter.SiteID && *saveMode == "merge" && (*documentFormat == "" || *documentFormat == "epub")
-		if !mergedEPUB && !isNativeNovel && ext.SiteID() != "bilibili" && ext.SiteID() != "youtube" {
-			return errors.New("CLI 恢复适用于 Bilibili、YouTube 单视频轨道、LOFTER 合并 EPUB 及原生小说归档")
+		if !mergedEPUB && !isNativeNovel && !isFileShare && ext.SiteID() != "bilibili" && ext.SiteID() != "youtube" {
+			return errors.New("CLI 恢复适用于 Bilibili、YouTube 单视频轨道、LOFTER 合并 EPUB、原生小说归档及网盘文件下载")
 		}
 		out, err := filepath.Abs(*outputDir)
 		if err != nil {
@@ -413,6 +437,7 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 			return err
 		}
 		defer func() { cleanup(runErr == nil) }()
+		resumeWorkDir = work
 		ctx = downloader.WithWorkspace(ctx, work)
 	}
 	if ext.SiteID() != lofter.SiteID && (*saveMode != "separate" || *works != "") {
@@ -424,15 +449,20 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	if !isNativeNovel && *chapters != "" {
 		return errors.New("章节参数仅适用于小说平台")
 	}
+	displayURL := targetURL
 	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == threads.SiteID || ext.SiteID() == lofter.SiteID || isNativeNovel {
 		targetURL = mediacore.CleanSource(targetURL)
+		displayURL = targetURL
+	} else if isFileShare {
+		displayURL = mediacore.CleanSource(targetURL)
 	}
-	fmt.Printf("正在解析资源: %s\n", targetURL)
+	fmt.Printf("正在解析资源: %s\n", displayURL)
 	resolve, download, closeBatch := mediacore.OpenBatch(ext, targetURL)
 	defer closeBatch()
 	media, err := resolve(ctx, extractor.ExtractOptions{
 		AccountID:   *accountID,
 		RequireAuth: *requireAuth,
+		Passcode:    strings.TrimSpace(*passcode),
 	})
 	if err != nil {
 		return fmt.Errorf("解析失败: %w", err)
@@ -442,6 +472,26 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	}
 	if err := os.MkdirAll(*outputDir, 0755); err != nil {
 		return fmt.Errorf("创建输出目录失败: %w", err)
+	}
+
+	if media.FileShare != nil && isFileShare {
+		if *audioOnly || *videoOnly || *audioIdx != -1 || *videoIdx != -1 || *audioKey != "" || *videoKey != "" || *mediaIndex != 0 {
+			return errors.New("网盘文件下载不接受音视频轨道参数")
+		}
+		return downloadFileShareCLI(
+			ctx,
+			fileShareExt,
+			media,
+			targetURL,
+			*accountID,
+			strings.TrimSpace(*passcode),
+			strings.TrimSpace(*dirID),
+			*filesSpec,
+			*outputDir,
+			resumeWorkDir,
+			*confirmTransfer,
+			*cleanupTemp,
+		)
 	}
 
 	if media.BookSource != nil && isNativeNovel {

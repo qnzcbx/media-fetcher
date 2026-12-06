@@ -12,4 +12,12 @@ export const pollBiliQRCode = async (key: string) => {
   return await DesktopService.pollBiliQRCode(key);
 };
 
+export const generateQuarkQRCode = async () => {
+  return await DesktopService.generateQuarkQRCode();
+};
+
+export const pollQuarkQRCode = async (key: string) => {
+  return await DesktopService.pollQuarkQRCode(key);
+};
+
 export const logoutAccount = (siteId: string, accountId: string) => DesktopService.logoutAccount(siteId, accountId);

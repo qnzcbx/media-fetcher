@@ -29,6 +29,7 @@ import (
 	"media-fetcher/core/extractor"
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/lofter"
+	"media-fetcher/core/extractor/quark"
 	"media-fetcher/core/extractor/tiktok"
 	mediacore "media-fetcher/core/media"
 	"media-fetcher/pkg/vault"
@@ -38,6 +39,8 @@ type DesktopService struct {
 	accountMu       sync.Mutex
 	accountUses     map[string]int
 	credService     *auth.CredentialService
+	quarkQRMu       sync.Mutex
+	quarkQR         *auth.QuarkQRLoginCoordinator
 	registry        *extractor.Registry
 	bookSourcesMu   sync.RWMutex
 	bookSources     *mediacore.BookSources
@@ -163,6 +166,7 @@ type MediaInfoResponse struct {
 	Article          *extractor.ArticleWork      `json:"article,omitempty"`
 	LofterWork       *extractor.LofterWork       `json:"lofterWork,omitempty"`
 	LofterCollection *extractor.LofterCollection `json:"lofterCollection,omitempty"`
+	FileShare        *extractor.FileShareWork    `json:"fileShare,omitempty"`
 	Type             extractor.MediaType         `json:"type"`
 	MediaItems       []extractor.MediaItem       `json:"mediaItems"`
 	UnavailableMedia int                         `json:"unavailableMedia"`
@@ -183,70 +187,7 @@ type MediaInfoResponse struct {
 }
 
 func (s *DesktopService) Extract(urlStr string, accountID string) (MediaInfoResponse, error) {
-	generation := s.resetExtractSnapshot()
-	ext, err := s.registry.Find(urlStr)
-	if err != nil {
-		return MediaInfoResponse{}, classifyMediaError(err)
-	}
-
-	finish := s.useAccount(ext.SiteID(), accountID)
-	defer finish()
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
-	defer cancel()
-
-	options := extractor.ExtractOptions{
-		AccountID:   accountID,
-		RequireAuth: false,
-	}
-	var media *extractor.MediaInfo
-	if ext.SiteID() == tiktok.SiteID {
-		if !s.setTikTokPending(generation, cancel) {
-			return MediaInfoResponse{}, classifyMediaError(context.Canceled)
-		}
-		batch := tiktok.NewDownloadBatch(urlStr)
-		media, err = batch.Extract(ctx, options)
-		if err != nil || !s.saveTikTokPreview(generation, batch) {
-			batch.Close()
-			s.clearTikTokPending(generation)
-			if err == nil {
-				err = context.Canceled
-			}
-		}
-	} else {
-		media, err = ext.Extract(ctx, urlStr, options)
-		if err == nil {
-			if media.LofterWork != nil {
-				lofter.ProbeImageSizes(ctx, media.Images, s.credService.GetAnonymousClient(lofter.SiteID))
-			}
-			if media.BookSource != nil {
-				if srcs := s.currentBookSources(); srcs != nil {
-					srcs.AttachAlternatives(media.BookSource)
-				}
-			}
-			s.saveExtractSnapshotForGeneration(generation, urlStr, accountID, media)
-		}
-	}
-	if err != nil {
-		return MediaInfoResponse{}, classifyMediaError(err)
-	}
-
-	return MediaInfoResponse{
-		BookSource: media.BookSource,
-		Article:    media.Article,
-		Type:       media.Type, LofterWork: media.LofterWork, LofterCollection: media.LofterCollection,
-		MediaItems: media.MediaItems, UnavailableMedia: media.UnavailableMedia,
-		Episodes: media.Episodes, SourceURL: media.SourceURL, SeasonTitle: media.SeasonTitle, EpisodeTitle: media.EpisodeTitle,
-		SiteID:        media.SiteID,
-		ID:            media.ID,
-		Title:         media.Title,
-		Author:        media.Author,
-		CoverURL:      media.CoverURL,
-		IsAnonymous:   media.IsAnonymous,
-		UsedAccountID: media.UsedAccountID,
-		VideoStreams:  media.VideoStreams,
-		AudioStreams:  media.AudioStreams,
-		Images:        media.Images,
-	}, nil
+	return s.ExtractWithPasscode(urlStr, accountID, "")
 }
 
 type SafeAccount struct {
@@ -449,6 +390,7 @@ type DownloadParams struct {
 	BookArchive     *mediacore.BookArchiveOptions    `json:"BookArchive,omitempty"`
 	ArticleArchive  *mediacore.ArticleArchiveOptions `json:"ArticleArchive,omitempty"`
 	LofterArchive   *mediacore.LofterArchiveOptions  `json:"LofterArchive,omitempty"`
+	FileDownload    *extractor.FileDownloadOptions   `json:"FileDownload,omitempty"`
 	relatedFiles    []string
 	MediaSelections []mediacore.MediaSelection
 	Mode            string
@@ -559,6 +501,18 @@ func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
 		archive := *params.LofterArchive
 		archive.WorkIDs = slices.Clone(archive.WorkIDs)
 		params.LofterArchive = &archive
+	}
+	if params.FileDownload != nil {
+		opt := *params.FileDownload
+		opt.Passcode = strings.TrimSpace(opt.Passcode)
+		if opt.Passcode == "" {
+			if _, pwd, perr := quark.ParseShareInput(params.URL); perr == nil && pwd != "" {
+				opt.Passcode = pwd
+			}
+		}
+		opt.Selections = slices.Clone(opt.Selections)
+		params.FileDownload = &opt
+		params.URL = mediacore.CleanSource(params.URL)
 	}
 	previews := make(map[string]string)
 	for _, key := range params.PreviewURLs[:min(len(params.PreviewURLs), 32)] {

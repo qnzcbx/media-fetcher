@@ -274,6 +274,12 @@ func (s *DesktopService) persistDownloadQueueLocked(adding bool) error {
 		intent := t.Intent
 		intent.URL = t.Task.SourceURL
 		intent.PreviewURLs, intent.CoverPreview = nil, ""
+		if intent.FileDownload != nil {
+			// 严禁将明文提取码持久化到磁盘队列检查点。
+			fd := *intent.FileDownload
+			fd.Passcode = ""
+			intent.FileDownload = &fd
+		}
 		task := t.Task
 		task.Progress = ProgressInfo{
 			Stage:            task.Stage,
@@ -341,6 +347,8 @@ func (s *DesktopService) enqueueDownload(params DownloadParams, ext extractor.Ex
 	switch kind {
 	case "images":
 		kind = "image"
+	case "file":
+		kind = "file"
 	case "audio":
 	case "archive":
 		kind = "document"
@@ -430,6 +438,8 @@ func (s *DesktopService) runQueuedDownload(ctx context.Context, t *queuedDownloa
 	result := mediacore.BatchResult{Pending: 1}
 	if params.LofterArchive != nil {
 		result.Pending = max(1, len(params.LofterArchive.WorkIDs))
+	} else if params.FileDownload != nil {
+		result.Pending = max(1, len(params.FileDownload.Selections))
 	} else if params.Mode == "images" {
 		result.Pending = len(params.SelectedImage)
 	} else if len(params.MediaSelections) > 0 {
@@ -463,6 +473,8 @@ func (s *DesktopService) runQueuedDownload(ctx context.Context, t *queuedDownloa
 	}
 	if err == nil {
 		switch {
+		case params.FileDownload != nil:
+			err = s.doFileShareDownload(ctx, params, ext)
 		case params.BookArchive != nil:
 			err = s.doBookSourceArchive(ctx, params, ext)
 		case params.ArticleArchive != nil:
@@ -611,7 +623,7 @@ func (s *DesktopService) updateTaskProgress(info ProgressInfo) {
 			info.OverallTotal = t.latest[info.ItemID].OverallTotal
 			t.latest[info.ItemID] = info
 		default:
-			if info.OverallTotal == 0 && info.Stage == "images" {
+			if info.OverallTotal == 0 && (info.Stage == "images" || info.Stage == "file") {
 				info.OverallDownloaded, info.OverallTotal = info.Downloaded, info.Total
 			}
 			t.latest[info.ItemID] = info
@@ -685,6 +697,9 @@ func (s *DesktopService) sampleNetwork(ctx context.Context, t *queuedDownload) {
 }
 
 func expectedTaskItems(p DownloadParams) int {
+	if p.FileDownload != nil {
+		return max(1, len(p.FileDownload.Selections))
+	}
 	if p.LofterArchive != nil && !p.LofterArchive.Merge {
 		return max(1, len(p.LofterArchive.WorkIDs))
 	}
@@ -808,6 +823,16 @@ func (s *DesktopService) RetryDownload(taskID string) error {
 			return errors.New("所选作品已下载完成")
 		}
 		params.LofterArchive = &archive
+	}
+	if old := params.FileDownload; old != nil && len(old.Selections) > 0 {
+		opt := *old
+		opt.Selections = slices.DeleteFunc(slices.Clone(old.Selections), func(sel extractor.FileSelection) bool {
+			return sel.Kind == extractor.FileKindFile && completed[sel.ID]
+		})
+		if len(opt.Selections) == 0 {
+			return errors.New("所选文件已下载完成")
+		}
+		params.FileDownload = &opt
 	}
 	params.TaskID = ""
 	if err := s.StartDownload(params); err != nil {

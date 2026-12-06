@@ -2,10 +2,16 @@
 import BaseModal from "../common/BaseModal.vue";
 import QrcodeVue from "qrcode.vue";
 
-defineProps<{
-  qrUrl: string;
-  qrStatus: string;
-}>();
+withDefaults(
+  defineProps<{
+    title?: string;
+    qrUrl: string;
+    qrStatus: string;
+  }>(),
+  {
+    title: "登录 Bilibili",
+  },
+);
 
 defineEmits<{
   (e: "close"): void;
@@ -13,7 +19,7 @@ defineEmits<{
 </script>
 
 <template>
-  <BaseModal title="登录 Bilibili" @close="$emit('close')">
+  <BaseModal :title="title" @close="$emit('close')">
     <div class="qr-container">
       <qrcode-vue v-if="qrUrl" :value="qrUrl" :size="200" level="M" render-as="svg" />
       <div v-else class="qr-placeholder">加载中...</div>

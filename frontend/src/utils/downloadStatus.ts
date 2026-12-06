@@ -5,6 +5,7 @@ const STAGE_LABELS: Record<string, string> = {
   video: "下载视频",
   audio: "下载音频",
   images: "下载图片",
+  file: "下载文件",
   muxing: "合并中",
   remuxing: "封装中",
   transcoding: "转码中",
@@ -67,6 +68,14 @@ export const errorCodeLabel = (code?: string) => {
       return "来源请求过于频繁，请稍后重试";
     case "credential_expired":
       return "登录状态已失效，请重新登录";
+    case "passcode_required":
+      return "该分享需要提取码，请重新解析并输入提取码";
+    case "passcode_invalid":
+      return "提取码不正确，请检查后重试";
+    case "transfer_required":
+      return "该文件暂不支持直接分享下载，需要先转存到个人网盘后下载";
+    case "cloud_capacity_exceeded":
+      return "个人网盘剩余空间不足，无法转存下载";
     case "resource_expired":
       return "资源链接已失效，请重新解析";
     case "content_protected":

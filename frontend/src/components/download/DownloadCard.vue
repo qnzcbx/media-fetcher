@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { Image, Play, Music, Ellipsis } from "@lucide/vue";
+import { Image, Play, Music, Ellipsis, File, FileArchive, FileText } from "@lucide/vue";
 import type { GalleryCard } from "../../composables/useDownloads";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
@@ -36,6 +36,12 @@ const {
 });
 const { coverSource, imageFailed } = useGalleryThumbnail(() => props.card, rootRef);
 const hasCover = computed(() => !!coverSource.value && !imageFailed.value);
+const fileTypeIcon = computed(() => {
+  const ext = (props.card.format || props.card.finalPath?.split(".").pop() || "").toLowerCase();
+  if (["zip", "rar", "7z", "tar", "gz", "bz2", "xz"].includes(ext)) return FileArchive;
+  if (["pdf", "doc", "docx", "txt", "md", "epub"].includes(ext)) return FileText;
+  return File;
+});
 const coverTooltip = computed(() => {
   const p = props.card.taskProgress ?? props.card.progress;
   if (props.card.status !== "done" && (p?.errorCode || p?.message)) {
@@ -64,7 +70,7 @@ const pick = (action: string) => {
       class="cover"
       :title="coverTooltip"
       :aria-label="card.title || '下载资源'"
-      @click="!selecting && (card.status === 'done' ? pick('view') : toggleMenu())"
+      @click="!selecting && (card.status === 'done' ? pick(card.kind === 'file' ? 'file' : 'view') : toggleMenu())"
     >
       <img v-if="hasCover" :src="coverSource" alt="" @error="imageFailed = true" />
       <span
@@ -78,7 +84,17 @@ const pick = (action: string) => {
           {{ card.format.toUpperCase() }}
         </span>
       </span>
-      <Image v-else-if="card.kind !== 'document' && !hasCover" class="placeholder" aria-hidden="true" />
+      <span
+        v-else-if="(card.kind === 'file' || card.kind === 'audio') && card.status === 'done' && !hasCover"
+        class="file-tile-face"
+        aria-hidden="true"
+      >
+        <Music v-if="card.kind === 'audio'" :size="30" class="file-tile-icon" />
+        <component v-else :is="fileTypeIcon" :size="30" class="file-tile-icon" />
+        <span class="article-title">{{ card.title }}</span>
+        <span v-if="card.format" class="article-format">{{ card.format.toUpperCase() }}</span>
+      </span>
+      <Image v-else-if="card.kind !== 'document' && card.kind !== 'file' && card.kind !== 'audio' && !hasCover" class="placeholder" aria-hidden="true" />
       <span
         v-if="sourceBrand && !selecting"
         class="source-badge"
@@ -91,8 +107,8 @@ const pick = (action: string) => {
         </span>
       </span>
       <Music
-        v-if="card.kind === 'audio' && card.status === 'done'"
-        class="play"
+        v-if="card.kind === 'audio' && card.status === 'done' && hasCover"
+        class="play play--music"
         aria-hidden="true"
       />
       <Play
@@ -259,6 +275,9 @@ img {
   color: #fff;
   fill: #fff;
 }
+.play--music {
+  fill: none;
+}
 .cover :deep(.shade) {
   z-index: 3;
 }
@@ -286,5 +305,26 @@ img {
 }
 .fade-leave-to {
   opacity: 0;
+}
+.file-tile-face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  padding: 28px 12px 14px;
+  box-sizing: border-box;
+  text-align: center;
+  color: var(--text-main);
+}
+.file-tile-face .article-title {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.file-tile-icon {
+  color: var(--text-sub);
+  flex-shrink: 0;
 }
 </style>

@@ -1,6 +1,6 @@
 import type { BrandName } from "../assets/brands";
 
-export type SiteCategoryId = "frequent" | "media" | "books";
+export type SiteCategoryId = "frequent" | "media" | "books" | "cloud";
 
 export interface SupportedSiteItem {
   id: BrandName;
@@ -16,6 +16,7 @@ export const SITE_CATEGORY_TABS: readonly SiteCategoryTab[] = [
   { id: "frequent", label: "常用" },
   { id: "media", label: "媒体" },
   { id: "books", label: "书籍" },
+  { id: "cloud", label: "网盘" },
 ] as const;
 
 export const ALL_HOME_SITES: readonly SupportedSiteItem[] = [
@@ -32,6 +33,7 @@ export const ALL_HOME_SITES: readonly SupportedSiteItem[] = [
   { id: "jjwxc", label: "晋江文学城" },
   { id: "qidian", label: "起点中文网" },
   { id: "qqreader", label: "QQ 阅读" },
+  { id: "quark", label: "夸克网盘" },
 ] as const;
 
 const SITE_BY_ID = new Map<BrandName, SupportedSiteItem>(
@@ -67,6 +69,10 @@ const BOOK_SITE_IDS: readonly BrandName[] = [
   "jjwxc",
   "qidian",
   "qqreader",
+];
+
+const CLOUD_SITE_IDS: readonly BrandName[] = [
+  "quark",
 ];
 
 export interface HistorySiteRecord {
@@ -120,6 +126,8 @@ export function getSitesForCategory(
       return pickSites(MEDIA_SITE_IDS);
     case "books":
       return pickSites(BOOK_SITE_IDS);
+    case "cloud":
+      return pickSites(CLOUD_SITE_IDS);
     default:
       return resolveFrequentSites(records);
   }

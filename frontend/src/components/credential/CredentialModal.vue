@@ -13,11 +13,13 @@ const props = defineProps<{
 }>();
 
 const account = computed(() => props.accounts.find((item) => item.siteId === "bilibili" && item.isActive) ?? props.accounts.find((item) => item.siteId === "bilibili"));
+const quarkAccount = computed(() => props.accounts.find((item) => item.siteId === "quark" && item.isActive) ?? props.accounts.find((item) => item.siteId === "quark"));
 
 defineEmits<{
   (e: "close"): void;
   (e: "logout", account: SafeAccount): void;
   (e: "loginBilibili"): void;
+  (e: "loginQuark"): void;
 }>();
 </script>
 
@@ -43,6 +45,29 @@ defineEmits<{
           @click="$emit('loginBilibili')"
         >
           登录 Bilibili
+        </button>
+      </div>
+    </div>
+
+    <div class="auth-card">
+      <h4 class="auth-heading">
+        <BrandIcon name="quark" :size="18" />
+        <span>夸克网盘</span>
+      </h4>
+      <div
+        v-if="quarkAccount"
+        class="auth-status active"
+      >
+        <span>{{ quarkAccount.name }} ({{ quarkAccount.status === "active" ? "已登录" : "已过期" }})</span>
+        <button class="logout-button" :disabled="busy" title="退出此账号" aria-label="退出夸克网盘账号" @click="$emit('logout', quarkAccount)"><LogOut :size="18" /></button>
+      </div>
+      <div v-else class="auth-action">
+        <button
+          class="btn-primary"
+          style="width: 100%; justify-content: center"
+          @click="$emit('loginQuark')"
+        >
+          扫码登录夸克网盘
         </button>
       </div>
     </div>

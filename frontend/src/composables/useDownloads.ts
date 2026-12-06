@@ -330,6 +330,27 @@ export function createDownloads(api = downloadAPI) {
     onAccepted?: (card: GalleryCard) => void,
   ) => {
     params = { ...params, Title: media.title, MediaID: media.id };
+    if (params.FileDownload) {
+      const selections = params.FileDownload.selections ?? [];
+      if (!selections.length) return false;
+      const hasDirectory = selections.some((sel) => sel.kind === "directory");
+      const seeds: CardSeed[] = hasDirectory
+        ? [{
+            siteId: media.siteId,
+            title: media.fileShare?.title || media.title,
+            kind: "file",
+            resourceId: 1,
+            itemId: "file-batch",
+          }]
+        : selections.map((sel, index) => ({
+            siteId: media.siteId,
+            title: sel.name || media.title,
+            kind: "file",
+            resourceId: index + 1,
+            itemId: sel.id,
+          }));
+      return !!(await start(params, seeds));
+    }
     if (params.BookArchive) {
       const preview = params.CoverPreview || media.bookSource?.coverPreview || previews[media.coverUrl] || "";
       return !!(await start(params, [{
@@ -675,8 +696,8 @@ export function createDownloads(api = downloadAPI) {
 export const progressPercent = (progress?: ProgressInfo) => {
   if (!progress || isProcessingStage(progress.stage) || progress.stage === "publishing")
     return undefined;
-  const total = progress.stage === "images" ? progress.total : progress.overallTotal;
-  const downloaded = progress.stage === "images" ? progress.downloaded : progress.overallDownloaded;
+  const total = progress.stage === "images" || progress.stage === "file" ? (progress.total || progress.overallTotal) : progress.overallTotal;
+  const downloaded = progress.stage === "images" || progress.stage === "file" ? (progress.downloaded || progress.overallDownloaded) : progress.overallDownloaded;
   return total > 0 && downloaded < total
     ? Math.floor(Math.max(0, Math.min(1, downloaded / total)) * 100)
     : undefined;

@@ -8,6 +8,7 @@ import LifecycleModal from "./components/common/LifecycleModal.vue";
 import MediaCollectionGrid from "./components/media/MediaCollectionGrid.vue";
 import ResourcePicker from "./components/media/ResourcePicker.vue";
 import BookSourcePicker from "./components/media/BookSourcePicker.vue";
+import FilePickerModal from "./components/media/FilePickerModal.vue";
 import LofterPicker from "./components/media/LofterPicker.vue";
 import CredentialModal from "./components/credential/CredentialModal.vue";
 import BilibiliQRModal from "./components/credential/BilibiliQRModal.vue";
@@ -34,11 +35,13 @@ const {
   logout,
   showAuthManage,
   showBiliQRModal,
+  qrTitle,
   qrUrl,
   qrStatus,
   ensureInitialized,
   credentialError,
   loginBilibili,
+  loginQuark,
   closeQRModal,
 } = credentials;
 const downloads = useDownloads();
@@ -107,6 +110,8 @@ const workflow = useMediaWorkflow({
 });
 const {
   url,
+  fileSharePasscode,
+  isQuarkLoggedIn,
   mediaInfo,
   isParsing,
   isPreparing,
@@ -138,6 +143,9 @@ const {
   handleLofterCollection,
   handleCollectionDownload,
   handleArticleArchive,
+  handleFileSharePasscode,
+  handleQuarkLogin,
+  handleFileShareDownload,
   handleSwitchBookSource,
   handleDiscoverBookSources,
   handleCancelBookSourceDiscovery,
@@ -241,8 +249,12 @@ const galleryError = computed(
 );
 
 function handleDownloadAction(card: GalleryCard, action: string) {
-  if (action === "view") openViewer(card.id);
-  else void act(card, action);
+  if (action === "view") {
+    if (card.kind === "file") void act(card, "file");
+    else openViewer(card.id);
+  } else {
+    void act(card, action);
+  }
 }
 
 function handleOpenToastDetails(toast: { cardId: string; taskId: string; id: string }) {
@@ -315,7 +327,7 @@ const openCredentials = () => {
       logoutTarget
         ? {
             title: '退出账号',
-            name: logoutTarget.name || 'Bilibili',
+            name: logoutTarget.name || (logoutTarget.siteId === 'quark' ? '夸克网盘' : 'Bilibili'),
             description: '退出后将清除本地登录凭证。',
             confirmLabel: '退出',
           }
@@ -479,6 +491,20 @@ const openCredentials = () => {
       @archive="handleArticleArchive"
     />
 
+    <FilePickerModal
+      v-else-if="pickerMedia?.fileShare"
+      :media="pickerMedia"
+      :passcode="fileSharePasscode"
+      :busy="submitting"
+      :parsing="isParsing"
+      :error="parseError || submitError"
+      :isLoggedIn="isQuarkLoggedIn"
+      @close="closeResourcePicker"
+      @submitPasscode="handleFileSharePasscode"
+      @login="handleQuarkLogin"
+      @download="handleFileShareDownload"
+    />
+
     <BookSourcePicker
       v-else-if="pickerMedia?.bookSource"
       :book="pickerMedia.bookSource"
@@ -547,11 +573,13 @@ const openCredentials = () => {
       @logout="requestLogout"
       @close="showAuthManage = false"
       @loginBilibili="() => loginBilibili()"
+      @loginQuark="() => loginQuark()"
     />
 
     <!-- Auth QR Modal -->
     <BilibiliQRModal
       v-if="showBiliQRModal"
+      :title="qrTitle"
       :qrUrl="qrUrl"
       :qrStatus="qrStatus"
       @close="closeQRModal"

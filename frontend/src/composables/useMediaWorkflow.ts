@@ -1,6 +1,7 @@
 import { computed, ref, type Ref } from "vue";
-import { DesktopService, type ArticleArchiveOptions, type Episode, type BookArchiveOptions, type BookSourceWork, type BookTextSource, type LofterArchiveOptions, type MediaInfoResponse, type MediaSelection } from "../mygo";
+import { DesktopService, type ArticleArchiveOptions, type Episode, type BookArchiveOptions, type BookSourceWork, type BookTextSource, type FileDownloadOptions, type LofterArchiveOptions, type MediaInfoResponse, type MediaSelection } from "../mygo";
 import { audioKey, getUniqueVideoStreams } from "../utils/media";
+import { extractQuarkPasscode } from "../utils/url";
 import { closeActiveActionMenu } from "./useActionMenu";
 import { canUnlock, resolveParseTarget, type useCredentials } from "./useCredentials";
 import type { GalleryCard, useDownloads } from "./useDownloads";
@@ -9,7 +10,7 @@ import { useMediaPreview } from "./useMediaPreview";
 import { useMediaSelection } from "./useMediaSelection";
 
 interface WorkflowOptions {
-  credentials: Pick<ReturnType<typeof useCredentials>, "ensureInitialized" | "isInitialized" | "credentialError" | "getActiveAccountId" | "loginBilibili">;
+  credentials: Pick<ReturnType<typeof useCredentials>, "ensureInitialized" | "isInitialized" | "credentialError" | "getActiveAccountId" | "loginBilibili" | "loginQuark">;
   downloads: Pick<ReturnType<typeof useDownloads>, "submitting" | "doDownload">;
   downloadDirectory: Readonly<Ref<string>>;
   isHome: () => boolean;
@@ -37,7 +38,7 @@ const quickGifSelection = (media: MediaInfoResponse): MediaSelection | undefined
 };
 
 export function useMediaWorkflow(options: WorkflowOptions) {
-  const { ensureInitialized, isInitialized, credentialError, getActiveAccountId, loginBilibili } = options.credentials;
+  const { ensureInitialized, isInitialized, credentialError, getActiveAccountId, loginBilibili, loginQuark } = options.credentials;
   const { submitting, doDownload } = options.downloads;
   const {
     isParsing,
@@ -63,6 +64,7 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     toggleAllImages,
   } = useMediaSelection();
   const url = ref("");
+  const fileSharePasscode = ref("");
   const episodeOptions = ref<Episode[]>([]);
   const parsingSiteId = ref("");
   const isPreparing = ref(false);
@@ -162,13 +164,15 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     let captured: { cardId: string; preview?: string } | undefined;
     try {
       const ready = await ensureInitialized();
-      if (!ready && target.siteId === "bilibili") {
+      if (!ready && (target.siteId === "bilibili" || target.siteId === "quark")) {
         parseError.value = credentialError.value;
         return;
       }
+      const extractedPasscode = target.siteId === "quark" ? extractQuarkPasscode(input) : "";
+      fileSharePasscode.value = extractedPasscode;
       if (target.siteId !== "booksource") target = resolveParseTarget(input, getActiveAccountId);
       if (url.value === input) url.value = target.url;
-      const res = await parse(target.url, target.accountId);
+      const res = await parse(target.url, target.accountId, () => true, false, extractedPasscode);
       if (res) {
         episodeOptions.value = res.episodes?.length && !res.videoStreams?.length ? res.episodes : [];
         applyResult(target.url, res);
@@ -189,6 +193,7 @@ export function useMediaWorkflow(options: WorkflowOptions) {
 
   const closeResourcePicker = () => {
     snapshot = undefined;
+    fileSharePasscode.value = "";
     episodeOptions.value = [];
     switchingSource.value = false;
     sourceSwitchError.value = "";
@@ -421,6 +426,69 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     canUnlock(mediaInfo.value, isInitialized.value, getActiveAccountId("bilibili")),
   );
 
+  const isQuarkLoggedIn = computed(() =>
+    isInitialized.value && Boolean(getActiveAccountId("quark")),
+  );
+
+  const handleFileSharePasscode = async (code: string) => {
+    const original = snapshot;
+    if (!original || !original.media.fileShare || isParsing.value) return;
+    const trimmed = code.trim();
+    if (!trimmed) return;
+    fileSharePasscode.value = trimmed;
+    const accountId = getActiveAccountId(original.media.siteId) || original.media.usedAccountId;
+    const res = await parse(original.url, accountId, () => snapshot === original, false, trimmed);
+    if (res) applyResult(original.url, res);
+  };
+
+  const handleQuarkLogin = () => {
+    const original = snapshot;
+    void loginQuark(async (accountId, isCurrent) => {
+      if (!original || !original.media.fileShare) return;
+      const canApply = () =>
+        isCurrent() && snapshot === original && mediaInfo.value === original.media;
+      if (!canApply() || isParsing.value) return;
+      const res = await parse(original.url, accountId, canApply, false, fileSharePasscode.value);
+      if (res) applyResult(original.url, res);
+    });
+  };
+
+  const handleFileShareDownload = async (fileDownload: FileDownloadOptions) => {
+    if (isParsing.value || !snapshot || mediaInfo.value !== snapshot.media) return;
+    const original = snapshot;
+    const { url, media } = original;
+    if (!media.fileShare) return;
+    const accountId = getActiveAccountId(media.siteId) || media.usedAccountId;
+    const params = {
+      MediaSelections: [],
+      ArticleArchive: undefined,
+      LofterArchive: undefined,
+      BookArchive: undefined,
+      FileDownload: {
+        ...fileDownload,
+        passcode: fileDownload.passcode || fileSharePasscode.value,
+      },
+      Title: media.fileShare.title || media.title,
+      MediaID: media.id,
+      SpeedLimit: 0,
+      URL: url,
+      Mode: "file",
+      AudioFormat: "",
+      PreviewURLs: [],
+      CoverPreview: "",
+      AccountID: accountId,
+      OutputDir: options.downloadDirectory.value,
+      VideoID: -1,
+      VideoCodec: "",
+      VideoKey: "",
+      AudioID: -1,
+      AudioKey: "",
+      SelectedImage: [],
+    };
+    if ((await doDownload(params, media, previewMap.value)) && snapshot === original && mediaInfo.value === media)
+      closeResourcePicker();
+  };
+
   const handleUnlock = () => {
     const original = snapshot;
     if (!original || !showUnlockCard.value || isParsing.value) return;
@@ -439,12 +507,13 @@ export function useMediaWorkflow(options: WorkflowOptions) {
   };
 
   return {
-    url, mediaInfo, isParsing, isPreparing, parsingSiteId, parseError, episodeError,
+    url, fileSharePasscode, isQuarkLoggedIn, mediaInfo, isParsing, isPreparing, parsingSiteId, parseError, episodeError,
     switchingSource, sourceSwitchError, discoveringSources, discoveryNotice,
     episodeOptions, selectedEpisodeURL, previewMap, selectedImages, toggleImage, toggleAllImages,
     selectedVideoID, selectedVideoCodec, selectedVideoGroupKey, selectedVideoKey, selectedAudioID, selectedAudioKey,
     selectVideo, selectAudio, uniqueVideoStreams, showUnlockCard, handleParse, closeResourcePicker,
     handleEpisode, handleStartDownload, handleLofterCollection, handleCollectionDownload, handleArticleArchive,
+    handleFileSharePasscode, handleQuarkLogin, handleFileShareDownload,
     handleSwitchBookSource, handleDiscoverBookSources, handleCancelBookSourceDiscovery, handleUnlock,
   };
 }

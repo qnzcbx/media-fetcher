@@ -11,6 +11,7 @@ const (
 	MediaTypeImage    MediaType = "image"
 	MediaTypeAnimated MediaType = "animated"
 	MediaTypeDocument MediaType = "document"
+	MediaTypeFile     MediaType = "file"
 )
 
 // VideoStream 描述单个可下载的视频流轨道信息。
@@ -179,6 +180,7 @@ type MediaInfo struct {
 	AudioStreams     []AudioStream     `json:"audio_streams,omitempty"`
 	Images           []ImageItem       `json:"images,omitempty"`
 	Article          *ArticleWork      `json:"article,omitempty"`
+	FileShare        *FileShareWork    `json:"file_share,omitempty"`
 	LofterWork       *LofterWork       `json:"lofter_work,omitempty"`
 	LofterCollection *LofterCollection `json:"lofter_collection,omitempty"`
 	SourceURL        string            `json:"source_url"`
@@ -188,6 +190,7 @@ type MediaInfo struct {
 type ExtractOptions struct {
 	AccountID   string // 可选：指定要使用的站点账号 ID。若为空则使用匿名模式。
 	RequireAuth bool   // 若为 true，凭据不可用时报错 ErrCredentialExpired，严禁静默回退至匿名低画质。
+	Passcode    string // 可选：网盘分享提取码。
 }
 
 // BookChapterAccess 描述章节的访问权限状态。

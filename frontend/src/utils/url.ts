@@ -15,6 +15,8 @@ const QIDIAN_LEGACY_INFO_RE = /^\/info\/([1-9][0-9]{0,18})\/?$/;
 const QIDIAN_CHAPTER_RE = /^\/chapter\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/?$/;
 const QQREADER_BOOK_RE = /^\/book-(?:detail|chapter)\/([1-9][0-9]{0,18})\/?$/;
 const QQREADER_READ_RE = /^\/book-read\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/?$/;
+const QUARK_SHARE_RE = /^\/s\/([A-Za-z0-9]{6,32})\/?$/;
+const QUARK_EXPLICIT_PWD_RE = /(?:提取码|访问码|密码|pwd)\s*[:：=]?\s*([A-Za-z0-9]{4,8})(?![A-Za-z0-9])/i;
 const URL_TOKEN_RE = /(?:https?|at):\/\/[^\s<>"'，。！？；【】（）]+/g;
 const BLUESKY_POST_RE = /^\/profile\/([^/]+)\/post\/([A-Za-z0-9._~:-]{1,512})\/?$/;
 const INSTAGRAM_POST_RE = /^\/(p|reel|tv)\/([A-Za-z0-9_-]{1,32})\/?$/;
@@ -75,7 +77,7 @@ export const extractSupportedURL = (text: string): string => {
     const candidate = link.replace(/[\]）)]+$/, "");
     const siteId = getSiteIdFromURL(candidate);
     if (siteId === "bluesky") return blueskyPostURL(candidate);
-    if (siteId === "instagram" || siteId === "threads" || siteId === "tiktok" || siteId === "pinterest" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader") return cleanSupportedURL(candidate);
+    if (siteId === "instagram" || siteId === "threads" || siteId === "tiktok" || siteId === "pinterest" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "quark") return cleanSupportedURL(candidate);
     if (siteId) return new URL(candidate).href;
   }
   return "";
@@ -183,6 +185,9 @@ export const cleanSupportedURL = (rawUrl: string): string => {
       const book = QQREADER_BOOK_RE.exec(parsed.pathname);
       if (book) return `https://book.qq.com/book-detail/${book[1]}`;
       return "";
+    } else if (siteId === "quark") {
+      const share = QUARK_SHARE_RE.exec(parsed.pathname);
+      return share ? `https://pan.quark.cn/s/${share[1]}` : "";
     }
     parsed.search = kept.toString();
     parsed.hash = "";
@@ -198,7 +203,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
 export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return false;
-  if (siteId === "bluesky" || siteId === "instagram" || siteId === "threads" || siteId === "tiktok" || siteId === "pinterest" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader") return true;
+  if (siteId === "bluesky" || siteId === "instagram" || siteId === "threads" || siteId === "tiktok" || siteId === "pinterest" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "quark") return true;
   try {
     const parsed = new URL(rawUrl);
     if (siteId === "youtube" || siteId === "twitter") return true;
@@ -227,6 +232,28 @@ export const extractSingleSupportedURL = (text: string): string => {
     if (unique.size > 1) return "";
   }
   return unique.size === 1 ? [...unique][0] : "";
+};
+
+// 仅在输入包含有效夸克分享链接且附带显式提取码标识或 pwd 参数时提取提取码，避免误把普通口令文本当作密码。
+export const extractQuarkPasscode = (text: string): string => {
+  if (!text) return "";
+  const links = text.match(URL_TOKEN_RE) ?? [];
+  let hasQuarkLink = false;
+  for (const link of links) {
+    const candidate = link.replace(/[\]）)]+$/, "");
+    if (getSiteIdFromURL(candidate) !== "quark") continue;
+    hasQuarkLink = true;
+    try {
+      const parsed = new URL(candidate);
+      const q = (parsed.searchParams.get("pwd") ?? "").trim();
+      if (/^[A-Za-z0-9]{4,8}$/.test(q)) return q;
+    } catch {
+      // ignore
+    }
+  }
+  if (!hasQuarkLink) return "";
+  const match = QUARK_EXPLICIT_PWD_RE.exec(text);
+  return match?.[1]?.trim() ?? "";
 };
 
 export const getSiteIdFromURL = (url: string): string => {
@@ -300,6 +327,9 @@ export const getSiteIdFromURL = (url: string): string => {
       const parts = cleanPath.split("/");
       if (parts.length === 2 && parts[0] === "shorts" && YOUTUBE_ID_RE.test(parts[1] ?? "")) return "youtube";
       return "";
+    }
+    if (host === "pan.quark.cn") {
+      return !parsed.port && QUARK_SHARE_RE.test(pathname) ? "quark" : "";
     }
     if (host === "youtu.be") {
       const parts = pathname.replace(/^\/+|\/+$/g, "").split("/");

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"media-fetcher/core/extractor/lofter"
+	"media-fetcher/core/extractor/quark"
 	mediacore "media-fetcher/core/media"
 	"media-fetcher/pkg/fsutil"
 )
@@ -13,6 +14,14 @@ import (
 func validateDownload(p DownloadParams, site string) error {
 	hasVideo := p.VideoID >= 0 || p.VideoKey != ""
 	hasAudio := p.AudioID >= 0 || p.AudioKey != ""
+	if p.FileDownload != nil {
+		if site != quark.SiteID || p.Mode != "file" || len(p.FileDownload.Selections) == 0 || hasVideo || hasAudio ||
+			p.BookArchive != nil || p.ArticleArchive != nil || p.LofterArchive != nil ||
+			p.AudioFormat != "" || len(p.MediaSelections) != 0 || len(p.SelectedImage) != 0 {
+			return errors.New("网盘文件下载参数与资源不匹配")
+		}
+		return nil
+	}
 	if p.BookArchive != nil {
 		if (site != mediacore.BookSourceSite && !mediacore.IsNativeBookSite(site)) || p.Mode != "archive" || hasVideo || hasAudio || p.AccountID != "" || p.LofterArchive != nil || p.ArticleArchive != nil ||
 			p.AudioFormat != "" || len(p.MediaSelections) != 0 || len(p.SelectedImage) != 0 || !mediacore.ValidBookIdentity(p.MediaID) {

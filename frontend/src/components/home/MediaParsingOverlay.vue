@@ -15,6 +15,7 @@ const SITE_NAMES: Record<string, string> = {
   jjwxc: "晋江文学城",
   qidian: "起点中文网",
   qqreader: "QQ 阅读",
+  quark: "夸克网盘",
 };
 
 const props = withDefaults(

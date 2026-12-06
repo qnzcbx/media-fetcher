@@ -30,9 +30,14 @@ const filters = computed(() => [
   { id: "image", name: "图片" },
   ...(props.cards.some((item) => item.kind === "audio") ? [{ id: "audio", name: "音频" }] : []),
   { id: "document", name: "文章" },
+  { id: "file", name: "文件" },
 ]);
 const filtered = computed(() =>
-  props.cards.filter((item) => !filter.value || (filter.value === "active" ? isActiveStatus(item.status) : item.kind === filter.value)),
+  props.cards.filter(
+    (item) =>
+      !filter.value ||
+      (filter.value === "active" ? isActiveStatus(item.status) : item.kind === filter.value),
+  ),
 );
 
 const {
@@ -160,7 +165,12 @@ const handleRemove = () => {
 </template>
 
 <style scoped>
-.queue-speed { color: var(--text-sub); font-size: 13px; margin-right: 12px; font-variant-numeric: tabular-nums; }
+.queue-speed {
+  color: var(--text-sub);
+  font-size: 13px;
+  margin-right: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .downloads-view {
   flex: 1;
   display: flex;

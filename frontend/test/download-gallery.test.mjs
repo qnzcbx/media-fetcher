@@ -428,6 +428,78 @@ try {
     getSitesForCategory("books", []).map((s) => s.id),
     ["lofter", "fanqie", "jjwxc", "qidian", "qqreader"],
   );
+  assert.deepEqual(
+    getSitesForCategory("cloud", []).map((s) => s.id),
+    ["quark"],
+  );
+  assert.deepEqual(resolveSourceBrand({ siteId: "quark", sourceUrl: "" }), { id: "quark", name: "夸克网盘" });
+  assert.deepEqual(resolveSourceBrand({ siteId: "", sourceUrl: "https://pan.quark.cn/s/8d080634f207" }), { id: "quark", name: "夸克网盘" });
+
+  // 夸克通用文件下载队列与列表项渲染（文件类型图标 + 扩展名标签，不伪装成文章或图片）
+  const quarkFileHtml = await renderRow({
+    id: "qk-1", taskId: "qk-task", siteId: "quark", kind: "file", title: "archive.zip",
+    sourceUrl: "https://pan.quark.cn/s/8d080634f207", finalPath: "C:\\dl\\archive.zip",
+    thumbnail: "", createdAt: "", completedAt: "", status: "done", resourceId: 1, codec: "",
+    format: "zip", fileSize: 10 * 1024 * 1024,
+  });
+  assert.match(quarkFileHtml, /夸克网盘 · ZIP · 10 MB/);
+  const quarkCardHtml = await renderCard({
+    id: "qk-card", taskId: "qk-task", siteId: "quark", kind: "file", title: "archive.7z",
+    sourceUrl: "https://pan.quark.cn/s/8d080634f207", finalPath: "C:\\dl\\archive.7z",
+    thumbnail: "", createdAt: "", completedAt: "", status: "done", resourceId: 1, codec: "",
+    format: "7z", fileSize: 5 * 1024 * 1024,
+  });
+  assert.match(quarkCardHtml, /file-tile-face/);
+  assert.match(quarkCardHtml, /7Z/);
+  const quarkFailedCardHtml = await renderCard({
+    id: "qk-card-fail", taskId: "qk-task", siteId: "quark", kind: "file", title: "archive.pdf",
+    sourceUrl: "https://pan.quark.cn/s/8d080634f207", finalPath: "",
+    thumbnail: "", createdAt: "", completedAt: "", status: "failed", resourceId: 1, codec: "",
+    format: "pdf",
+  });
+  assert.doesNotMatch(quarkFailedCardHtml, /file-tile-face/);
+  const quarkAudioCardHtml = await renderCard({
+    id: "qk-audio", taskId: "qk-task", siteId: "quark", kind: "audio", title: "齐豫-大鱼（Live）.mp3",
+    sourceUrl: "https://pan.quark.cn/s/ea9adf90591e", finalPath: "C:\\dl\\齐豫-大鱼（Live）.mp3",
+    thumbnail: "", createdAt: "", completedAt: "", status: "done", resourceId: 1, codec: "mp3",
+    format: "mp3", fileSize: 12760364,
+  });
+  assert.match(quarkAudioCardHtml, /file-tile-face/);
+  assert.match(quarkAudioCardHtml, /齐豫-大鱼（Live）\.mp3/);
+  assert.match(quarkAudioCardHtml, /MP3/);
+  assert.doesNotMatch(quarkAudioCardHtml, /class="play"/);
+
+  let quarkRequest;
+  const quarkFlow = createDownloads({ ...api, start: async (req) => { quarkRequest = req; } });
+  const quarkMedia = {
+    siteId: "quark",
+    id: "8d080634f207",
+    title: "测试网盘分享",
+    fileShare: { siteId: "quark", shareId: "8d080634f207", title: "测试网盘分享", rootId: "0", sourceUrl: "https://pan.quark.cn/s/8d080634f207" },
+  };
+  assert.equal(await quarkFlow.doDownload({
+    ...params,
+    Mode: "file",
+    URL: "https://pan.quark.cn/s/8d080634f207",
+    SelectedImage: [],
+    FileDownload: {
+      passcode: "mJJ8",
+      selections: [{ id: "dir1", parentId: "0", kind: "directory", name: "资料夹" }],
+      confirmTransfer: false,
+    },
+  }, quarkMedia, {}), true);
+  assert.equal(quarkFlow.cards.value[0].kind, "file");
+  const quarkTaskId = quarkRequest.TaskID;
+  quarkFlow.handleProgress(event("done", "f1", quarkTaskId, {
+    record: {
+      id: `${quarkTaskId}-f1`, taskId: quarkTaskId, siteId: "quark", kind: "file",
+      title: "notes.pdf", sourceUrl: "https://pan.quark.cn/s/8d080634f207",
+      finalPath: "C:\\dl\\资料夹\\notes.pdf", thumbnail: "", createdAt: "", completedAt: "",
+      status: "done", resourceId: 1, codec: "", format: "pdf", fileSize: 2048,
+    },
+  }));
+  quarkFlow.handleProgress(event("finished", "", quarkTaskId));
+  assert.deepEqual(quarkFlow.cards.value.map((c) => c.finalPath), ["C:\\dl\\资料夹\\notes.pdf"]);
   assert.deepEqual(resolveSourceBrand({ siteId: "pinterest", sourceUrl: "" }), { id: "pinterest", name: "Pinterest" });
   assert.deepEqual(resolveSourceBrand({ siteId: "", sourceUrl: "https://pin.it/JiNmL8uct" }), { id: "pinterest", name: "Pinterest" });
   assert.deepEqual(resolveSourceBrand({ siteId: "threads", sourceUrl: "" }), { id: "threads", name: "Threads" });

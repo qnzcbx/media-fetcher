@@ -175,6 +175,7 @@ export interface DownloadParams {
   BookArchive?: BookArchiveOptions;
   ArticleArchive?: ArticleArchiveOptions;
   LofterArchive?: LofterArchiveOptions;
+  FileDownload?: FileDownloadOptions;
   MediaSelections: MediaSelection[];
   Mode: string;
   AudioFormat: string;
@@ -243,6 +244,63 @@ export interface Episode {
   id: string;
   title: string;
   url: string;
+}
+
+export interface FileDirectoryPage {
+  parentId: string;
+  items: FileItem[];
+  total: number;
+  page: number;
+  hasMore: boolean;
+}
+
+export interface FileDownloadOptions {
+  passcode?: string;
+  selections: FileSelection[];
+  confirmTransfer?: boolean;
+  cleanupTempTransfer?: boolean;
+  transferDirName?: string;
+}
+
+export interface FileItem {
+  id: string;
+  parentId: string;
+  name: string;
+  kind: FileKind;
+  size: number;
+  mimeType?: string;
+  extension?: string;
+  modifiedAt?: number;
+  relativePath?: string;
+  hash?: string;
+  downloadable: boolean;
+  accessState?: string;
+}
+
+export type FileKind = string;
+
+export interface FileSelection {
+  id: string;
+  parentId: string;
+  kind: FileKind;
+  name?: string;
+  relativePath?: string;
+}
+
+export interface FileShareWork {
+  siteId: string;
+  shareId: string;
+  title: string;
+  rootId: string;
+  sourceUrl: string;
+  needsPasscode?: boolean;
+  passcodeError?: string;
+  needsLogin?: boolean;
+  accessState?: string;
+  items?: FileItem[];
+  total?: number;
+  hasMore?: boolean;
+  nextPage?: number;
 }
 
 export interface ImageItem {
@@ -338,6 +396,7 @@ export interface MediaInfoResponse {
   article?: ArticleWork;
   lofterWork?: LofterWork;
   lofterCollection?: LofterCollection;
+  fileShare?: FileShareWork;
   type: MediaType;
   mediaItems: MediaItem[];
   unavailableMedia: number;
@@ -409,6 +468,12 @@ export interface ProgressInfo {
   pauseReason?: string;
   canResume?: boolean;
   canExportPartial?: boolean;
+}
+
+/** QuarkQRSession 夸克网盘前端二维码会话信息。 */
+export interface QuarkQRSession {
+  qrcodeKey: string;
+  url: string;
 }
 
 export interface ReaderSection {
@@ -519,10 +584,14 @@ export const DesktopService = {
    */
   exportPartialBookArchive: bind<[string], void>("DesktopService.ExportPartialBookArchive", (taskID: string) => [taskID]),
   extract: bind<[string, string], MediaInfoResponse>("DesktopService.Extract", (urlStr: string, accountID: string) => [urlStr, accountID]),
+  /** ExtractWithPasscode 支持可选提取码的通用解析入口，兼容所有现有平台与网盘分享链接。 */
+  extractWithPasscode: bind<[string, string, string], MediaInfoResponse>("DesktopService.ExtractWithPasscode", (urlStr: string, accountID: string, passcode: string) => [urlStr, accountID, passcode]),
   fetchPreviewBase64: bind<[string, string], string>("DesktopService.FetchPreviewBase64", (imgUrl: string, siteId: string) => [imgUrl, siteId]),
   /** GalleryThumbnail 仅按可见卡片请求的历史记录 ID 按需读取或补齐缩略图。 */
   galleryThumbnail: bind<[string], string>("DesktopService.GalleryThumbnail", (id: string) => [id]),
   generateBiliQRCode: bind<[], BiliQRSession>("DesktopService.GenerateBiliQRCode", () => []),
+  /** GenerateQuarkQRCode 生成夸克网盘官方扫码登录二维码。 */
+  generateQuarkQRCode: bind<[], QuarkQRSession>("DesktopService.GenerateQuarkQRCode", () => []),
   getAccounts: bind<[], SafeAccount[]>("DesktopService.GetAccounts", () => []),
   /** GetClipboardSignalState 返回当前已观测到的剪贴板变化序号，绝不读取剪贴板正文。 */
   getClipboardSignalState: bind<[], ClipboardSignalState>("DesktopService.GetClipboardSignalState", () => []),
@@ -542,6 +611,8 @@ export const DesktopService = {
   initTray: bind<[], void>("DesktopService.InitTray", () => []),
   /** ListBookSources 返回已配置的本地书源摘要列表（包含启用/停用状态与搜索能力）。 */
   listBookSources: bind<[], SourceInfo[]>("DesktopService.ListBookSources", () => []),
+  /** ListShareDirectory 按目录 ID 与页码懒加载网盘分享子目录。 */
+  listShareDirectory: bind<[string, string, string, string, number], FileDirectoryPage>("DesktopService.ListShareDirectory", (urlStr: string, accountID: string, passcode: string, parentID: string, page: number) => [urlStr, accountID, passcode, parentID, page]),
   /** LogoutAccount 仅清理 Media Fetcher 本地指定账号，不触发平台远程注销。 */
   logoutAccount: bind<[string, string], void>("DesktopService.LogoutAccount", (siteID: string, accountID: string) => [siteID, accountID]),
   /** MatchBookSource 只匹配本地配置，手动输入时不发出网络请求。 */
@@ -556,6 +627,8 @@ export const DesktopService = {
   openLocalView: bind<[string], LocalView>("DesktopService.OpenLocalView", (id: string) => [id]),
   pauseDownload: bind<[string], void>("DesktopService.PauseDownload", (taskID: string) => [taskID]),
   pollBiliQRCode: bind<[string], PollResult>("DesktopService.PollBiliQRCode", (qrcodeKey: string) => [qrcodeKey]),
+  /** PollQuarkQRCode 轮询夸克网盘扫码状态，确认后写入加密凭证库。 */
+  pollQuarkQRCode: bind<[string], PollResult>("DesktopService.PollQuarkQRCode", (qrcodeKey: string) => [qrcodeKey]),
   prepareDownloadDeletion: bind<[string[]], DeletePlan>("DesktopService.PrepareDownloadDeletion", (ids: string[]) => [ids]),
   /**
    * ReadClipboardText 使用 MyGo 原生剪贴板能力读取纯文本内容。

@@ -76,6 +76,8 @@ func isHostTrustedForSite(siteID, host string) bool {
 				return true
 			}
 		}
+	case "quark":
+		return host == "quark.cn" || strings.HasSuffix(host, ".quark.cn")
 	default:
 		return false
 	}

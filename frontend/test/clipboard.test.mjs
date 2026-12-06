@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, "..");
 
 const vite = await createServer({ root: "frontend", server: { middlewareMode: true, ws: false } });
 try {
-  const { cleanSupportedURL, extractSingleSupportedURL, isAutoDetectableMediaURL } =
+  const { cleanSupportedURL, extractSingleSupportedURL, extractQuarkPasscode, isAutoDetectableMediaURL } =
     await vite.ssrLoadModule("/src/utils/url.ts");
   const {
     readClipboardText,
@@ -179,6 +179,24 @@ try {
   assert.equal(isAutoDetectableMediaURL("https://www.threads.com/search?q=ai"), false);
   assert.equal(isAutoDetectableMediaURL("https://www.threads.com.evil.org/@zuck/post/DfihFPxkaZ1"), false);
   assert.equal(isAutoDetectableMediaURL("https://www.threads.com:8443/@zuck/post/DfihFPxkaZ1"), false);
+
+  // 夸克网盘分享链接清洗（剥离提取码与追踪参数）、显式提取码识别与非分享页拒绝
+  assert.equal(
+    extractSingleSupportedURL("我用夸克网盘分享了「资料包」，链接：https://pan.quark.cn/s/8d080634f207?pwd=mJJ8&utm_source=share 提取码：mJJ8"),
+    "https://pan.quark.cn/s/8d080634f207",
+  );
+  assert.equal(
+    extractQuarkPasscode("链接：https://pan.quark.cn/s/8d080634f207 提取码：mJJ8"),
+    "mJJ8",
+  );
+  assert.equal(
+    extractQuarkPasscode("https://pan.quark.cn/s/8d080634f207?pwd=Ab12"),
+    "Ab12",
+  );
+  assert.equal(extractQuarkPasscode("普通口令 提取码：mJJ8 没有链接"), "");
+  assert.equal(isAutoDetectableMediaURL("https://pan.quark.cn/"), false);
+  assert.equal(isAutoDetectableMediaURL("https://pan.quark.cn/list"), false);
+  assert.equal(isAutoDetectableMediaURL("https://pan.quark.cn.evil.org/s/8d080634f207"), false);
 
   // 同一链接重复出现（仅追踪参数不同）归并后仍为唯一链接
   assert.equal(

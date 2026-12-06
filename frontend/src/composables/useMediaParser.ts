@@ -11,7 +11,7 @@ export const useMediaParser = () => {
   let generation = 0;
   const mediaInfo = shallowRef<MediaInfoResponse | null>(null);
 
-  const parse = async (parsedUrl: string, accountId: string, canApply = () => true, episode = false) => {
+  const parse = async (parsedUrl: string, accountId: string, canApply = () => true, episode = false, passcode = "") => {
     const current = ++generation;
     const valid = () => current === generation && canApply();
     isParsing.value = true;
@@ -19,7 +19,7 @@ export const useMediaParser = () => {
     else { parseError.value = ""; episodeError.value = ""; selectedEpisodeURL.value = ""; }
 
     try {
-      const res = await extractMedia(parsedUrl, accountId);
+      const res = await extractMedia(parsedUrl, accountId, passcode);
       if (!valid()) return null;
       mediaInfo.value = res;
       return res;

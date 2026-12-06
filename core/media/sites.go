@@ -21,6 +21,7 @@ import (
 	"media-fetcher/core/extractor/pinterest"
 	"media-fetcher/core/extractor/qidian"
 	"media-fetcher/core/extractor/qqreader"
+	"media-fetcher/core/extractor/quark"
 	"media-fetcher/core/extractor/threads"
 	"media-fetcher/core/extractor/tiktok"
 	"media-fetcher/core/extractor/twitter"
@@ -42,6 +43,7 @@ func NewRegistry(credService *auth.CredentialService) *extractor.Registry {
 	reg.Register(jjwxc.New())
 	reg.Register(qidian.New())
 	reg.Register(qqreader.New())
+	reg.Register(quark.New(credService))
 	return reg
 }
 
@@ -117,6 +119,9 @@ func CleanSource(raw string) string {
 		return cleaned
 	}
 	if cleaned := pinterest.CleanSource(raw); cleaned != "" {
+		return cleaned
+	}
+	if cleaned := quark.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}
 	u, err := url.Parse(strings.TrimSpace(raw))

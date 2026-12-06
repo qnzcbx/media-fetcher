@@ -31,6 +31,7 @@ const filters = computed(() => [
   { id: "image", name: "图片" },
   ...(props.cards.some((item) => item.kind === "audio") ? [{ id: "audio", name: "音频" }] : []),
   { id: "document", name: "文章" },
+  { id: "file", name: "文件" },
 ]);
 const filtered = computed(() =>
   props.cards.filter((item) => !filter.value || item.kind === filter.value),

@@ -1,5 +1,12 @@
 import { ref, onUnmounted } from "vue";
-import { getAccounts, logoutAccount, generateBiliQRCode, pollBiliQRCode } from "../api/credential";
+import {
+  getAccounts,
+  logoutAccount,
+  generateBiliQRCode,
+  pollBiliQRCode,
+  generateQuarkQRCode,
+  pollQuarkQRCode,
+} from "../api/credential";
 import type { MediaInfoResponse, SafeAccount } from "../mygo";
 import { extractSupportedURL, getSiteIdFromURL } from "../utils/url";
 
@@ -59,6 +66,7 @@ const credentials = createCredentialState(getAccounts);
 export const useCredentials = () => {
   const showAuthManage = ref(false);
   const showBiliQRModal = ref(false);
+  const qrTitle = ref("登录 Bilibili");
   const qrUrl = ref("");
   const qrStatus = ref("");
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -73,18 +81,29 @@ export const useCredentials = () => {
     showBiliQRModal.value = false;
   };
 
-  const loginBilibili = async (onSuccess?: (accountId: string, isCurrent: () => boolean) => Promise<void>) => {
+  const startQRLogin = async (
+    config: {
+      siteId: string;
+      title: string;
+      scanPrompt: string;
+      missingAccountError: string;
+      generate: () => Promise<{ qrcodeKey: string; url: string }>;
+      poll: (key: string) => Promise<{ state: string; message: string }>;
+    },
+    onSuccess?: (accountId: string, isCurrent: () => boolean) => Promise<void>,
+  ) => {
     stopPolling();
     const id = session;
     const isCurrent = () => id === session;
     showAuthManage.value = false;
+    qrTitle.value = config.title;
     showBiliQRModal.value = true;
     qrStatus.value = "申请二维码中...";
     qrUrl.value = "";
 
     const poll = async (key: string) => {
       try {
-        const res = await pollBiliQRCode(key);
+        const res = await config.poll(key);
         if (!isCurrent()) return;
         qrStatus.value = res.message;
         if (res.state === "confirmed") {
@@ -93,9 +112,9 @@ export const useCredentials = () => {
           if (!isCurrent()) return;
           const refreshed = await credentials.fetchAccounts();
           if (!isCurrent()) return;
-          const accountId = credentials.getActiveAccountId("bilibili");
+          const accountId = credentials.getActiveAccountId(config.siteId);
           if (!refreshed || !accountId) {
-            qrStatus.value = credentials.credentialError.value || "未找到有效的 Bilibili 活动账号";
+            qrStatus.value = credentials.credentialError.value || config.missingAccountError;
             stopPolling();
             return;
           }
@@ -114,10 +133,10 @@ export const useCredentials = () => {
     };
 
     try {
-      const res = await generateBiliQRCode();
+      const res = await config.generate();
       if (!isCurrent()) return;
       qrUrl.value = res.url;
-      qrStatus.value = "请使用手机 Bilibili App 扫描二维码";
+      qrStatus.value = config.scanPrompt;
       void poll(res.qrcodeKey);
     } catch {
       if (!isCurrent()) return;
@@ -126,8 +145,44 @@ export const useCredentials = () => {
     }
   };
 
+  const loginBilibili = (onSuccess?: (accountId: string, isCurrent: () => boolean) => Promise<void>) =>
+    startQRLogin(
+      {
+        siteId: "bilibili",
+        title: "登录 Bilibili",
+        scanPrompt: "请使用手机 Bilibili App 扫描二维码",
+        missingAccountError: "未找到有效的 Bilibili 活动账号",
+        generate: generateBiliQRCode,
+        poll: pollBiliQRCode,
+      },
+      onSuccess,
+    );
+
+  const loginQuark = (onSuccess?: (accountId: string, isCurrent: () => boolean) => Promise<void>) =>
+    startQRLogin(
+      {
+        siteId: "quark",
+        title: "登录夸克网盘",
+        scanPrompt: "请使用手机夸克 App 扫描二维码",
+        missingAccountError: "未找到有效的夸克网盘活动账号",
+        generate: generateQuarkQRCode,
+        poll: pollQuarkQRCode,
+      },
+      onSuccess,
+    );
+
   void credentials.ensureInitialized();
   onUnmounted(stopPolling);
 
-  return { ...credentials, showAuthManage, showBiliQRModal, qrUrl, qrStatus, loginBilibili, closeQRModal };
+  return {
+    ...credentials,
+    showAuthManage,
+    showBiliQRModal,
+    qrTitle,
+    qrUrl,
+    qrStatus,
+    loginBilibili,
+    loginQuark,
+    closeQRModal,
+  };
 };

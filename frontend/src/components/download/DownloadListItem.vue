@@ -11,7 +11,7 @@ import {
 import { isSelectableCard } from "../../composables/useGallerySelection";
 import { useActionMenu } from "../../composables/useActionMenu";
 import { useGalleryThumbnail } from "../../composables/useGalleryThumbnail";
-import { Image, FileText, Play, Music, Ellipsis, Check } from "@lucide/vue";
+import { Image, File, FileArchive, FileText, Play, Music, Ellipsis, Check } from "@lucide/vue";
 import { downloadAPI } from "../../api/download";
 import type { GalleryCard } from "../../composables/useDownloads";
 import BrandIcon from "../icons/BrandIcon.vue";
@@ -61,9 +61,16 @@ const handleItemClick = () => {
     // 活动任务不参与移除选择。
     if (selectable.value) emit("toggleSelect");
   } else if (props.card.status === "done") {
-    pick("view");
+    pick(props.card.kind === "file" ? "file" : "view");
   }
 };
+
+const fileTypeIcon = computed(() => {
+  const ext = (props.card.format || props.card.finalPath?.split(".").pop() || "").toLowerCase();
+  if (["zip", "rar", "7z", "tar", "gz", "bz2", "xz"].includes(ext)) return FileArchive;
+  if (["pdf", "doc", "docx", "txt", "md", "epub"].includes(ext)) return FileText;
+  return File;
+});
 
 const selectable = computed(() => isSelectableCard(props.card));
 
@@ -98,7 +105,13 @@ const metadata = computed(() => {
     props.card.kind !== "image"
       ? formatDuration(props.card.durationSeconds || recoveredDuration.value)
       : "";
-  return [sourceBrand.value?.name, props.card.format === "epub" ? "EPUB" : "", sizeText, duration].filter(Boolean).join(" · ");
+  const formatBadge =
+    props.card.format === "epub"
+      ? "EPUB"
+      : props.card.kind === "file" && props.card.format
+        ? props.card.format.toUpperCase()
+        : "";
+  return [sourceBrand.value?.name, formatBadge, sizeText, duration].filter(Boolean).join(" · ");
 });
 
 const joinBrandMeta = (text: string) =>
@@ -156,10 +169,12 @@ const pausedOrPendingMetaText = computed(() => {
           @error="imageFailed = true"
         />
         <FileText v-else-if="card.kind === 'document' && card.status === 'done'" class="placeholder" aria-hidden="true" />
+        <Music v-else-if="card.kind === 'audio' && card.status === 'done'" class="placeholder" aria-hidden="true" />
+        <component :is="fileTypeIcon" v-else-if="card.kind === 'file' && card.status === 'done'" class="placeholder" aria-hidden="true" />
         <Image v-else-if="card.status === 'done'" class="placeholder" aria-hidden="true" />
         <Music
-          v-if="card.kind === 'audio' && card.status === 'done'"
-          class="play"
+          v-if="card.kind === 'audio' && card.status === 'done' && !imageFailed && coverSource"
+          class="play play--music"
           aria-hidden="true"
         />
         <Play
@@ -298,6 +313,9 @@ img {
   background: rgba(19, 21, 26, 0.5);
   color: #fff;
   fill: #fff;
+}
+.play--music {
+  fill: none;
 }
 .cover :deep(.shade) {
   z-index: 2;

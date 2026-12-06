@@ -68,6 +68,15 @@ export const brands = {
       { tag: "path", attrs: { d: "M24 17h6.5M24 22.5h4.5" } },
     ],
   },
+  quark: {
+    name: "夸克网盘", viewBox: "0 0 48 48", color: "#4e6ef2",
+    source: "Media Fetcher original geometric glyph",
+    license: "MIT", style: "outline", defaultStrokeWidth: 2.8,
+    shapes: [
+      { tag: "path", attrs: { d: "M15.5 35.5h18.5a7.5 7.5 0 0 0 1.4-14.87A11 11 0 0 0 14.3 18.6a8.5 8.5 0 0 0 1.2 16.9Z" } },
+      { tag: "path", attrs: { d: "M24 21v9.5m0 0l-3.6-3.6m3.6 3.6l3.6-3.6" } },
+    ],
+  },
   twitter: {
     name: "X", viewBox: "-2.5 -2.5 29 29", color: "var(--text-main)",
     source: "https://simpleicons.org/?q=x", license: "CC0-1.0", style: "solid",
