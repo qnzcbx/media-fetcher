@@ -106,6 +106,26 @@ try {
   assert.equal(isAutoDetectableMediaURL("https://www.qidian.com/rank/"), false);
   assert.equal(isAutoDetectableMediaURL("https://www.qidian.com/book/0/"), false);
 
+  // QQ 阅读桌面/移动作品页、目录页、章节页与旧 ubook 链接清洗
+  assert.equal(
+    extractSingleSupportedURL("QQ阅读推书 https://book.qq.com/book-detail/59745972?from=share#top"),
+    "https://book.qq.com/book-detail/59745972",
+  );
+  assert.equal(
+    extractSingleSupportedURL("QQ阅读章节 https://book.qq.com/book-read/59745972/1/"),
+    "https://book.qq.com/book-read/59745972/1",
+  );
+  assert.equal(
+    extractSingleSupportedURL("QQ阅读移动 https://ubook.reader.qq.com/book-chapter/59745972"),
+    "https://book.qq.com/book-detail/59745972",
+  );
+  assert.equal(
+    extractSingleSupportedURL("https://ubook.qq.com/5/intro.html?bid=59745972&extra=1"),
+    "https://book.qq.com/book-detail/59745972",
+  );
+  assert.equal(isAutoDetectableMediaURL("https://book.qq.com/"), false);
+  assert.equal(isAutoDetectableMediaURL("https://book.qq.com/book-detail/0"), false);
+
   // 长佩文学部分支持（作品/章节链接清洗与首页拒绝）
   assert.equal(
     extractSingleSupportedURL("长佩推文 https://www.gongzicp.com/novel-273600.html?from=share#top"),

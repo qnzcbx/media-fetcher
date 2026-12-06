@@ -58,6 +58,16 @@ export const brands = {
       { tag: "path", attrs: { d: "M17.5 19.5h13M17.5 25h6.5" } },
     ],
   },
+  qqreader: {
+    name: "QQ 阅读", viewBox: "0 0 48 48", color: "#1677ff",
+    source: "Media Fetcher original geometric glyph",
+    license: "MIT", style: "outline", defaultStrokeWidth: 2.8,
+    shapes: [
+      { tag: "path", attrs: { d: "M12.5 10.5h19a4 4 0 0 1 4 4v23H16.5a4 4 0 0 1-4-4V10.5Z" } },
+      { tag: "path", attrs: { d: "M12.5 33.5a4 4 0 0 1 4-4h19M18.5 10.5v19" } },
+      { tag: "path", attrs: { d: "M24 17h6.5M24 22.5h4.5" } },
+    ],
+  },
   twitter: {
     name: "X", viewBox: "-2.5 -2.5 29 29", color: "var(--text-main)",
     source: "https://simpleicons.org/?q=x", license: "CC0-1.0", style: "solid",

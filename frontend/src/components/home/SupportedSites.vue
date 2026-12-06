@@ -13,6 +13,7 @@ const sites: { id: BrandName; label: string }[] = [
   { id: "fanqie", label: "番茄小说" },
   { id: "jjwxc", label: "晋江文学城" },
   { id: "qidian", label: "起点中文网" },
+  { id: "qqreader", label: "QQ 阅读" },
 ];
 </script>
 
@@ -23,7 +24,7 @@ const sites: { id: BrandName; label: string }[] = [
         <span class="site-badge">
           <BrandIcon
             :name="site.id"
-            :size="site.id === 'lofter' || site.id === 'fanqie' || site.id === 'jjwxc' || site.id === 'qidian' ? 20 : 17"
+            :size="site.id === 'lofter' || site.id === 'fanqie' || site.id === 'jjwxc' || site.id === 'qidian' || site.id === 'qqreader' ? 20 : 17"
           />
         </span>
       </span>
@@ -104,6 +105,9 @@ const sites: { id: BrandName; label: string }[] = [
 }
 [data-site="qidian"] {
   --site-badge-background: var(--site-badge-qidian);
+}
+[data-site="qqreader"] {
+  --site-badge-background: var(--site-badge-qqreader);
 }
 
 [data-site="tiktok"] svg {

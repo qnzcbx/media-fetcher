@@ -182,3 +182,21 @@ MFetch 共享作品身份、题名、作者、来源、简介、语言、封面�
   - [BookSourcePicker.vue](file:///C:/Code_Home/2_projects/media-fetcher/frontend/src/components/media/BookSourcePicker.vue) 仅微调 5 行在单源场景展示 `book.matchWarning` 明确提示「长佩文学原站正文受内容保护与访问校验限制，暂不支持直接归档；可点击『查找备选来源』查看其他可用来源」；**未将长佩加入首页 `SupportedSites.vue` 正式支持平台与 README 正式支持表**；
   - **实网验证**：CLI 实网解析 `novel-273600.html` 与 `m.gongzicp.com/read-1896248.html`（《有名》，木更木更，已完结，94 章，可归档 0 章），`download` 命令拒绝直接归档（退出码 1）；桌面实网测试 `TestLiveGongzicpPartialDiscover` 验证官方封面预览（`20,847 B`）→ 按需发现 `fsshu`（`high` 置信，《有名》/木更木更）→ 切源读取 77 章目录且保留长佩原站封面（`keptOriginCover=true`）；Playwright 核验明暗双主题选择器提示、禁用下载按钮、状态标签及首页维持 10 个正式平台；
   - **工程与产物**：`gofmt`、`go vet ./core/... ./pkg/... ./cmd/...`、`CGO_ENABLED=0 go build ./...`、定向 Go 测试（`gongzicp` / `media` / `desktop` / `cli`）、`vue-tsc` + Vite、`test:clipboard` + `test:downloads` 与 `pnpm run mygo:build` 全部通过；零新增依赖，`frontend/src/mygo.ts` 无漂移，`build/windows-amd64/MFetch.exe` 从 `18,844,160` 字节增至 `18,898,432` 字节（约 `+53.0 KiB`）。
+
+## 04.1.N.6 QQ 阅读原生接入与实网归档验证 · 2026-12-06
+
+- **参考项目核查（`guohuiyuan/go-novel-dl · fa5f1774`，AGPL-3.0，独立实现、未复制源码）**：
+  - 核查 `internal/site/qqreader.go` 及对应测试：其识别 `book.qq.com` 与 `ubook.reader.qq.com` 下的 `/book-detail/{bid}`、`/book-chapter/{bid}` 与 `/book-read/{bid}/{cid}`，通过官方公开 JSON 接口 `/api/book/detail`、`/api/book/detail/chapters`、`/api/book/read` 获取详情、完整目录与正文，依据 `free == 1`、`authStatus`、`encrypt`/`fontEncrypt` 区分公开免费章与受限章；付费/会员章仅允许在外部自行配置 Cookie 时访问，不涉及浏览器运行时或解密破解。
+- **QQ 阅读实网可行性核验与与起点结构差异（样本 `https://book.qq.com/book-detail/59745972`《急急如律令》与 `25065098`《重生之女将星》）**：
+  - 虽与起点同属阅文体系（详情中带 `brand` 与内部 `cbid`/`ccid`），但公开 Web 接口、ID 体系、目录与封面 CDN 完全独立：起点走 `m.qidian.com` SSR（`vite-plugin-ssr_pageContext`）、嵌套分卷 `vs[].cs[]` 与 `bookcover.yuewen.com`；QQ 阅读直接提供纯 JSON 接口 `https://book.qq.com/api/book/detail?bid=`、`/api/book/detail/chapters?bid=`、`/api/book/read?bid=&cid=`，使用 8 位 `bid` + 顺序 `cid`、扁平章节数组与腾讯云封面 CDN `wfqqreader-1252317822.image.myqcloud.com/cover/{last3}/{bid}/t5_{bid}.jpg`。
+  - **免费章实测**：在标准 Go HTTP/1.1（`httpguard`）下稳定返回 HTTP 200 JSON，免费章（`free=1, authStatus=1, chapterVipFlag=0, encrypt=false, fontEncrypt=false, onlyMonthRead=false, showGotoApp=0`）直接返回完整明文正文（多以 `\r\n` 分段，部分书目为 HTML 段落），零加密、零字体混淆、零登录与滑块拦截。
+  - **付费/会员与不存在边界**：付费章（如第 60 章 `cid=60`）虽返回 HTTP 200 且 `code=0`，但 `authStatus=0, chapterVipFlag=1, chapterPrice=15`，`content` 仅为约 203 字截断试读；不存在作品返回 HTTP 200 `code=0` 但 `title=""`、`totalChapters=0`。
+- **最终结论：`A — GO`（正式接入为第 11 个支持平台）**：
+  - 新增独立 Go 提取器 [qqreader.go](file:///C:/Code_Home/2_projects/media-fetcher/core/extractor/qqreader/qqreader.go) 与离线单测 [qqreader_test.go](file:///C:/Code_Home/2_projects/media-fetcher/core/extractor/qqreader/qqreader_test.go)，直接实现既有 `NativeBookExtractor` 与 `BookChapterSource` 契约，零新增公共接口与注册表；支持 `book.qq.com`、`www.book.qq.com`、`ubook.reader.qq.com` 与旧移动链接 `ubook.qq.com/5/intro.html?bid=...`；
+  - 严格依据 `free == 1` / `purchased == 1` 分类章节（不硬编码免费数，过滤「封面页」等纯图占位项），发请求前与正文解析时多重拦截付费/会员/仅 App/加密/风控与字数严重不足试读，复用 `httpguard`、`downloader.Do`、`Retry-After` 与保守串行并发（`ArchiveConcurrency=1`）；
+  - 前端接入为第 11 个正式支持平台「QQ 阅读」（原创 MIT 几何书本图标、`--site-badge-qqreader: #1677ff`），沿用现有首页响应式布局与 `BookSourcePicker.vue`，不缩小图标与字号、不提前做首页分类。
+- **实网端到端验收**：
+  - CLI 实网解析《急急如律令》作品页（`book-detail/59745972`）与章节页（`book-read/59745972/1`）：342 章（64 章可归档 / 278 章不可访问）；归档第 1–3 章生成 `急急如律令（选集）.epub`（`38,503 B`，含 `19,422 B` 官方封面）及第 1–2 章 `.txt`（`18,738 B`）、`.md`（`18,747 B`）、`.docx`（`18,974 B`）；第 60 付费章被明确拒绝（退出码 1）；
+  - **EPUBCheck 5.3.0**：`0 fatals / 0 errors / 0 warnings / 0 infos`；
+  - **LocalReader 与按需发现**（`TestLiveQQReaderBookSourceSwitch`）：`core/ebook.Open` 正常读取封面、3 项大纲与首章正文；`DiscoverBookSources` 发现同名异作者候选（《急急如律令》/ 九包子）并准确标为 `mismatch` 不误用原站封面；Playwright 核验 11 平台明暗主题与零横向溢出。
+- **工程检查与产物对比**：`gofmt`、`go vet ./core/... ./pkg/... ./cmd/...`、`CGO_ENABLED=0 go build ./...`、全部 22 个 Go 包测试、`vue-tsc` + Vite、`test:clipboard` / `test:downloads` / `test:preferences` / `test:creative-logo`、Playwright 截图核验与 `pnpm run mygo:build` 全部通过；零新增依赖，`frontend/src/mygo.ts` 无漂移，`build/windows-amd64/MFetch.exe` 从 `18,898,432` 字节增至 `18,957,312` 字节（约 `+57.5 KiB`）。

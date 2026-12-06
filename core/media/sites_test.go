@@ -21,6 +21,7 @@ func TestRegistryAndCollectionSites(t *testing.T) {
 		{"fanqie", "https://fanqienovel.com/page/7276384138653862966", false},
 		{"jjwxc", "https://www.jjwxc.net/onebook.php?novelid=2368172", false},
 		{"qidian", "https://www.qidian.com/book/1010868264/", false},
+		{"qqreader", "https://book.qq.com/book-detail/59745972", false},
 		{"gongzicp", "https://www.gongzicp.com/novel-273600.html", false},
 	} {
 		t.Run(item.site, func(t *testing.T) {
@@ -30,7 +31,7 @@ func TestRegistryAndCollectionSites(t *testing.T) {
 			}
 		})
 	}
-	if len(reg.All()) != 11 {
+	if len(reg.All()) != 12 {
 		t.Fatalf("注册站点数 = %d", len(reg.All()))
 	}
 }
@@ -46,6 +47,7 @@ func TestPreviewClientBoundaries(t *testing.T) {
 		{"fanqie", "https://p6-novel-sign.byteimg.com/novel-pic/sample.jpg"},
 		{"jjwxc", "https://i5-static.jjwxc.net/tmp/backend/authorspace/sample.png"},
 		{"qidian", "https://bookcover.yuewen.com/qdbimg/349573/1010868264/600"},
+		{"qqreader", "https://wfqqreader-1252317822.image.myqcloud.com/cover/972/59745972/t5_59745972.jpg"},
 		{"gongzicp", "https://resourcecp-cdn.gongzicp.com/uploads/sample.png"},
 	} {
 		t.Run(tc.site, func(t *testing.T) {

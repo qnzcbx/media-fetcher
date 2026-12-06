@@ -12,6 +12,7 @@ const SITE_NAMES: Record<string, string> = {
   fanqie: "番茄小说",
   jjwxc: "晋江文学城",
   qidian: "起点中文网",
+  qqreader: "QQ 阅读",
   gongzicp: "长佩文学",
 };
 

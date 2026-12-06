@@ -20,6 +20,7 @@ import (
 	"media-fetcher/core/extractor/jjwxc"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/qidian"
+	"media-fetcher/core/extractor/qqreader"
 	"media-fetcher/core/extractor/tiktok"
 	"media-fetcher/core/extractor/twitter"
 	"media-fetcher/core/extractor/youtube"
@@ -37,6 +38,7 @@ func NewRegistry(credService *auth.CredentialService) *extractor.Registry {
 	reg.Register(fanqie.New())
 	reg.Register(jjwxc.New())
 	reg.Register(qidian.New())
+	reg.Register(qqreader.New())
 	reg.Register(gongzicp.New())
 	return reg
 }
@@ -53,7 +55,7 @@ func IsCollectionSite(site string) bool {
 // IsNativeBookSite 判断站点是否为采用统一 NativeBookExtractor 契约的原生文学平台。
 func IsNativeBookSite(site string) bool {
 	switch site {
-	case fanqie.SiteID, jjwxc.SiteID, qidian.SiteID, gongzicp.SiteID:
+	case fanqie.SiteID, jjwxc.SiteID, qidian.SiteID, qqreader.SiteID, gongzicp.SiteID:
 		return true
 	default:
 		return false
@@ -89,6 +91,9 @@ func CleanSource(raw string) string {
 		return cleaned
 	}
 	if cleaned := qidian.CleanSource(raw); cleaned != "" {
+		return cleaned
+	}
+	if cleaned := qqreader.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}
 	if cleaned := gongzicp.CleanSource(raw); cleaned != "" {

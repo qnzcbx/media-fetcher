@@ -12,6 +12,8 @@ const JJWXC_MOBILE_CHAPTER_RE = /^\/book2\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18}
 const QIDIAN_BOOK_RE = /^\/book\/([1-9][0-9]{0,18})(?:\/catalog)?\/?$/;
 const QIDIAN_LEGACY_INFO_RE = /^\/info\/([1-9][0-9]{0,18})\/?$/;
 const QIDIAN_CHAPTER_RE = /^\/chapter\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/?$/;
+const QQREADER_BOOK_RE = /^\/book-(?:detail|chapter)\/([1-9][0-9]{0,18})\/?$/;
+const QQREADER_READ_RE = /^\/book-read\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/?$/;
 const GONGZICP_NOVEL_RE = /^\/novel-([1-9][0-9]{0,18})\.html\/?$/;
 const GONGZICP_LEGACY_NOVEL_RE = /^\/novel\/index\/id\/([1-9][0-9]{0,18})\/?$/;
 const GONGZICP_READ_RE = /^\/read-([1-9][0-9]{0,18})\.html\/?$/;
@@ -51,7 +53,7 @@ export const extractSupportedURL = (text: string): string => {
     const candidate = link.replace(/[\]）)]+$/, "");
     const siteId = getSiteIdFromURL(candidate);
     if (siteId === "bluesky") return blueskyPostURL(candidate);
-    if (siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "gongzicp") return cleanSupportedURL(candidate);
+    if (siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "gongzicp") return cleanSupportedURL(candidate);
     if (siteId) return new URL(candidate).href;
   }
   return "";
@@ -132,6 +134,16 @@ export const cleanSupportedURL = (rawUrl: string): string => {
       const book = QIDIAN_BOOK_RE.exec(parsed.pathname);
       if (book) return `https://www.qidian.com/book/${book[1]}/`;
       return "";
+    } else if (siteId === "qqreader") {
+      if (host === "ubook.qq.com") {
+        const bid = (parsed.searchParams.get("bid") ?? "").trim();
+        return JJWXC_ID_RE.test(bid) ? `https://book.qq.com/book-detail/${bid}` : "";
+      }
+      const read = QQREADER_READ_RE.exec(parsed.pathname);
+      if (read) return `https://book.qq.com/book-read/${read[1]}/${read[2]}`;
+      const book = QQREADER_BOOK_RE.exec(parsed.pathname);
+      if (book) return `https://book.qq.com/book-detail/${book[1]}`;
+      return "";
     } else if (siteId === "gongzicp") {
       const novel = GONGZICP_NOVEL_RE.exec(parsed.pathname) || GONGZICP_LEGACY_NOVEL_RE.exec(parsed.pathname);
       if (novel) return `https://www.gongzicp.com/novel-${novel[1]}.html`;
@@ -153,7 +165,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
 export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return false;
-  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "gongzicp") return true;
+  if (siteId === "bluesky" || siteId === "instagram" || siteId === "tiktok" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "gongzicp") return true;
   try {
     const parsed = new URL(rawUrl);
     if (siteId === "youtube" || siteId === "twitter") return true;
@@ -223,6 +235,13 @@ export const getSiteIdFromURL = (url: string): string => {
     }
     if (host === "vipreader.qidian.com") {
       return !parsed.port && QIDIAN_CHAPTER_RE.test(pathname) ? "qidian" : "";
+    }
+    if (host === "book.qq.com" || host === "www.book.qq.com" || host === "ubook.reader.qq.com") {
+      return !parsed.port && (QQREADER_BOOK_RE.test(pathname) || QQREADER_READ_RE.test(pathname)) ? "qqreader" : "";
+    }
+    if (host === "ubook.qq.com") {
+      const bid = (searchParams.get("bid") ?? "").trim();
+      return !parsed.port && pathname.replace(/\/$/, "").toLowerCase() === "/5/intro.html" && JJWXC_ID_RE.test(bid) ? "qqreader" : "";
     }
     if (host === "www.gongzicp.com" || host === "gongzicp.com" || host === "m.gongzicp.com") {
       return !parsed.port && (GONGZICP_NOVEL_RE.test(pathname) || GONGZICP_LEGACY_NOVEL_RE.test(pathname) || GONGZICP_READ_RE.test(pathname)) ? "gongzicp" : "";
