@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import BrandIcon from "../icons/BrandIcon.vue";
+import LiquidTabs from "../common/liquid-tabs/LiquidTabs.vue";
 import { isImageBrand } from "../../assets/brands";
 import {
   getSitesForCategory,
@@ -19,49 +20,26 @@ const props = withDefaults(
 );
 
 const activeCategory = ref<SiteCategoryId>("frequent");
-const tabRefs = ref<HTMLButtonElement[]>([]);
 
 const sites = computed(() => getSitesForCategory(activeCategory.value, props.historyCards));
 
-const selectCategory = (id: SiteCategoryId) => {
-  activeCategory.value = id;
-};
-
-const onTabKeydown = (event: KeyboardEvent, index: number) => {
-  const count = SITE_CATEGORY_TABS.length;
-  let next = -1;
-  if (event.key === "ArrowRight") next = (index + 1) % count;
-  else if (event.key === "ArrowLeft") next = (index - 1 + count) % count;
-  else if (event.key === "Home") next = 0;
-  else if (event.key === "End") next = count - 1;
-  if (next < 0) return;
-  event.preventDefault();
-  activeCategory.value = SITE_CATEGORY_TABS[next].id;
-  tabRefs.value[next]?.focus();
+const onCategoryChange = (value: string) => {
+  if (SITE_CATEGORY_TABS.some((tab) => tab.id === value)) {
+    activeCategory.value = value as SiteCategoryId;
+  }
 };
 </script>
 
 <template>
   <section class="supported-sites-block" aria-label="支持的平台分类">
-    <div class="site-category-tabs" role="tablist" aria-label="平台分类">
-      <button
-        v-for="(tab, index) in SITE_CATEGORY_TABS"
-        :key="tab.id"
-        :ref="(el) => { if (el) tabRefs[index] = el as HTMLButtonElement; }"
-        type="button"
-        role="tab"
-        class="category-tab"
-        :class="{ active: activeCategory === tab.id }"
-        :id="`site-tab-${tab.id}`"
-        :aria-selected="activeCategory === tab.id"
-        :aria-controls="`site-panel-${tab.id}`"
-        :tabindex="activeCategory === tab.id ? 0 : -1"
-        @click="selectCategory(tab.id)"
-        @keydown="onTabKeydown($event, index)"
-      >
-        {{ tab.label }}
-      </button>
-    </div>
+    <LiquidTabs
+      :model-value="activeCategory"
+      :items="SITE_CATEGORY_TABS"
+      aria-label="平台分类"
+      id-prefix="site-tab-"
+      controls-prefix="site-panel-"
+      @update:model-value="onCategoryChange"
+    />
 
     <ul
       :id="`site-panel-${activeCategory}`"
@@ -91,47 +69,6 @@ const onTabKeydown = (event: KeyboardEvent, index: number) => {
   flex-direction: column;
   align-items: center;
   margin-top: 10px;
-}
-
-.site-category-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px;
-  border-radius: 999px;
-  background: var(--input-bg);
-  border: 1px solid var(--border);
-}
-
-.category-tab {
-  min-width: 48px;
-  height: 24px;
-  padding: 0 11px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-sub);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color 0.16s ease, color 0.16s ease;
-}
-
-.category-tab:hover:not(.active) {
-  color: var(--text-main);
-}
-
-.category-tab.active {
-  background: var(--card-bg);
-  color: var(--text-main);
-  box-shadow: 0 1px 2px var(--shadow-color);
-}
-
-.category-tab:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
 }
 
 .supported-sites {

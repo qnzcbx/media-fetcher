@@ -55,6 +55,12 @@
   --overlay-bg: rgba(0, 0, 0, 0.4);
   --shadow-color: rgba(0, 0, 0, 0.1);
   --focus-ring: #8ed7eb;
+  --liquid-tab-track-bg: #f1f3f4;
+  --liquid-tab-track-border: #e0e4e8;
+  --liquid-tab-rest-bg: #ffffff;
+  --liquid-tab-rest-border: rgba(15, 23, 42, 0.06);
+  --liquid-tab-rest-highlight: rgba(255, 255, 255, 0.94);
+  --liquid-tab-rest-shadow: rgba(15, 23, 42, 0.08);
   --scrollbar-thumb: rgba(32, 36, 39, 0.18);
   --scrollbar-thumb-hover: rgba(32, 36, 39, 0.34);
   --scrollbar-thumb-active: rgba(32, 36, 39, 0.48);
@@ -101,6 +107,12 @@
   --overlay-bg: rgba(0, 0, 0, 0.58);
   --shadow-color: rgba(0, 0, 0, 0.45);
   --focus-ring: #8ed7eb;
+  --liquid-tab-track-bg: #2c3033;
+  --liquid-tab-track-border: #363c41;
+  --liquid-tab-rest-bg: #222528;
+  --liquid-tab-rest-border: rgba(255, 255, 255, 0.08);
+  --liquid-tab-rest-highlight: rgba(240, 248, 255, 0.14);
+  --liquid-tab-rest-shadow: rgba(0, 0, 0, 0.42);
   --scrollbar-thumb: rgba(232, 236, 239, 0.2);
   --scrollbar-thumb-hover: rgba(232, 236, 239, 0.36);
   --scrollbar-thumb-active: rgba(232, 236, 239, 0.52);
