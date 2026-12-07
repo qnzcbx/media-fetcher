@@ -31,7 +31,10 @@ func openSevenZipReader(vol *VolumeSet, password string) (*sevenzip.Reader, io.C
 	return zr, mv, nil
 }
 
-func scanSevenZipEntries(vol *VolumeSet, password string) ([]Entry, bool, bool, bool, int64, error) {
+func scanSevenZipEntries(ctx context.Context, vol *VolumeSet, password string, limits Limits) ([]Entry, bool, bool, bool, int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, false, false, 0, err
+	}
 	zr, closer, err := openSevenZipReader(vol, password)
 	if err != nil {
 		if errors.Is(err, ErrPasswordRequired) {
@@ -41,11 +44,17 @@ func scanSevenZipEntries(vol *VolumeSet, password string) ([]Entry, bool, bool, 
 	}
 	defer closer.Close()
 
+	if len(zr.File) > limits.MaxEntries {
+		return nil, false, false, false, 0, fmt.Errorf("%w：条目数量 %d 超过上限 %d", ErrResourceLimitExceeded, len(zr.File), limits.MaxEntries)
+	}
 	entries := make([]Entry, 0, len(zr.File))
 	streamCounts := make(map[int]int)
 	var totalUncompressed int64
 	solid := false
 	for _, f := range zr.File {
+		if err := ctx.Err(); err != nil {
+			return nil, false, false, false, 0, err
+		}
 		isDir := f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/") || strings.HasSuffix(f.Name, `\`)
 		size := int64(f.UncompressedSize)
 		if isDir {

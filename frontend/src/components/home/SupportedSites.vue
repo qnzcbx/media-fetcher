@@ -74,7 +74,7 @@ const onTabKeydown = (event: KeyboardEvent, index: number) => {
           <span class="site-badge">
             <BrandIcon
               :name="site.id"
-              :size="site.id === 'lofter' || site.id === 'fanqie' || site.id === 'jjwxc' || site.id === 'qidian' || site.id === 'qqreader' || site.id === 'quark' ? 20 : 17"
+              :size="site.id === 'lofter' || site.id === 'fanqie' || site.id === 'jjwxc' || site.id === 'qidian' || site.id === 'qqreader' || site.id === 'quark' || site.id === 'baidu' ? 20 : 17"
             />
           </span>
         </span>
@@ -218,6 +218,9 @@ const onTabKeydown = (event: KeyboardEvent, index: number) => {
 }
 [data-site="quark"] {
   --site-badge-background: var(--site-badge-quark);
+}
+[data-site="baidu"] {
+  --site-badge-background: var(--site-badge-baidu);
 }
 
 [data-site="tiktok"] svg {

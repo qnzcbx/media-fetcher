@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"media-fetcher/core/extractor"
+	"media-fetcher/core/extractor/baidu"
 	"media-fetcher/core/extractor/quark"
 )
 
@@ -26,6 +27,9 @@ func TestValidateFileShareDownload(t *testing.T) {
 	}
 	if err := validateDownload(valid, quark.SiteID); err != nil {
 		t.Fatalf("expected valid quark file download, got %v", err)
+	}
+	if err := validateDownload(valid, baidu.SiteID); err != nil {
+		t.Fatalf("expected valid baidu file download, got %v", err)
 	}
 	if err := validateDownload(valid, "bilibili"); err == nil {
 		t.Fatalf("expected error for non-quark site with FileDownload")
@@ -52,7 +56,7 @@ func TestClassifyQuarkMediaErrorsAndRedaction(t *testing.T) {
 	if code != "transfer_required" {
 		t.Fatalf("code=%q want transfer_required", code)
 	}
-	if !strings.Contains(msg, "MFetch 转存") || !strings.Contains(msg, "2.00 GB") {
+	if !strings.Contains(msg, "网盘临时中转") || !strings.Contains(msg, "2.00 GB") {
 		t.Fatalf("unexpected transfer message: %q", msg)
 	}
 
@@ -66,8 +70,8 @@ func TestClassifyQuarkMediaErrorsAndRedaction(t *testing.T) {
 		t.Fatalf("got %q want cloud_capacity_exceeded", got)
 	}
 
-	detail := sanitizeErrorDetail("failed stoken=abc12345 passcode=mJJ8 __puus=secret_val https://pan.quark.cn/s/abc?pwd=mJJ8")
-	for _, leak := range []string{"abc12345", "mJJ8", "secret_val", "pan.quark.cn"} {
+	detail := sanitizeErrorDetail("failed stoken=abc12345 bduss=bduss_secret randsk=rk_secret passcode=mJJ8 __puus=secret_val https://pan.quark.cn/s/abc?pwd=mJJ8 https://pan.baidu.com/s/1xyz?pwd=7k9p")
+	for _, leak := range []string{"abc12345", "bduss_secret", "rk_secret", "mJJ8", "secret_val", "pan.quark.cn", "pan.baidu.com"} {
 		if strings.Contains(detail, leak) {
 			t.Fatalf("sensitive value %q leaked in sanitized detail: %q", leak, detail)
 		}

@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/unicode"
 )
 
 func viewerTestRecord(t *testing.T, path, id, kind string, data []byte) DownloadRecord {
@@ -145,6 +148,110 @@ func TestLocalReaderUsesOnlyRegisteredImages(t *testing.T) {
 	}
 	if _, err := s.ReadLocalDocument(view.Token); err == nil {
 		t.Fatal("移除历史记录后还可以读取正文")
+	}
+}
+
+func TestLocalReaderDecodesGB18030UTF16AndRejectsBinary(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("本地查看复用 Windows 路径校验")
+	}
+	const sample = "第一章 江湖救急\r\n平行世界的诸位速来！这是一段中文测试正文。"
+	gbkBytes, err := simplifiedchinese.GB18030.NewEncoder().Bytes([]byte(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	utf16LEBytes, err := unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewEncoder().Bytes([]byte(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	utf16BEBytes, err := unicode.UTF16(unicode.BigEndian, unicode.UseBOM).NewEncoder().Bytes([]byte(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := &DesktopService{historyDir: t.TempDir()}
+	local := t.TempDir()
+	recGBK := viewerTestRecord(t, filepath.Join(local, "novel_gbk.txt"), "gbk", "document", gbkBytes)
+	recU16LE := viewerTestRecord(t, filepath.Join(local, "novel_u16le.txt"), "u16le", "document", utf16LEBytes)
+	recU16BE := viewerTestRecord(t, filepath.Join(local, "novel_u16be.txt"), "u16be", "document", utf16BEBytes)
+	recBin := viewerTestRecord(t, filepath.Join(local, "fake.txt"), "bin", "document", []byte{0x00, 0x01, 0x02, 0xff, 0x00, 0x89})
+	if err := writeHistory(s.historyDir, []DownloadRecord{recGBK, recU16LE, recU16BE, recBin}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		id   string
+	}{
+		{"GB18030/GBK", recGBK.ID},
+		{"UTF-16 LE BOM", recU16LE.ID},
+		{"UTF-16 BE BOM", recU16BE.ID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view, err := s.OpenLocalView(tc.id)
+			if err != nil {
+				t.Fatalf("OpenLocalView(%s): %v", tc.name, err)
+			}
+			defer s.CloseLocalView(view.Token)
+			got, err := s.ReadLocalDocument(view.Token)
+			if err != nil {
+				t.Fatalf("ReadLocalDocument(%s): %v", tc.name, err)
+			}
+			if !strings.Contains(got.HTML, "第一章 江湖救急") || !strings.Contains(got.HTML, "平行世界的诸位速来") {
+				t.Fatalf("解码内容不匹配: %s", got.HTML)
+			}
+		})
+	}
+
+	binView, err := s.OpenLocalView(recBin.ID)
+	if err != nil {
+		t.Fatalf("OpenLocalView(bin): %v", err)
+	}
+	defer s.CloseLocalView(binView.Token)
+	if _, err := s.ReadLocalDocument(binView.Token); err == nil {
+		t.Fatal("含 NUL 字节的二进制伪装文本应被拒绝")
+	}
+
+	// 验证 TXT 小说自动章节/分卷目录识别（同时排除正文句子误判与单行普通文本误判）
+	novel := strings.Join([]string{
+		"楔子 平行世界",
+		"故事从这里开始。",
+		"",
+		"第一卷 初入江湖",
+		"第1章 江湖救急",
+		"“第一章他就已经出发了。”",
+		"第二章 诸位速来",
+		"正文继续。",
+		"番外 后日谈",
+		"尾声正文。",
+	}, "\n")
+	gbkNovel, err := simplifiedchinese.GB18030.NewEncoder().Bytes([]byte(novel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recNovel := viewerTestRecord(t, filepath.Join(local, "chapters_gbk.txt"), "novel", "document", gbkNovel)
+	if err := writeHistory(s.historyDir, []DownloadRecord{recNovel}); err != nil {
+		t.Fatal(err)
+	}
+	novelView, err := s.OpenLocalView(recNovel.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := s.ReadLocalDocument(novelView.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTitles := []string{"楔子 平行世界", "第一卷 初入江湖", "第1章 江湖救急", "第二章 诸位速来", "番外 后日谈"}
+	if len(doc.Sections) != len(wantTitles) {
+		t.Fatalf("章节目录数量不符: got=%+v want=%v", doc.Sections, wantTitles)
+	}
+	for i, title := range wantTitles {
+		if doc.Sections[i].Title != title {
+			t.Fatalf("第 %d 项目录标题 = %q, want %q", i, doc.Sections[i].Title, title)
+		}
+	}
+	if doc.Sections[1].Level != 1 || doc.Sections[2].Level != 2 {
+		t.Fatalf("分卷与章节层级不符: %+v", doc.Sections)
 	}
 }
 

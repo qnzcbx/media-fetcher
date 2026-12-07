@@ -1,7 +1,7 @@
 import { computed, ref, type Ref } from "vue";
 import { DesktopService, type ArticleArchiveOptions, type Episode, type BookArchiveOptions, type BookSourceWork, type BookTextSource, type FileDownloadOptions, type LofterArchiveOptions, type MediaInfoResponse, type MediaSelection } from "../mygo";
 import { audioKey, getUniqueVideoStreams } from "../utils/media";
-import { extractQuarkPasscode } from "../utils/url";
+import { extractCloudPasscode } from "../utils/url";
 import { closeActiveActionMenu } from "./useActionMenu";
 import { canUnlock, resolveParseTarget, type useCredentials } from "./useCredentials";
 import type { GalleryCard, useDownloads } from "./useDownloads";
@@ -10,7 +10,7 @@ import { useMediaPreview } from "./useMediaPreview";
 import { useMediaSelection } from "./useMediaSelection";
 
 interface WorkflowOptions {
-  credentials: Pick<ReturnType<typeof useCredentials>, "ensureInitialized" | "isInitialized" | "credentialError" | "getActiveAccountId" | "loginBilibili" | "loginQuark">;
+  credentials: Pick<ReturnType<typeof useCredentials>, "ensureInitialized" | "isInitialized" | "credentialError" | "getActiveAccountId" | "loginBilibili" | "loginQuark" | "loginBaidu">;
   downloads: Pick<ReturnType<typeof useDownloads>, "submitting" | "doDownload">;
   downloadDirectory: Readonly<Ref<string>>;
   isHome: () => boolean;
@@ -38,7 +38,7 @@ const quickGifSelection = (media: MediaInfoResponse): MediaSelection | undefined
 };
 
 export function useMediaWorkflow(options: WorkflowOptions) {
-  const { ensureInitialized, isInitialized, credentialError, getActiveAccountId, loginBilibili, loginQuark } = options.credentials;
+  const { ensureInitialized, isInitialized, credentialError, getActiveAccountId, loginBilibili, loginQuark, loginBaidu } = options.credentials;
   const { submitting, doDownload } = options.downloads;
   const {
     isParsing,
@@ -164,11 +164,14 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     let captured: { cardId: string; preview?: string } | undefined;
     try {
       const ready = await ensureInitialized();
-      if (!ready && (target.siteId === "bilibili" || target.siteId === "quark")) {
+      if (!ready && (target.siteId === "bilibili" || target.siteId === "quark" || target.siteId === "baidu")) {
         parseError.value = credentialError.value;
         return;
       }
-      const extractedPasscode = target.siteId === "quark" ? extractQuarkPasscode(input) : "";
+      const extractedPasscode =
+        target.siteId === "quark" || target.siteId === "baidu"
+          ? extractCloudPasscode(input, target.siteId)
+          : "";
       fileSharePasscode.value = extractedPasscode;
       if (target.siteId !== "booksource") target = resolveParseTarget(input, getActiveAccountId);
       if (url.value === input) url.value = target.url;
@@ -426,9 +429,10 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     canUnlock(mediaInfo.value, isInitialized.value, getActiveAccountId("bilibili")),
   );
 
-  const isQuarkLoggedIn = computed(() =>
-    isInitialized.value && Boolean(getActiveAccountId("quark")),
-  );
+  const isFileShareLoggedIn = computed(() => {
+    const siteId = mediaInfo.value?.fileShare?.siteId;
+    return Boolean(siteId && isInitialized.value && getActiveAccountId(siteId));
+  });
 
   const handleFileSharePasscode = async (code: string) => {
     const original = snapshot;
@@ -441,9 +445,11 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     if (res) applyResult(original.url, res);
   };
 
-  const handleQuarkLogin = () => {
+  const handleFileShareLogin = () => {
     const original = snapshot;
-    void loginQuark(async (accountId, isCurrent) => {
+    const siteId = original?.media.fileShare?.siteId;
+    const loginFn = siteId === "baidu" ? loginBaidu : loginQuark;
+    void loginFn(async (accountId, isCurrent) => {
       if (!original || !original.media.fileShare) return;
       const canApply = () =>
         isCurrent() && snapshot === original && mediaInfo.value === original.media;
@@ -507,13 +513,13 @@ export function useMediaWorkflow(options: WorkflowOptions) {
   };
 
   return {
-    url, fileSharePasscode, isQuarkLoggedIn, mediaInfo, isParsing, isPreparing, parsingSiteId, parseError, episodeError,
+    url, fileSharePasscode, isFileShareLoggedIn, mediaInfo, isParsing, isPreparing, parsingSiteId, parseError, episodeError,
     switchingSource, sourceSwitchError, discoveringSources, discoveryNotice,
     episodeOptions, selectedEpisodeURL, previewMap, selectedImages, toggleImage, toggleAllImages,
     selectedVideoID, selectedVideoCodec, selectedVideoGroupKey, selectedVideoKey, selectedAudioID, selectedAudioKey,
     selectVideo, selectAudio, uniqueVideoStreams, showUnlockCard, handleParse, closeResourcePicker,
     handleEpisode, handleStartDownload, handleLofterCollection, handleCollectionDownload, handleArticleArchive,
-    handleFileSharePasscode, handleQuarkLogin, handleFileShareDownload,
+    handleFileSharePasscode, handleFileShareLogin, handleFileShareDownload,
     handleSwitchBookSource, handleDiscoverBookSources, handleCancelBookSourceDiscovery, handleUnlock,
   };
 }

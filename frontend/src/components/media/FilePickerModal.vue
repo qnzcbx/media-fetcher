@@ -14,9 +14,9 @@ import {
   Folder,
   KeyRound,
   LogIn,
-  X,
 } from "@lucide/vue";
 import BrandIcon from "../icons/BrandIcon.vue";
+import ResourcePickerFrame from "./ResourcePickerFrame.vue";
 import { listShareDirectory } from "../../api/media";
 import type {
   FileDownloadOptions,
@@ -26,6 +26,7 @@ import type {
 } from "../../mygo";
 import { formatFileSize } from "../../utils/fileMetadata";
 import { parseErrorMessage } from "../../utils/parseError";
+import { ALL_HOME_SITES } from "../../utils/supportedSites";
 
 interface BreadcrumbNode {
   id: string;
@@ -65,7 +66,6 @@ const rootId = computed(() => share.value.rootId || "0");
 
 const passcodeInput = ref(props.passcode || "");
 const lastRejectedPasscode = ref("");
-const useTempTransfer = ref(true);
 const autoExtract = ref(false);
 
 const breadcrumbs = ref<BreadcrumbNode[]>([{ id: rootId.value, name: "根目录" }]);
@@ -75,7 +75,9 @@ const loadingMore = ref(false);
 const dirError = ref("");
 const selectedMap = ref<Map<string, SelectedEntry>>(new Map());
 
-const currentDir = computed(() => breadcrumbs.value[breadcrumbs.value.length - 1] ?? { id: rootId.value, name: "根目录" });
+const currentDir = computed(
+  () => breadcrumbs.value[breadcrumbs.value.length - 1] ?? { id: rootId.value, name: "根目录" },
+);
 const currentEntry = computed<DirCacheEntry>(() => {
   const cached = dirCache.value.get(currentDir.value.id);
   if (cached) return cached;
@@ -104,7 +106,6 @@ watch(
       breadcrumbs.value = [{ id: rootId.value, name: "根目录" }];
       selectedMap.value = new Map();
       dirError.value = "";
-      useTempTransfer.value = true;
       autoExtract.value = false;
     }
     const nextCache = new Map<string, DirCacheEntry>();
@@ -119,7 +120,11 @@ watch(
   { immediate: true },
 );
 
-const platformLabel = computed(() => (share.value.siteId === "quark" ? "夸克网盘" : share.value.siteId));
+const siteMeta = computed(() =>
+  ALL_HOME_SITES.find((site) => site.id === share.value.siteId),
+);
+const platformLabel = computed(() => siteMeta.value?.label || share.value.siteId);
+const shareTitle = computed(() => share.value.title || props.media.title || "网盘分享");
 
 const accessBadge = computed(() => {
   if (share.value.needsPasscode) return { label: "需要提取码", tone: "warning" };
@@ -150,7 +155,7 @@ const fetchDirectory = async (parentId: string, page: number, append: boolean) =
       parentId,
       page,
     );
-    const prev = append ? dirCache.value.get(parentId)?.items ?? [] : [];
+    const prev = append ? (dirCache.value.get(parentId)?.items ?? []) : [];
     const merged = [...prev];
     const seen = new Set(prev.map((item) => item.id));
     for (const item of res.items ?? []) {
@@ -300,7 +305,7 @@ const itemSizeText = (item: FileItem) => {
 const resolveFileIcon = (item: FileItem) => {
   if (item.kind === "directory") return Folder;
   const ext = (item.extension || item.name.split(".").pop() || "").toLowerCase();
-  if (["zip", "rar", "7z", "tar", "gz", "bz2", "xz"].includes(ext)) return FileArchive;
+  if (["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst"].includes(ext)) return FileArchive;
   if (["mp4", "mkv", "mov", "webm", "m4v", "avi"].includes(ext)) return FileVideo;
   if (["mp3", "flac", "wav", "m4a", "aac", "ogg", "opus"].includes(ext)) return FileAudio;
   if (["jpg", "jpeg", "png", "webp", "gif", "bmp", "avif"].includes(ext)) return FileImage;
@@ -313,76 +318,68 @@ const handleDownload = () => {
   emit("download", {
     passcode: props.passcode || passcodeInput.value.trim(),
     selections: [...selectedMap.value.values()].map((entry) => entry.selection),
-    confirmTransfer: useTempTransfer.value,
-    cleanupTempTransfer: useTempTransfer.value,
-    transferDirName: useTempTransfer.value ? "MFetch 临时转存" : "MFetch 转存",
     autoExtract: autoExtract.value,
   });
 };
 </script>
 
 <template>
-  <div class="modal-overlay" @click.self="!busy && emit('close')">
-    <div class="picker-modal" role="dialog" aria-modal="true" :aria-label="share.title || '网盘文件选择'">
-      <header class="picker-header">
-        <div class="header-main">
+  <ResourcePickerFrame
+    auto-height
+    overlay-click-close
+    :close-disabled="busy"
+    @close="emit('close')"
+  >
+    <template #header>
+      <div class="header-content">
+        <h3 id="resource-picker-title" class="share-title" :title="shareTitle">{{ shareTitle }}</h3>
+        <div class="header-badges">
           <span class="site-chip" :data-site="share.siteId">
-            <BrandIcon v-if="share.siteId === 'quark'" name="quark" :size="15" />
+            <BrandIcon v-if="siteMeta" :name="siteMeta.id" :size="14" />
             <span>{{ platformLabel }}</span>
           </span>
           <span class="status-pill" :class="`tone-${accessBadge.tone}`">{{ accessBadge.label }}</span>
         </div>
-        <button
-          type="button"
-          class="close-btn"
-          aria-label="关闭"
-          :disabled="busy"
-          @click="emit('close')"
-        >
-          <X :size="18" />
-        </button>
-      </header>
+      </div>
+    </template>
 
-      <div class="share-title-row">
-        <h3 class="share-title" :title="share.title || media.title">{{ share.title || media.title || "网盘分享" }}</h3>
+    <!-- 提取码输入态 -->
+    <section v-if="share.needsPasscode" class="passcode-panel">
+      <div class="passcode-icon">
+        <KeyRound :size="24" />
+      </div>
+      <p class="passcode-hint">该网盘分享受提取码保护，请输入提取码以浏览文件列表。</p>
+      <form class="passcode-form" @submit.prevent="handleSubmitPasscode">
+        <input
+          v-model="passcodeInput"
+          type="text"
+          class="passcode-input"
+          placeholder="请输入 4 位提取码"
+          autocomplete="off"
+          spellcheck="false"
+          maxlength="12"
+          :disabled="parsing"
+        />
+        <button type="submit" class="btn-primary passcode-btn" :disabled="!canSubmitPasscode">
+          {{ parsing ? "验证中..." : "验证提取码" }}
+        </button>
+      </form>
+      <p v-if="share.passcodeError || error" class="error-msg" role="alert">
+        {{ share.passcodeError || error }}
+      </p>
+    </section>
+
+    <!-- 目录浏览与文件选择态 -->
+    <template v-else>
+      <div v-if="!isLoggedIn || share.needsLogin" class="login-banner">
+        <span class="login-banner-text">当前为匿名浏览模式，下载{{ platformLabel }}文件需要先登录账号。</span>
+        <button type="button" class="login-banner-btn" @click="emit('login')">
+          <LogIn :size="14" />
+          <span>扫码登录</span>
+        </button>
       </div>
 
-      <!-- 提取码输入区 -->
-      <section v-if="share.needsPasscode" class="passcode-panel">
-        <div class="passcode-icon">
-          <KeyRound :size="24" />
-        </div>
-        <p class="passcode-hint">该网盘分享受提取码保护，请输入提取码以浏览文件列表。</p>
-        <form class="passcode-form" @submit.prevent="handleSubmitPasscode">
-          <input
-            v-model="passcodeInput"
-            type="text"
-            class="passcode-input"
-            placeholder="请输入 4 位提取码"
-            autocomplete="off"
-            spellcheck="false"
-            maxlength="12"
-            :disabled="parsing"
-          />
-          <button type="submit" class="btn-primary passcode-btn" :disabled="!canSubmitPasscode">
-            {{ parsing ? "验证中..." : "验证提取码" }}
-          </button>
-        </form>
-        <p v-if="share.passcodeError || error" class="inline-error" role="alert">
-          {{ share.passcodeError || error }}
-        </p>
-      </section>
-
-      <!-- 目录浏览与文件选择区 -->
-      <template v-else>
-        <div v-if="!isLoggedIn || share.needsLogin" class="login-banner">
-          <span class="login-banner-text">当前为匿名浏览模式，下载夸克网盘文件需要先登录夸克账号。</span>
-          <button type="button" class="login-banner-btn" @click="emit('login')">
-            <LogIn :size="14" />
-            <span>扫码登录</span>
-          </button>
-        </div>
-
+      <div class="file-browser-box">
         <div class="dir-toolbar">
           <div class="dir-nav">
             <button
@@ -412,16 +409,14 @@ const handleDownload = () => {
             </nav>
           </div>
 
-          <div class="dir-actions">
-            <button
-              type="button"
-              class="select-all-btn"
-              :disabled="currentEntry.items.length === 0 || loadingDir"
-              @click="toggleSelectAllCurrent"
-            >
-              {{ allCurrentSelected ? "取消全选当前页" : "全选当前页" }}
-            </button>
-          </div>
+          <button
+            type="button"
+            class="select-all-btn"
+            :disabled="currentEntry.items.length === 0 || loadingDir"
+            @click="toggleSelectAllCurrent"
+          >
+            {{ allCurrentSelected ? "取消全选当前页" : "全选当前页" }}
+          </button>
         </div>
 
         <div class="file-list themed-scrollbar">
@@ -484,87 +479,71 @@ const handleDownload = () => {
             </div>
           </template>
         </div>
+      </div>
 
-        <label class="transfer-opt">
-          <input v-model="useTempTransfer" type="checkbox" :disabled="busy" />
-          <span class="transfer-opt-body">
-            <span class="transfer-opt-title">直链不可用时自动临时中转并清理</span>
-            <span class="transfer-opt-desc">优先免转存直下；若夸克拦截直链，则借用网盘「MFetch 临时转存」中转并在结束后清理本次副本。</span>
-          </span>
-        </label>
+      <p v-if="error" class="error-msg" role="alert">{{ error }}</p>
+    </template>
 
-        <label class="transfer-opt transfer-opt--compact">
-          <input v-model="autoExtract" type="checkbox" :disabled="busy" />
-          <span class="transfer-opt-body">
-            <span class="transfer-opt-title">下载完成后自动解压（保留原压缩包）</span>
-            <span class="transfer-opt-desc">默认关闭；仅在压缩包及所需分卷完整下载后自动解压到同名文件夹，解压失败不影响下载结果。</span>
-          </span>
-        </label>
-
-        <p v-if="error" class="inline-error footer-error" role="alert">{{ error }}</p>
-
-        <footer class="picker-footer">
+    <template v-if="!share.needsPasscode" #footer>
+      <div class="picker-footer">
+        <div class="footer-meta">
           <span class="selection-summary">{{ selectionSummaryText }}</span>
-          <button
-            type="button"
-            class="btn-primary download-btn"
-            :disabled="selectionStats.total === 0 || busy"
-            @click="handleDownload"
+          <label
+            class="extract-toggle"
+            title="默认关闭；仅在压缩包及所需分卷完整下载后自动解压到同名文件夹，保留原压缩包，解压失败不影响下载结果。"
           >
-            <Download :size="16" />
-            <span>{{ busy ? "正在提交..." : "下载所选文件" }}</span>
-          </button>
-        </footer>
-      </template>
-    </div>
-  </div>
+            <input v-model="autoExtract" type="checkbox" :disabled="busy" />
+            <span>下载完成后自动解压（保留原压缩包）</span>
+          </label>
+        </div>
+        <button
+          type="button"
+          class="btn-primary download-btn"
+          :disabled="selectionStats.total === 0 || busy"
+          @click="handleDownload"
+        >
+          <Download :size="16" />
+          <span>{{ busy ? "正在提交..." : "下载所选文件" }}</span>
+        </button>
+      </div>
+    </template>
+  </ResourcePickerFrame>
 </template>
 
 <style scoped>
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: var(--overlay-bg);
-  backdrop-filter: blur(4px);
-}
-
-.picker-modal {
-  display: flex;
-  flex-direction: column;
-  width: min(680px, 100%);
-  max-height: min(640px, calc(100vh - 32px));
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  box-shadow: 0 20px 50px var(--shadow-color);
-  overflow: hidden;
-  color: var(--text-main);
-}
-
-.picker-header {
+.header-content {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 18px 8px;
-}
-
-.header-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
+}
+
+.share-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+
+.header-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .site-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: var(--input-bg);
   color: var(--text-main);
@@ -573,7 +552,7 @@ const handleDownload = () => {
 }
 
 .status-pill {
-  padding: 3px 8px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
@@ -591,44 +570,12 @@ const handleDownload = () => {
   color: var(--text-sub);
 }
 
-.close-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-sub);
-  cursor: pointer;
-}
-.close-btn:hover:not(:disabled) {
-  background: var(--hover-bg);
-  color: var(--text-main);
-}
-
-.share-title-row {
-  padding: 0 18px 12px;
-  border-bottom: 1px solid var(--border);
-}
-
-.share-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .passcode-panel {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 14px;
-  padding: 32px 24px 36px;
+  padding: 20px 12px 24px;
   text-align: center;
 }
 
@@ -677,13 +624,15 @@ const handleDownload = () => {
 }
 
 .login-banner {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 18px;
+  padding: 10px 14px;
   background: var(--selection-soft);
-  border-bottom: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: 10px;
   font-size: 13px;
 }
 
@@ -709,12 +658,24 @@ const handleDownload = () => {
   background: var(--hover-bg);
 }
 
+.file-browser-box {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--card-bg);
+}
+
 .dir-toolbar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 18px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-color);
 }
@@ -802,9 +763,9 @@ const handleDownload = () => {
 
 .file-list {
   flex: 1;
-  min-height: 180px;
+  min-height: 0;
   overflow-y: auto;
-  padding: 6px 10px;
+  padding: 6px 8px;
 }
 
 .list-placeholder {
@@ -813,9 +774,13 @@ const handleDownload = () => {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-height: 160px;
+  min-height: 112px;
   color: var(--text-sub);
   font-size: 13px;
+}
+
+.error-text {
+  color: var(--danger);
 }
 
 .retry-btn {
@@ -832,9 +797,9 @@ const handleDownload = () => {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
+  min-height: 42px;
   padding: 6px 10px;
-  border-radius: 9px;
+  border-radius: 8px;
   cursor: pointer;
   transition: background-color 0.14s ease;
 }
@@ -868,7 +833,7 @@ const handleDownload = () => {
   color: var(--text-sub);
 }
 .row-icon.is-folder {
-  color: #4e6ef2;
+  color: var(--primary-hover);
 }
 
 .row-info {
@@ -935,79 +900,61 @@ const handleDownload = () => {
   background: var(--hover-bg);
 }
 
-.transfer-opt {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 10px 18px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-color);
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--text-sub);
-  cursor: pointer;
-}
-.transfer-opt input {
-  margin-top: 3px;
-  flex-shrink: 0;
-}
-.transfer-opt-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.transfer-opt-title {
-  color: var(--text-main);
-  font-weight: 500;
-}
-.transfer-opt-desc {
-  color: var(--text-sub);
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-
-.inline-error {
-  margin: 0;
-  font-size: 13px;
-  color: var(--danger);
-}
-
-.footer-error {
-  padding: 8px 18px 0;
-}
-
 .picker-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 18px;
-  border-top: 1px solid var(--border);
-  background: var(--card-bg);
+  gap: 16px;
+}
+
+.footer-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .selection-summary {
   font-size: 13px;
-  color: var(--text-sub);
+  color: var(--text-main);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.extract-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-sub);
+  cursor: pointer;
+  user-select: none;
+  width: fit-content;
+}
+
+.extract-toggle input {
+  margin: 0;
+  flex-shrink: 0;
 }
 
 .download-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 36px;
-  padding: 0 16px;
+  height: 38px;
+  padding: 0 18px;
   white-space: nowrap;
   flex-shrink: 0;
+  font-size: 14px;
 }
 
-@media (max-width: 540px) {
+@media (max-width: 520px) {
   .picker-footer {
     flex-direction: column;
     align-items: stretch;
+    gap: 10px;
   }
   .download-btn {
     justify-content: center;

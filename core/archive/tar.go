@@ -87,7 +87,10 @@ func tarEntryFromHeader(h *tar.Header) (Entry, bool) {
 	}
 }
 
-func scanTarEntries(archivePath string, format Format, limits Limits) ([]Entry, int64, error) {
+func scanTarEntries(ctx context.Context, archivePath string, format Format, limits Limits) ([]Entry, int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
 	tr, closeFn, err := openTarStream(archivePath, format)
 	if err != nil {
 		return nil, 0, err
@@ -97,6 +100,9 @@ func scanTarEntries(archivePath string, format Format, limits Limits) ([]Entry, 
 	var entries []Entry
 	var totalUncompressed int64
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
@@ -121,7 +127,7 @@ func scanTarEntries(archivePath string, format Format, limits Limits) ([]Entry, 
 
 func extractTar(ctx context.Context, vol *VolumeSet, format Format, root *os.Root, opts ExtractOptions, limits Limits, selector *entrySelector) (*ExtractResult, error) {
 	// 第一遍流式预检：确保所有待解压条目路径安全、无链接条目且在资源/磁盘限额内。
-	allEntries, _, err := scanTarEntries(vol.EntryPath, format, limits)
+	allEntries, _, err := scanTarEntries(ctx, vol.EntryPath, format, limits)
 	if err != nil {
 		return nil, err
 	}

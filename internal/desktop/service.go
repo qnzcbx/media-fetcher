@@ -27,6 +27,7 @@ import (
 	"media-fetcher/core/booksource"
 	"media-fetcher/core/downloader"
 	"media-fetcher/core/extractor"
+	"media-fetcher/core/extractor/baidu"
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/quark"
@@ -41,6 +42,8 @@ type DesktopService struct {
 	credService     *auth.CredentialService
 	quarkQRMu       sync.Mutex
 	quarkQR         *auth.QuarkQRLoginCoordinator
+	baiduQRMu       sync.Mutex
+	baiduQR         *auth.BaiduQRLoginCoordinator
 	registry        *extractor.Registry
 	bookSourcesMu   sync.RWMutex
 	bookSources     *mediacore.BookSources
@@ -513,6 +516,8 @@ func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
 		opt.Passcode = strings.TrimSpace(opt.Passcode)
 		if opt.Passcode == "" {
 			if _, pwd, perr := quark.ParseShareInput(params.URL); perr == nil && pwd != "" {
+				opt.Passcode = pwd
+			} else if _, pwd, perr := baidu.ParseShareInput(params.URL); perr == nil && pwd != "" {
 				opt.Passcode = pwd
 			}
 		}

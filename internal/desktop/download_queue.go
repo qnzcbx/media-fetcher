@@ -28,6 +28,16 @@ type DownloadSettings struct {
 	SpeedLimit         int64 `json:"speedLimit"`
 	AutoResume         bool  `json:"autoResume"`
 	AllowBookSourceTun bool  `json:"allowBookSourceTun"`
+	CloudTempTransfer  bool  `json:"cloudTempTransfer"`
+}
+
+func defaultDownloadSettings() DownloadSettings {
+	return DownloadSettings{
+		ParallelTasks:     3,
+		Connections:       downloader.MaxTaskConnections,
+		Adaptive:          true,
+		CloudTempTransfer: true,
+	}
 }
 
 type DownloadTask struct {
@@ -69,7 +79,7 @@ type downloadQueueFile struct {
 
 func (s *DesktopService) settingsLocked() DownloadSettings {
 	if s.downloadSettings.ParallelTasks == 0 {
-		s.downloadSettings = DownloadSettings{ParallelTasks: 3, Connections: downloader.MaxTaskConnections, Adaptive: true}
+		s.downloadSettings = defaultDownloadSettings()
 	}
 	return s.downloadSettings
 }
@@ -123,7 +133,7 @@ func (s *DesktopService) loadDownloadQueue() error {
 		s.queueReadOnly = true
 		return err
 	}
-	var data downloadQueueFile
+	data := downloadQueueFile{Settings: defaultDownloadSettings()}
 	parseErr := json.Unmarshal(b, &data)
 	// 保存过的偏好受当前预算约束，调整连接上限时保留原有任务。
 	data.Settings.Connections = min(data.Settings.Connections, downloader.MaxTaskConnections)

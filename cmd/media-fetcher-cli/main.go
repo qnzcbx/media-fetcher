@@ -58,6 +58,8 @@ func run(ctx context.Context, args []string, newRegistry func(*auth.CredentialSe
 		err = handleBiliQR(ctx, args[1:])
 	case "quark-qr":
 		err = handleQuarkQR(ctx, args[1:])
+	case "baidu-qr":
+		err = handleBaiduQR(ctx, args[1:])
 	case "runtime":
 		err = handleRuntime(ctx)
 	case "version":
@@ -90,6 +92,7 @@ func printUsage() {
   media-fetcher-cli accounts                        查看已保存的站点账号列表（脱敏）
   media-fetcher-cli bili-qr                         申请 Bilibili 扫码登录会话
   media-fetcher-cli quark-qr                        申请夸克网盘扫码登录会话
+  media-fetcher-cli baidu-qr                        申请百度网盘扫码登录会话
   media-fetcher-cli runtime                         检查运行组件（yt-dlp / JS / FFmpeg）状态与来源
   media-fetcher-cli version                         查看版本信息`)
 }

@@ -77,6 +77,15 @@ export const brands = {
       { tag: "path", attrs: { d: "M24 21v9.5m0 0l-3.6-3.6m3.6 3.6l3.6-3.6" } },
     ],
   },
+  baidu: {
+    name: "百度网盘", viewBox: "0 0 48 48", color: "#06a7ff",
+    source: "Media Fetcher original geometric glyph",
+    license: "MIT", style: "outline", defaultStrokeWidth: 2.8,
+    shapes: [
+      { tag: "path", attrs: { d: "M15 36h19a7.2 7.2 0 0 0 1.6-14.22A10.6 10.6 0 0 0 14.8 19.6A8.2 8.2 0 0 0 15 36Z" } },
+      { tag: "path", attrs: { d: "M19.5 27.5a2.6 2.6 0 1 0 5.2 0a2.6 2.6 0 1 0-5.2 0ZM26.8 26.8a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z" } },
+    ],
+  },
   twitter: {
     name: "X", viewBox: "-2.5 -2.5 29 29", color: "var(--text-main)",
     source: "https://simpleicons.org/?q=x", license: "CC0-1.0", style: "solid",

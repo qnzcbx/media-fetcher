@@ -85,6 +85,13 @@ export interface AudioStream {
   bandwidth: number;
 }
 
+/** BaiduQRSession 百度网盘前端二维码会话信息。 */
+export interface BaiduQRSession {
+  qrcodeKey: string;
+  url: string;
+  imageDataUrl?: string;
+}
+
 export interface BatchResult {
   succeeded: number;
   failed: number;
@@ -275,6 +282,7 @@ export interface DownloadSettings {
   speedLimit: number;
   autoResume: boolean;
   allowBookSourceTun: boolean;
+  cloudTempTransfer: boolean;
 }
 
 export interface DownloadTask {
@@ -669,6 +677,8 @@ export const DesktopService = {
   fetchPreviewBase64: bind<[string, string], string>("DesktopService.FetchPreviewBase64", (imgUrl: string, siteId: string) => [imgUrl, siteId]),
   /** GalleryThumbnail 仅按可见卡片请求的历史记录 ID 按需读取或补齐缩略图。 */
   galleryThumbnail: bind<[string], string>("DesktopService.GalleryThumbnail", (id: string) => [id]),
+  /** GenerateBaiduQRCode 生成百度网盘官方 Passport 扫码登录二维码。 */
+  generateBaiduQRCode: bind<[], BaiduQRSession>("DesktopService.GenerateBaiduQRCode", () => []),
   generateBiliQRCode: bind<[], BiliQRSession>("DesktopService.GenerateBiliQRCode", () => []),
   /** GenerateQuarkQRCode 生成夸克网盘官方扫码登录二维码。 */
   generateQuarkQRCode: bind<[], QuarkQRSession>("DesktopService.GenerateQuarkQRCode", () => []),
@@ -714,6 +724,8 @@ export const DesktopService = {
   openLocalImageFile: bind<[string, number], void>("DesktopService.OpenLocalImageFile", (token: string, index: number) => [token, index]),
   openLocalView: bind<[string], LocalView>("DesktopService.OpenLocalView", (id: string) => [id]),
   pauseDownload: bind<[string], void>("DesktopService.PauseDownload", (taskID: string) => [taskID]),
+  /** PollBaiduQRCode 读取百度网盘扫码登录会话状态，确认后写入加密凭证库。 */
+  pollBaiduQRCode: bind<[string], PollResult>("DesktopService.PollBaiduQRCode", (qrcodeKey: string) => [qrcodeKey]),
   pollBiliQRCode: bind<[string], PollResult>("DesktopService.PollBiliQRCode", (qrcodeKey: string) => [qrcodeKey]),
   /** PollQuarkQRCode 轮询夸克网盘扫码状态，确认后写入加密凭证库。 */
   pollQuarkQRCode: bind<[string], PollResult>("DesktopService.PollQuarkQRCode", (qrcodeKey: string) => [qrcodeKey]),

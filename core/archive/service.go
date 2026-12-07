@@ -45,7 +45,7 @@ func Inspect(ctx context.Context, archivePath, password string) (*ArchiveInfo, e
 	}
 	info.Format = format
 
-	entries, encrypted, needsPwdToList, solid, totalSize, err := scanAllEntries(vol, format, password, Limits{}.normalized())
+	entries, encrypted, needsPwdToList, solid, totalSize, err := scanAllEntries(ctx, vol, format, password, Limits{}.normalized())
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func ListDirectory(ctx context.Context, archivePath, password, dirPath string, p
 		return nil, err
 	}
 
-	entries, _, needsPwdToList, _, _, err := scanAllEntries(vol, format, password, Limits{}.normalized())
+	entries, _, needsPwdToList, _, _, err := scanAllEntries(ctx, vol, format, password, Limits{}.normalized())
 	if err != nil {
 		return nil, err
 	}
@@ -172,17 +172,20 @@ func Extract(ctx context.Context, archivePath string, opts ExtractOptions) (*Ext
 	}
 }
 
-func scanAllEntries(vol *VolumeSet, format Format, password string, limits Limits) (entries []Entry, encrypted bool, needsPwdToList bool, solid bool, totalSize int64, err error) {
+func scanAllEntries(ctx context.Context, vol *VolumeSet, format Format, password string, limits Limits) (entries []Entry, encrypted bool, needsPwdToList bool, solid bool, totalSize int64, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, false, false, 0, err
+	}
 	switch format {
 	case FormatZip:
-		entries, encrypted, totalSize, err = scanZipEntries(vol)
+		entries, encrypted, totalSize, err = scanZipEntries(ctx, vol, limits)
 		return entries, encrypted, false, false, totalSize, err
 	case Format7Z:
-		return scanSevenZipEntries(vol, password)
+		return scanSevenZipEntries(ctx, vol, password, limits)
 	case FormatRAR:
-		return scanRarEntries(vol, password)
+		return scanRarEntries(ctx, vol, password, limits)
 	case FormatTar, FormatTarGz, FormatTarBz2, FormatTarXz, FormatTarZst:
-		entries, totalSize, err = scanTarEntries(vol.EntryPath, format, limits)
+		entries, totalSize, err = scanTarEntries(ctx, vol.EntryPath, format, limits)
 		return entries, false, false, format != FormatTar, totalSize, err
 	case FormatGzip:
 		entries, err = scanGzipEntry(vol)
@@ -228,22 +231,23 @@ func allocateUniqueDir(parentDir, stem string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := os.MkdirAll(absParent, 0755); err != nil {
+		return "", err
+	}
 	for i := 0; i < 10000; i++ {
 		name := stem
 		if i > 0 {
 			name = fmt.Sprintf("%s (%d)", stem, i)
 		}
 		candidate := filepath.Join(absParent, name)
-		_, statErr := os.Lstat(candidate)
-		if os.IsNotExist(statErr) {
-			if err := os.MkdirAll(candidate, 0755); err != nil {
-				if os.IsExist(err) {
-					continue
-				}
-				return "", err
+		// 使用原子独占的 os.Mkdir，避免两个并发解压任务因 Lstat+MkdirAll 竞态落入同一目标目录。
+		if err := os.Mkdir(candidate, 0755); err != nil {
+			if os.IsExist(err) {
+				continue
 			}
-			return candidate, nil
+			return "", err
 		}
+		return candidate, nil
 	}
 	return "", fmt.Errorf("archive: 同名目标文件夹数量超出上限")
 }

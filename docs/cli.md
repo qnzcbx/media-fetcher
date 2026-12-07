@@ -1,6 +1,6 @@
 # 命令行使用
 
-CLI 与桌面端共用十四站装配、媒体下载、封装、文章归档、网盘通用文件下载和不可覆盖发布。同名文件自动顺延。批次部分成功时，CLI 保留已发布文件、列出成功与失败数并返回非零退出码。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
+CLI 与桌面端共用十五站装配、媒体下载、封装、文章归档、网盘通用文件下载和不可覆盖发布。同名文件自动顺延。批次部分成功时，CLI 保留已发布文件、列出成功与失败数并返回非零退出码。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
 
 Bilibili 和 YouTube 单视频可加上 `-resume` 保留可验证的轨道断点。中断后在相同输出位置重跑同一命令。指定轨道键可以固定已选规格。
 
@@ -12,9 +12,10 @@ go run ./cmd/media-fetcher-cli version
 go run ./cmd/media-fetcher-cli runtime
 go run ./cmd/media-fetcher-cli accounts
 
-# 申请 Bilibili / 夸克网盘终端扫码登录（凭证经本机 DPAPI 加密保存）
+# 申请 Bilibili / 夸克网盘 / 百度网盘终端扫码登录（凭证经本机 DPAPI 加密保存）
 go run ./cmd/media-fetcher-cli bili-qr
 go run ./cmd/media-fetcher-cli quark-qr
+go run ./cmd/media-fetcher-cli baidu-qr
 
 # 解析视频 / 帖子元数据及可用轨道（含 StreamKey）
 go run ./cmd/media-fetcher-cli extract "https://www.youtube.com/watch?v=jNQXAC9IVRw"
@@ -67,11 +68,15 @@ go run ./cmd/media-fetcher-cli download -chapters 1-3 -format epub -output ".\do
 go run ./cmd/media-fetcher-cli extract "https://book.qq.com/book-detail/59745972"
 go run ./cmd/media-fetcher-cli download -chapters 1-3 -format epub -output ".\downloads" -resume "https://book.qq.com/book-detail/59745972"
 
-# 夸克网盘：匿名浏览分享目录（支持 -passcode 提取码与 -dir 子目录），扫码登录后按原目录层级下载文件或文件夹
+# 夸克网盘 / 百度网盘：匿名浏览分享目录（支持 -passcode 提取码与 -dir 子目录），扫码登录后按原目录层级下载文件或文件夹
 go run ./cmd/media-fetcher-cli extract -passcode mJJ8 "https://pan.quark.cn/s/8d080634f207"
 go run ./cmd/media-fetcher-cli extract -passcode mJJ8 -dir DIR_FID -page 1 "https://pan.quark.cn/s/8d080634f207"
 go run ./cmd/media-fetcher-cli download -passcode mJJ8 -files 1,2 -output ".\downloads" -resume "https://pan.quark.cn/s/8d080634f207"
 go run ./cmd/media-fetcher-cli download -passcode mJJ8 -files 1 -confirm-transfer -output ".\downloads" "https://pan.quark.cn/s/8d080634f207"
+
+go run ./cmd/media-fetcher-cli extract -passcode 7k9P "https://pan.baidu.com/s/1xyZ987654321"
+go run ./cmd/media-fetcher-cli extract -passcode 7k9P -dir "/子目录" -page 1 "https://pan.baidu.com/s/1xyZ987654321"
+go run ./cmd/media-fetcher-cli download -passcode 7k9P -files 1 -confirm-transfer -output ".\downloads" -resume "https://pan.baidu.com/s/1xyZ987654321"
 
 # 本地压缩包：浏览目录或安全解压 ZIP / RAR / 7Z / TAR / TAR.GZ / GZIP 及分卷压缩包（不覆盖已有文件、保留原包）
 go run ./cmd/media-fetcher-cli archive list ".\downloads\pack.7z.001"
@@ -94,7 +99,7 @@ go run ./cmd/media-fetcher-cli archive extract -output ".\out" -entries "docs/re
 | `-video-only`、`-audio-only` | 仅下载指定类型的轨道 |
 | `-audio-format` | 音频输出，支持 `original`、`m4a`、`mp3` |
 | `-resume` | 保留 Bilibili、YouTube 单视频、LOFTER 合并 EPUB、原生小说归档及网盘文件下载的可验证断点，使用同一命令继续 |
-| `-passcode`、`-dir`、`-page`、`-files`、`-confirm-transfer`、`-cleanup-temp` | 夸克网盘专用参数：分别指定分享提取码、浏览/下载子目录 ID、目录分页、待下载序号或文件 ID、直链不可用时允许通过个人网盘中转下载，以及下载完成后是否自动清理本次临时副本（默认 `true`） |
+| `-passcode`、`-dir`、`-page`、`-files`、`-confirm-transfer`、`-cleanup-temp` | 网盘分享通用参数（夸克网盘 / 百度网盘）：分别指定分享提取码、浏览/下载子目录 ID（百度网盘为目录路径如 `/资料`）、目录分页、待下载序号或文件 ID、直链不可用时允许通过个人网盘临时中转下载，以及下载完成后是否自动清理本次临时副本（默认 `true`） |
 | `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号；X、Threads、Bluesky 的正文/图文/长文帖，以及番茄小说、晋江文学城、起点中文网与 QQ 阅读也使用 `-format` |
 | `-chapters` | 选择番茄小说、晋江文学城、起点中文网、QQ 阅读或本地书源的章节序号或区间（从 1 开始，如 `1,4-7`） |
 | `-export-partial` | 文学归档部分章节失败时，显式将已成功获取的章节导出为「（选集）」（默认关闭，不自动输出残缺成品） |

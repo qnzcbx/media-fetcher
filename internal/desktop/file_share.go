@@ -29,6 +29,13 @@ type QuarkQRSession struct {
 	URL       string `json:"url"`
 }
 
+// BaiduQRSession 百度网盘前端二维码会话信息。
+type BaiduQRSession struct {
+	QRCodeKey    string `json:"qrcodeKey"`
+	URL          string `json:"url"`
+	ImageDataURL string `json:"imageDataUrl,omitempty"`
+}
+
 func (s *DesktopService) quarkQRCoordinator() *auth.QuarkQRLoginCoordinator {
 	s.quarkQRMu.Lock()
 	defer s.quarkQRMu.Unlock()
@@ -36,6 +43,15 @@ func (s *DesktopService) quarkQRCoordinator() *auth.QuarkQRLoginCoordinator {
 		s.quarkQR = auth.NewQuarkQRLoginCoordinator(s.credService)
 	}
 	return s.quarkQR
+}
+
+func (s *DesktopService) baiduQRCoordinator() *auth.BaiduQRLoginCoordinator {
+	s.baiduQRMu.Lock()
+	defer s.baiduQRMu.Unlock()
+	if s.baiduQR == nil {
+		s.baiduQR = auth.NewBaiduQRLoginCoordinator(s.credService)
+	}
+	return s.baiduQR
 }
 
 // GenerateQuarkQRCode 生成夸克网盘官方扫码登录二维码。
@@ -64,6 +80,40 @@ func (s *DesktopService) PollQuarkQRCode(qrcodeKey string) (PollResult, error) {
 	if err != nil {
 		return PollResult{}, classifyMediaError(err)
 	}
+	return mapQRPollResult(res), nil
+}
+
+// GenerateBaiduQRCode 生成百度网盘官方 Passport 扫码登录二维码。
+func (s *DesktopService) GenerateBaiduQRCode() (BaiduQRSession, error) {
+	coord := s.baiduQRCoordinator()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	sess, err := coord.GenerateQRCode(ctx)
+	if err != nil {
+		return BaiduQRSession{}, classifyMediaError(err)
+	}
+	return BaiduQRSession{
+		QRCodeKey:    sess.QRCodeKey,
+		URL:          sess.URL,
+		ImageDataURL: sess.ImageDataURL,
+	}, nil
+}
+
+// PollBaiduQRCode 读取百度网盘扫码登录会话状态，确认后写入加密凭证库。
+func (s *DesktopService) PollBaiduQRCode(qrcodeKey string) (PollResult, error) {
+	coord := s.baiduQRCoordinator()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	res, err := coord.PollStatus(ctx, qrcodeKey)
+	if err != nil {
+		return PollResult{}, classifyMediaError(err)
+	}
+	return mapQRPollResult(res), nil
+}
+
+func mapQRPollResult(res *auth.PollResult) PollResult {
 	var acc *SafeAccount
 	if res.AccountInfo != nil {
 		acc = &SafeAccount{
@@ -79,7 +129,7 @@ func (s *DesktopService) PollQuarkQRCode(qrcodeKey string) (PollResult, error) {
 		State:   string(res.State),
 		Message: res.Message,
 		Account: acc,
-	}, nil
+	}
 }
 
 // ExtractWithPasscode 支持可选提取码的通用解析入口，兼容所有现有平台与网盘分享链接。
@@ -189,6 +239,17 @@ func (s *DesktopService) doFileShareDownload(ctx context.Context, params Downloa
 
 	opts := *params.FileDownload
 	opts.TaskID = params.TaskID
+	// 网盘临时中转由全局下载设置统一控制（默认开启，优先直链、仅在需要时临时中转并在结束后清理本次副本）。
+	allowTempTransfer := s.GetDownloadSettings().CloudTempTransfer
+	if allowTempTransfer {
+		opts.ConfirmTransfer = true
+		opts.CleanupTempTransfer = true
+		opts.TransferDirName = ""
+	} else {
+		opts.ConfirmTransfer = false
+		opts.CleanupTempTransfer = false
+		opts.TransferDirName = ""
+	}
 	createdAt := time.Now()
 	var (
 		warnings     atomic.Int32
@@ -265,6 +326,19 @@ func (s *DesktopService) doFileShareDownload(ctx context.Context, params Downloa
 				if ctx.Err() == nil && !errors.Is(itemErr, context.Canceled) {
 					s.emitItemError(params.TaskID, file.ID, itemErr)
 				}
+			},
+			OnCleanupError: func(file extractor.FileItem, accID, tempDirFID string, _ error) {
+				recordID := params.TaskID + "-" + file.ID
+				s.recordPendingTempCleanup(recordID, pendingTempCleanup{
+					SiteID:     ext.SiteID(),
+					AccountID:  accID,
+					TempDirFID: tempDirFID,
+				})
+				// 保留原下载失败/取消状态，仅补充网盘临时副本清理失败的非覆盖告警。
+				s.emitDownload(params.TaskID, file.ID, ProgressInfo{
+					Stage:   "file",
+					Message: "下载未完成，且网盘临时副本清理失败，可稍后重试清理。",
+				})
 			},
 		},
 	)

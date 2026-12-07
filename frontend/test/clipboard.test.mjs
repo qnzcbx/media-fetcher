@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, "..");
 
 const vite = await createServer({ root: "frontend", server: { middlewareMode: true, ws: false } });
 try {
-  const { cleanSupportedURL, extractSingleSupportedURL, extractQuarkPasscode, isAutoDetectableMediaURL } =
+  const { cleanSupportedURL, extractSingleSupportedURL, extractQuarkPasscode, extractCloudPasscode, isAutoDetectableMediaURL } =
     await vite.ssrLoadModule("/src/utils/url.ts");
   const {
     readClipboardText,
@@ -197,6 +197,31 @@ try {
   assert.equal(isAutoDetectableMediaURL("https://pan.quark.cn/"), false);
   assert.equal(isAutoDetectableMediaURL("https://pan.quark.cn/list"), false);
   assert.equal(isAutoDetectableMediaURL("https://pan.quark.cn.evil.org/s/8d080634f207"), false);
+
+  // 百度网盘分享链接清洗（含 /s/1...、/share/init?surl=...、yun.baidu.com）、显式提取码识别与非分享页拒绝
+  assert.equal(
+    extractSingleSupportedURL("通过网盘分享的文件：测试资料\n链接: https://pan.baidu.com/s/1xyZ987654321?pwd=7k9P 提取码: 7k9P"),
+    "https://pan.baidu.com/s/1xyZ987654321",
+  );
+  assert.equal(
+    extractSingleSupportedURL("https://pan.baidu.com/share/init?surl=mNopQrStUvWx"),
+    "https://pan.baidu.com/s/1mNopQrStUvWx",
+  );
+  assert.equal(
+    extractSingleSupportedURL("https://yun.baidu.com/s/1testLink9988 访问码 88aa"),
+    "https://pan.baidu.com/s/1testLink9988",
+  );
+  assert.equal(
+    extractCloudPasscode("链接: https://pan.baidu.com/s/1xyZ987654321 提取码: 7k9P", "baidu"),
+    "7k9P",
+  );
+  assert.equal(
+    extractCloudPasscode("https://pan.baidu.com/s/1noPassCode123 2026年资料 test", "baidu"),
+    "",
+  );
+  assert.equal(isAutoDetectableMediaURL("https://pan.baidu.com/disk/main"), false);
+  assert.equal(isAutoDetectableMediaURL("https://pan.baidu.com/s/2missingLeadingOne"), false);
+  assert.equal(isAutoDetectableMediaURL("https://pan.baidu.com.evil.org/s/1xyZ987654321"), false);
 
   // 同一链接重复出现（仅追踪参数不同）归并后仍为唯一链接
   assert.equal(

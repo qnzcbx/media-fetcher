@@ -394,4 +394,41 @@ func TestDownloadFileShareCrossSignedURLContentChangeAndCleanupFailure(t *testin
 	if err := ext.CleanupTransfer(context.Background(), outputs[0].CleanupAccountID, outputs[0].CleanupTempDirFID); err != nil {
 		t.Fatalf("重试清理失败的临时目录应成功: %v", err)
 	}
+
+	// 验证下载失败（上下文取消）且云端清理同时失败时：保留原下载取消错误、不标为成功、且通过 OnCleanupError 回报待重试目标。
+	cleanupFailMode.Store(true)
+	cancelCtx, cancelNow := context.WithCancel(context.Background())
+	var cleanupAlertTempFID string
+	resFail, errFail := DownloadFileShare(
+		cancelCtx, ext, "https://pan.quark.cn/s/crossurl1234", "u1", t.TempDir(),
+		extractor.FileDownloadOptions{
+			TaskID:              "cancel-cleanup-fail",
+			ConfirmTransfer:     true,
+			CleanupTempTransfer: true,
+			Selections: []extractor.FileSelection{
+				{ID: "f-big", ParentID: "0", Kind: extractor.FileKindFile},
+			},
+		},
+		t.TempDir(), nil,
+		FileShareCallbacks{
+			OnProgress: func(_ extractor.FileItem, downloaded, _ int64) {
+				if downloaded > 0 {
+					cancelNow()
+				}
+			},
+			OnCleanupError: func(_ extractor.FileItem, _, tempDirFID string, _ error) {
+				cleanupAlertTempFID = tempDirFID
+			},
+		},
+	)
+	if !errors.Is(errFail, context.Canceled) || resFail.Succeeded != 0 {
+		t.Fatalf("取消且清理失败时必须保留原取消错误且不得标为成功: res=%+v err=%v", resFail, errFail)
+	}
+	if cleanupAlertTempFID != "tr-sub-cleanup-fail" {
+		t.Fatalf("取消路径云端清理失败应通过 OnCleanupError 上报临时目录，实际 %q", cleanupAlertTempFID)
+	}
+	cleanupFailMode.Store(false)
+	if err := ext.CleanupTransfer(context.Background(), "u1", cleanupAlertTempFID); err != nil {
+		t.Fatalf("取消路径失败的临时目录重试清理应成功: %v", err)
+	}
 }

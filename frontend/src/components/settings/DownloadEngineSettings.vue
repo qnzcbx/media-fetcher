@@ -59,6 +59,13 @@ async function save() {
       <span>重启后自动继续队列</span>
       <input v-model="draft.autoResume" type="checkbox" />
     </label>
+    <label class="setting-row-with-desc">
+      <span class="setting-label-group">
+        <span>网盘临时中转</span>
+        <small>直链不可用时，临时转存至个人网盘，下载结束后清理本次副本。</small>
+      </span>
+      <input v-model="draft.cloudTempTransfer" type="checkbox" />
+    </label>
     <label title="仅对用户显式配置的公网 HTTPS 本地书源生效，仍拒绝本地与私网地址">
       <span>本地书源兼容 TUN 网卡 <small>Fake IP</small></span>
       <input v-model="draft.allowBookSourceTun" type="checkbox" />
@@ -74,6 +81,10 @@ async function save() {
 <style scoped>
 .engine-controls { display: grid; gap: 10px; font-size: 13px; }
 .engine-controls label, .engine-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.engine-controls .setting-row-with-desc { align-items: flex-start; }
+.engine-controls .setting-label-group { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.engine-controls .setting-label-group small { line-height: 1.4; }
+.engine-controls .setting-row-with-desc input { margin-top: 2px; flex-shrink: 0; }
 .engine-controls input { accent-color: var(--primary); }
 .engine-controls input[type="number"] {
   width: 76px;

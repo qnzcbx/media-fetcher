@@ -39,11 +39,13 @@ const {
   showBiliQRModal,
   qrTitle,
   qrUrl,
+  qrImageDataUrl,
   qrStatus,
   ensureInitialized,
   credentialError,
   loginBilibili,
   loginQuark,
+  loginBaidu,
   closeQRModal,
 } = credentials;
 const downloads = useDownloads();
@@ -114,7 +116,7 @@ const workflow = useMediaWorkflow({
 const {
   url,
   fileSharePasscode,
-  isQuarkLoggedIn,
+  isFileShareLoggedIn,
   mediaInfo,
   isParsing,
   isPreparing,
@@ -147,7 +149,7 @@ const {
   handleCollectionDownload,
   handleArticleArchive,
   handleFileSharePasscode,
-  handleQuarkLogin,
+  handleFileShareLogin,
   handleFileShareDownload,
   handleSwitchBookSource,
   handleDiscoverBookSources,
@@ -371,7 +373,13 @@ const openCredentials = () => {
       logoutTarget
         ? {
             title: '退出账号',
-            name: logoutTarget.name || (logoutTarget.siteId === 'quark' ? '夸克网盘' : 'Bilibili'),
+            name:
+              logoutTarget.name ||
+              (logoutTarget.siteId === 'quark'
+                ? '夸克网盘'
+                : logoutTarget.siteId === 'baidu'
+                  ? '百度网盘'
+                  : 'Bilibili'),
             description: '退出后将清除本地登录凭证。',
             confirmLabel: '退出',
           }
@@ -543,10 +551,10 @@ const openCredentials = () => {
       :busy="submitting"
       :parsing="isParsing"
       :error="parseError || submitError"
-      :isLoggedIn="isQuarkLoggedIn"
+      :isLoggedIn="isFileShareLoggedIn"
       @close="closeResourcePicker"
       @submitPasscode="handleFileSharePasscode"
-      @login="handleQuarkLogin"
+      @login="handleFileShareLogin"
       @download="handleFileShareDownload"
     />
 
@@ -619,6 +627,7 @@ const openCredentials = () => {
       @close="showAuthManage = false"
       @loginBilibili="() => loginBilibili()"
       @loginQuark="() => loginQuark()"
+      @loginBaidu="() => loginBaidu()"
     />
 
     <!-- Auth QR Modal -->
@@ -626,6 +635,7 @@ const openCredentials = () => {
       v-if="showBiliQRModal"
       :title="qrTitle"
       :qrUrl="qrUrl"
+      :qrImageDataUrl="qrImageDataUrl"
       :qrStatus="qrStatus"
       @close="closeQRModal"
     />

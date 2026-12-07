@@ -52,10 +52,11 @@ type FileShareItemOutput struct {
 
 // FileShareCallbacks 汇报批量网盘文件任务的单文件进度与交付结果。
 type FileShareCallbacks struct {
-	OnExpanded func(files []extractor.FileItem)
-	OnProgress func(file extractor.FileItem, downloaded, total int64)
-	OnDone     func(out FileShareItemOutput)
-	OnError    func(file extractor.FileItem, err error)
+	OnExpanded     func(files []extractor.FileItem)
+	OnProgress     func(file extractor.FileItem, downloaded, total int64)
+	OnDone         func(out FileShareItemOutput)
+	OnError        func(file extractor.FileItem, err error)
+	OnCleanupError func(file extractor.FileItem, accountID, tempDirFID string, err error)
 }
 
 func isExpiredDownloadStatus(err error) bool {
@@ -135,6 +136,10 @@ func DownloadFileShare(
 			ctx, fse, rawURL, accountID, outputDir, cleanRel, file, opts, workDir, cb.OnProgress,
 		)
 		if dlErr != nil {
+			if cleanupErr != nil && cleanupTempFID != "" && cb.OnCleanupError != nil {
+				// 失败或取消路径若云端临时副本清理也失败，保留清理告警与定向重试目标，同时不掩盖原始下载失败/取消原因。
+				cb.OnCleanupError(file, accountID, cleanupTempFID, cleanupErr)
+			}
 			if ctx.Err() != nil {
 				res.Pending = len(files) - i
 				return res, ctx.Err()
@@ -201,7 +206,10 @@ func downloadOneSharedFile(
 	)
 	defer func() {
 		if tempDirToClean != "" && !cleanupHandled {
-			_ = fse.CleanupTransfer(context.WithoutCancel(ctx), accountID, tempDirToClean)
+			if cErr := fse.CleanupTransfer(context.WithoutCancel(ctx), accountID, tempDirToClean); cErr != nil {
+				cleanupErr = cErr
+				failedTempDirFID = tempDirToClean
+			}
 		}
 	}()
 	for attempt := 0; attempt <= maxFileURLRefreshes; attempt++ {

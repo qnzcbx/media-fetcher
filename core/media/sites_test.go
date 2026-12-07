@@ -25,6 +25,7 @@ func TestRegistryAndCollectionSites(t *testing.T) {
 		{"qidian", "https://www.qidian.com/book/1010868264/", false},
 		{"qqreader", "https://book.qq.com/book-detail/59745972", false},
 		{"quark", "https://pan.quark.cn/s/ab580c0dab5b", false},
+		{"baidu", "https://pan.baidu.com/s/1ab580c0dab5b", false},
 	} {
 		t.Run(item.site, func(t *testing.T) {
 			ext, err := reg.Find(item.url)
@@ -33,7 +34,7 @@ func TestRegistryAndCollectionSites(t *testing.T) {
 			}
 		})
 	}
-	if len(reg.All()) != 14 {
+	if len(reg.All()) != 15 {
 		t.Fatalf("注册站点数 = %d", len(reg.All()))
 	}
 	if _, err := reg.Find("https://www.gongzicp.com/novel-273600.html"); err == nil {

@@ -6,6 +6,8 @@ import {
   pollBiliQRCode,
   generateQuarkQRCode,
   pollQuarkQRCode,
+  generateBaiduQRCode,
+  pollBaiduQRCode,
 } from "../api/credential";
 import type { MediaInfoResponse, SafeAccount } from "../mygo";
 import { extractSupportedURL, getSiteIdFromURL } from "../utils/url";
@@ -68,6 +70,7 @@ export const useCredentials = () => {
   const showBiliQRModal = ref(false);
   const qrTitle = ref("登录 Bilibili");
   const qrUrl = ref("");
+  const qrImageDataUrl = ref("");
   const qrStatus = ref("");
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let session = 0;
@@ -87,7 +90,8 @@ export const useCredentials = () => {
       title: string;
       scanPrompt: string;
       missingAccountError: string;
-      generate: () => Promise<{ qrcodeKey: string; url: string }>;
+      pollIntervalMs?: number;
+      generate: () => Promise<{ qrcodeKey: string; url: string; imageDataUrl?: string }>;
       poll: (key: string) => Promise<{ state: string; message: string }>;
     },
     onSuccess?: (accountId: string, isCurrent: () => boolean) => Promise<void>,
@@ -100,6 +104,7 @@ export const useCredentials = () => {
     showBiliQRModal.value = true;
     qrStatus.value = "申请二维码中...";
     qrUrl.value = "";
+    qrImageDataUrl.value = "";
 
     const poll = async (key: string) => {
       try {
@@ -123,7 +128,7 @@ export const useCredentials = () => {
         } else if (res.state === "expired" || res.state === "failed" || res.state === "cancelled") {
           stopPolling();
         } else {
-          pollTimer = setTimeout(() => void poll(key), 3000);
+          pollTimer = setTimeout(() => void poll(key), config.pollIntervalMs ?? 3000);
         }
       } catch {
         if (!isCurrent()) return;
@@ -136,6 +141,7 @@ export const useCredentials = () => {
       const res = await config.generate();
       if (!isCurrent()) return;
       qrUrl.value = res.url;
+      qrImageDataUrl.value = res.imageDataUrl ?? "";
       qrStatus.value = config.scanPrompt;
       void poll(res.qrcodeKey);
     } catch {
@@ -171,6 +177,20 @@ export const useCredentials = () => {
       onSuccess,
     );
 
+  const loginBaidu = (onSuccess?: (accountId: string, isCurrent: () => boolean) => Promise<void>) =>
+    startQRLogin(
+      {
+        siteId: "baidu",
+        title: "登录百度网盘",
+        scanPrompt: "请使用手机百度网盘 / 百度 App 扫描二维码",
+        missingAccountError: "未找到有效的百度网盘活动账号",
+        pollIntervalMs: 2000,
+        generate: generateBaiduQRCode,
+        poll: pollBaiduQRCode,
+      },
+      onSuccess,
+    );
+
   void credentials.ensureInitialized();
   onUnmounted(stopPolling);
 
@@ -180,9 +200,11 @@ export const useCredentials = () => {
     showBiliQRModal,
     qrTitle,
     qrUrl,
+    qrImageDataUrl,
     qrStatus,
     loginBilibili,
     loginQuark,
+    loginBaidu,
     closeQRModal,
   };
 };

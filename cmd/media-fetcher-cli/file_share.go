@@ -86,6 +86,83 @@ func handleQuarkQR(ctx context.Context, args []string) error {
 	}
 }
 
+func handleBaiduQR(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("baidu-qr", flag.ContinueOnError)
+	debug := fs.Bool("debug", false, "输出调试信息")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	v := vault.NewDefaultVault()
+	credService, err := auth.NewCredentialService("", v)
+	if err != nil {
+		return fmt.Errorf("初始化凭证服务失败: %w", err)
+	}
+
+	coord := auth.NewBaiduQRLoginCoordinator(credService)
+	defer coord.Close()
+	requestCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	sess, err := coord.GenerateQRCode(requestCtx)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("申请百度网盘二维码失败: %w", err)
+	}
+
+	fmt.Println("已成功申请百度网盘扫码登录:")
+	fmt.Println("  请使用百度网盘或百度手机客户端扫描以下二维码：")
+	qrterminal.GenerateHalfBlock(sess.URL, qrterminal.L, os.Stdout)
+
+	fmt.Println("\n开始轮询扫码状态...")
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	lastState := auth.QRStateWaiting
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			res, err := coord.PollStatus(ctx, sess.QRCodeKey)
+			if err != nil {
+				fmt.Printf("\n轮询状态错误: %v", err)
+				continue
+			}
+			if *debug {
+				fmt.Printf("\n[DEBUG] RawCode: %d, State: %s, Message: %s\n", res.RawCode, res.State, res.Message)
+			}
+			if res.State != lastState {
+				fmt.Printf("\n[%s] %s", res.State, res.Message)
+				lastState = res.State
+			} else if res.State == auth.QRStateWaiting && !*debug {
+				fmt.Print(".")
+			}
+
+			switch res.State {
+			case auth.QRStateConfirmed:
+				if res.AccountInfo != nil {
+					fmt.Printf("\n登录成功！已保存百度网盘账号: %s (ID: %s)\n", res.AccountInfo.Name, res.AccountInfo.AccountID)
+				} else {
+					fmt.Println("\n登录成功！百度网盘凭证已保存。")
+				}
+				return nil
+			case auth.QRStateExpired:
+				return errors.New("二维码已过期，请重新运行命令")
+			case auth.QRStateFailed:
+				return fmt.Errorf("扫码流程失败: %s", res.Message)
+			}
+		}
+	}
+}
+
+func cloudLoginCommand(siteID string) (label, cmd string) {
+	switch strings.ToLower(strings.TrimSpace(siteID)) {
+	case "baidu":
+		return "百度网盘", "media-fetcher-cli baidu-qr"
+	default:
+		return "夸克网盘", "media-fetcher-cli quark-qr"
+	}
+}
+
 func formatCLISize(size int64) string {
 	if size < 0 {
 		return "未知大小"
@@ -134,7 +211,8 @@ func printFileShareExtract(ctx context.Context, fse extractor.FileShareExtractor
 		return nil
 	}
 	if fs.NeedsLogin {
-		fmt.Println("提示: 当前处于匿名浏览模式；下载网盘文件通常需要登录账号，可运行 media-fetcher-cli quark-qr 扫码登录。")
+		label, cmd := cloudLoginCommand(fs.SiteID)
+		fmt.Printf("提示: 当前处于匿名浏览模式；下载%s文件通常需要登录账号，可运行 %s 扫码登录。\n", label, cmd)
 	}
 	if dirID != "" || page > 1 {
 		targetDir := dirID
@@ -247,26 +325,30 @@ func downloadFileShareCLI(
 		OnError: func(file extractor.FileItem, itemErr error) {
 			fmt.Fprintf(os.Stderr, "\n文件 %s 下载失败: %v\n", file.Name, itemErr)
 		},
+		OnCleanupError: func(file extractor.FileItem, _ string, tempDirFID string, cleanErr error) {
+			fmt.Fprintf(os.Stderr, "\n警告: 文件 %s 的云端临时副本(%s)自动清理失败: %v\n", file.Name, tempDirFID, cleanErr)
+		},
 	})
 	if dlErr != nil {
+		label, loginCmd := cloudLoginCommand(fs.SiteID)
 		var tr *extractor.TransferRequirement
 		switch {
 		case errors.Is(dlErr, extractor.ErrCredentialExpired):
-			return fmt.Errorf("夸克网盘需要登录账号才能下载该文件，请先运行 `media-fetcher-cli quark-qr` 扫码登录: %w", dlErr)
+			return fmt.Errorf("%s需要登录账号才能下载该文件，请先运行 `%s` 扫码登录: %w", label, loginCmd, dlErr)
 		case errors.As(dlErr, &tr):
 			dirName := tr.TargetDirName
 			if dirName == "" {
-				dirName = "MFetch 转存"
+				dirName = "MFetch 临时转存"
 			}
 			extra := ""
 			if tr.FreeBytes > 0 {
 				extra = fmt.Sprintf("（当前网盘剩余空间约 %s）", formatCLISize(tr.FreeBytes))
 			}
-			return fmt.Errorf("该文件不支持匿名或直接分享下载，需转存到夸克网盘“%s”%s 后再下载；确认转存请附加 `-confirm-transfer` 重试: %w", dirName, extra, dlErr)
+			return fmt.Errorf("该文件不支持直接分享下载，需临时转存到%s“%s”%s 后再下载；确认转存请附加 `-confirm-transfer` 重试: %w", label, dirName, extra, dlErr)
 		case errors.Is(dlErr, extractor.ErrTransferRequired):
 			return fmt.Errorf("该文件需转存到个人网盘后再下载；确认转存请附加 `-confirm-transfer` 重试: %w", dlErr)
 		case errors.Is(dlErr, extractor.ErrCloudCapacityExceeded):
-			return fmt.Errorf("夸克网盘剩余空间不足，请清理云端空间后重试: %w", dlErr)
+			return fmt.Errorf("%s剩余空间不足，请清理云端空间后重试: %w", label, dlErr)
 		}
 		if res.Succeeded > 0 {
 			return fmt.Errorf("部分下载完成（成功 %d 项，失败 %d 项）: %w", res.Succeeded, res.Failed, dlErr)

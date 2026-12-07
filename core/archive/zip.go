@@ -54,17 +54,26 @@ func openZipReader(vol *VolumeSet) (*yekazip.Reader, io.Closer, error) {
 	return &rc.Reader, rc, nil
 }
 
-func scanZipEntries(vol *VolumeSet) ([]Entry, bool, int64, error) {
+func scanZipEntries(ctx context.Context, vol *VolumeSet, limits Limits) ([]Entry, bool, int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, 0, err
+	}
 	zr, closer, err := openZipReader(vol)
 	if err != nil {
 		return nil, false, 0, err
 	}
 	defer closer.Close()
 
+	if len(zr.File) > limits.MaxEntries {
+		return nil, false, 0, fmt.Errorf("%w：条目数量 %d 超过上限 %d", ErrResourceLimitExceeded, len(zr.File), limits.MaxEntries)
+	}
 	entries := make([]Entry, 0, len(zr.File))
 	var anyEncrypted bool
 	var totalUncompressed int64
 	for _, f := range zr.File {
+		if err := ctx.Err(); err != nil {
+			return nil, false, 0, err
+		}
 		rawName := decodeZipEntryName(f.Name, f.Flags)
 		isDir := f.FileInfo().IsDir() || strings.HasSuffix(rawName, "/") || strings.HasSuffix(rawName, `\`)
 		mode := f.Mode()

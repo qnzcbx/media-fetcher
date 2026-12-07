@@ -19,7 +19,7 @@ import (
 
 var (
 	mediaErrorURL    = regexp.MustCompile(`https?://[^\s"'<>]+`)
-	mediaErrorSecret = regexp.MustCompile(`(?i)\b(cookie|authorization|token|stoken|passcode|pwd|__puus|__pus|sessdata|bili_jct|dedeuserid|passport|secret|password)\s*[:=]\s*[^\s;,&"']+`)
+	mediaErrorSecret = regexp.MustCompile(`(?i)\b(cookie|authorization|token|stoken|bduss|bdstoken|randsk|sekey|bdclnd|passcode|pwd|__puus|__pus|sessdata|bili_jct|dedeuserid|passport|secret|password)\s*[:=]\s*[^\s;,&"']+`)
 )
 
 type mediaError struct {
@@ -209,14 +209,10 @@ func taskProgress(ctx context.Context, result media.BatchResult, err error) Prog
 }
 
 func formatTransferRequirement(tr *extractor.TransferRequirement) string {
-	dir := strings.TrimSpace(tr.TargetDirName)
-	if dir == "" {
-		dir = "MFetch 转存"
+	if tr != nil && tr.FreeBytes > 0 {
+		return fmt.Sprintf("该文件暂不支持直链下载，请在「设置」中开启「网盘临时中转」后重试（当前网盘剩余空间约 %s）。", formatHumanBytes(tr.FreeBytes))
 	}
-	if tr.FreeBytes > 0 {
-		return fmt.Sprintf("该文件暂不支持直接分享下载，需要先转存到夸克网盘“%s”（当前剩余空间约 %s），确认后再下载。", dir, formatHumanBytes(tr.FreeBytes))
-	}
-	return fmt.Sprintf("该文件暂不支持直接分享下载，需要先转存到夸克网盘“%s”，确认后再下载。", dir)
+	return "该文件暂不支持直链下载，请在「设置」中开启「网盘临时中转」后重试。"
 }
 
 func (s *DesktopService) emitItemError(taskID, itemID string, err error) {

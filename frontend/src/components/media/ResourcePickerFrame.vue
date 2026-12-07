@@ -1,26 +1,50 @@
 <script setup lang="ts">
 import { X } from "@lucide/vue";
 
-defineProps<{
+const props = defineProps<{
   episodic?: boolean;
   scrollBody?: boolean;
+  autoHeight?: boolean;
+  title?: string;
+  closeDisabled?: boolean;
+  overlayClickClose?: boolean;
 }>();
 
 const emit = defineEmits<{ close: [] }>();
+
+const handleClose = () => {
+  if (props.closeDisabled) return;
+  emit("close");
+};
+
+const handleOverlayClick = () => {
+  if (!props.overlayClickClose || props.closeDisabled) return;
+  emit("close");
+};
 </script>
 
 <template>
-  <div class="modal-overlay">
+  <div class="modal-overlay" @click.self="handleOverlayClick">
     <section
       class="resource-modal"
-      :class="{ 'is-pgc': episodic }"
+      :class="{ 'is-pgc': episodic, 'is-auto-height': autoHeight }"
       role="dialog"
       aria-modal="true"
       aria-labelledby="resource-picker-title"
     >
       <header class="rmodal-header">
-        <h3 id="resource-picker-title">选择资源</h3>
-        <button class="icon-btn" type="button" aria-label="关闭" @click="emit('close')">
+        <div class="rmodal-header-main">
+          <slot name="header">
+            <h3 id="resource-picker-title">{{ title || "选择资源" }}</h3>
+          </slot>
+        </div>
+        <button
+          class="icon-btn"
+          type="button"
+          aria-label="关闭"
+          :disabled="closeDisabled"
+          @click="handleClose"
+        >
           <X :size="20" />
         </button>
       </header>
@@ -30,7 +54,7 @@ const emit = defineEmits<{ close: [] }>();
       >
         <slot />
       </div>
-      <footer class="rmodal-footer"><slot name="footer" /></footer>
+      <footer v-if="$slots.footer" class="rmodal-footer"><slot name="footer" /></footer>
     </section>
   </div>
 </template>
@@ -48,6 +72,12 @@ const emit = defineEmits<{ close: [] }>();
   border-radius: 16px;
   background: var(--card-bg);
   box-shadow: 0 8px 24px var(--shadow-color);
+  color: var(--text-main);
+}
+
+.resource-modal.is-auto-height {
+  height: auto;
+  max-height: min(640px, calc(100vh - 64px));
 }
 
 .resource-modal.is-pgc {
@@ -60,8 +90,17 @@ const emit = defineEmits<{ close: [] }>();
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   padding: 18px 24px;
   border-bottom: 1px solid var(--border);
+}
+
+.rmodal-header-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .rmodal-header h3 {
@@ -90,8 +129,12 @@ const emit = defineEmits<{ close: [] }>();
 }
 
 @media (max-height: 480px), (max-width: 520px) {
-  .resource-modal:not(.is-pgc) {
+  .resource-modal:not(.is-pgc):not(.is-auto-height) {
     height: min(640px, calc(100vh - 24px));
+    max-height: calc(100vh - 24px);
+  }
+  .resource-modal.is-auto-height {
+    height: auto;
     max-height: calc(100vh - 24px);
   }
   .resource-modal:not(.is-pgc) :is(.rmodal-header, .rmodal-body, .rmodal-footer) {
@@ -110,6 +153,7 @@ const emit = defineEmits<{ close: [] }>();
 }
 
 .icon-btn {
+  flex-shrink: 0;
   background: none;
   border: none;
   display: flex;
@@ -121,7 +165,12 @@ const emit = defineEmits<{ close: [] }>();
   transition: background 0.2s;
 }
 
-.icon-btn:hover {
+.icon-btn:hover:not(:disabled) {
   background: var(--input-bg);
+}
+
+.icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 </style>

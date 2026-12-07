@@ -78,6 +78,12 @@ func isHostTrustedForSite(siteID, host string) bool {
 		}
 	case "quark":
 		return host == "quark.cn" || strings.HasSuffix(host, ".quark.cn")
+	case "baidu":
+		for _, d := range []string{"baidu.com", "baidupcs.com", "baidubce.com"} {
+			if host == d || strings.HasSuffix(host, "."+d) {
+				return true
+			}
+		}
 	default:
 		return false
 	}

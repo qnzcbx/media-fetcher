@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
@@ -637,5 +638,65 @@ func TestTarGzGzipTarZstAndSecurityAttacks(t *testing.T) {
 				t.Fatalf("取消后残留临时文件: %s", lf.Name())
 			}
 		}
+	}
+}
+
+func TestConcurrentExtractSameArchiveUniqueDirsAndBrowseCancel(t *testing.T) {
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "concurrent.zip")
+	func() {
+		f, err := os.Create(zipPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		zw := zip.NewWriter(f)
+		w, _ := zw.Create("item.txt")
+		_, _ = w.Write([]byte("parallel-extract-payload"))
+		_ = zw.Close()
+	}()
+
+	// 1. 已取消上下文在浏览阶段必须立即拒绝
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Inspect(canceledCtx, zipPath, ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Inspect(canceled) 应返回 context.Canceled，实际 %v", err)
+	}
+	if _, err := ListDirectory(canceledCtx, zipPath, "", "", 1, 50); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ListDirectory(canceled) 应返回 context.Canceled，实际 %v", err)
+	}
+
+	// 2. 6 个并发解压任务同时使用 DestinationSibling，必须原子分配 6 个互不重叠的独立目录
+	const workers = 6
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		outDirs = make(map[string]bool)
+		errs    []error
+		startCh = make(chan struct{})
+	)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-startCh
+			res, err := Extract(context.Background(), zipPath, ExtractOptions{Mode: DestinationSibling})
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				errs = append(errs, err)
+				return
+			}
+			outDirs[res.OutputDir] = true
+		}()
+	}
+	close(startCh)
+	wg.Wait()
+
+	if len(errs) != 0 {
+		t.Fatalf("并发解压出现错误: %v", errs)
+	}
+	if len(outDirs) != workers {
+		t.Fatalf("并发解压任务落入了重复目录: 期望 %d 个独立目录，实际 %d (%v)", workers, len(outDirs), outDirs)
 	}
 }

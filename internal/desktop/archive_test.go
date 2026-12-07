@@ -275,6 +275,20 @@ func TestDesktopTempCleanupWarningRetryAndPasscodeResumeAfterRestart(t *testing.
 		historyDir: historyDir,
 		registry:   reg,
 	}
+	defer func() {
+		restarted.stopDownloads()
+		restarted.downloadMu.Lock()
+		var waits []chan struct{}
+		for _, item := range restarted.downloadTasks {
+			if item.done != nil {
+				waits = append(waits, item.done)
+			}
+		}
+		restarted.downloadMu.Unlock()
+		for _, ch := range waits {
+			<-ch
+		}
+	}()
 	if err := restarted.loadDownloadQueue(); err != nil {
 		t.Fatalf("重启加载 queue.json 失败: %v", err)
 	}

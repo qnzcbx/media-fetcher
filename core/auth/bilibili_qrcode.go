@@ -28,11 +28,12 @@ const (
 
 // QRCodeSession 维护当前活跃的二维码登录会话状态。
 type QRCodeSession struct {
-	QRCodeKey string       `json:"qrcode_key"`
-	URL       string       `json:"url"` // 二维码原始目标 URL
-	State     QRLoginState `json:"state"`
-	Message   string       `json:"message"`
-	CreatedAt time.Time    `json:"created_at"`
+	QRCodeKey    string       `json:"qrcode_key"`
+	URL          string       `json:"url"`                      // 二维码原始目标 URL
+	ImageDataURL string       `json:"image_data_url,omitempty"` // 可选：官方直出二维码 PNG data URI
+	State        QRLoginState `json:"state"`
+	Message      string       `json:"message"`
+	CreatedAt    time.Time    `json:"created_at"`
 }
 
 // BilibiliQRLoginCoordinator 协调哔哩哔哩扫码登录的完整生命周期。

@@ -69,7 +69,7 @@ const needsPasscodeReentry = computed(() => {
   const code = props.card.progress?.errorCode || props.card.taskProgress?.errorCode;
   return (
     !finished.value &&
-    props.card.siteId === "quark" &&
+    (props.card.siteId === "quark" || props.card.siteId === "baidu") &&
     (code === "passcode_required" || code === "passcode_invalid")
   );
 });

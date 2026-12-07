@@ -155,7 +155,7 @@ const handleRowClick = (entry: Entry) => {
           :disabled="isExtracting"
           @click="emit('close')"
         >
-          <X :size="18" />
+          <X :size="20" />
         </button>
       </header>
 
@@ -496,22 +496,21 @@ const handleRowClick = (entry: Entry) => {
   position: fixed;
   inset: 0;
   z-index: 130;
-  display: grid;
-  place-items: center;
-  padding: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--overlay-bg);
-  backdrop-filter: blur(4px);
 }
 
 .archive-modal {
   display: flex;
   flex-direction: column;
-  width: min(680px, calc(100vw - 32px));
-  max-height: min(680px, calc(100vh - 32px));
+  width: 680px;
+  max-width: 90vw;
+  max-height: min(640px, calc(100vh - 64px));
   background: var(--card-bg);
-  border: 1px solid var(--border);
   border-radius: 16px;
-  box-shadow: 0 20px 50px var(--shadow-color);
+  box-shadow: 0 8px 24px var(--shadow-color);
   overflow: hidden;
   color: var(--text-main);
 }
@@ -521,7 +520,7 @@ const handleRowClick = (entry: Entry) => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 18px 8px;
+  padding: 16px 24px 8px;
 }
 
 .header-badges {
@@ -565,20 +564,25 @@ const handleRowClick = (entry: Entry) => {
 }
 
 .close-btn {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-sub);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: none;
+  color: var(--text-main);
   cursor: pointer;
+  transition: background 0.2s;
 }
 
 .close-btn:hover:not(:disabled) {
-  background: var(--hover-bg);
-  color: var(--text-main);
+  background: var(--input-bg);
+}
+
+.close-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .title-row {
@@ -586,7 +590,7 @@ const handleRowClick = (entry: Entry) => {
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 18px 12px;
+  padding: 0 24px 12px;
 }
 
 .archive-title {
@@ -1145,8 +1149,28 @@ const handleRowClick = (entry: Entry) => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 18px;
+  padding: 16px 24px;
   border-top: 1px solid var(--border);
+}
+
+@media (max-height: 480px), (max-width: 520px) {
+  .archive-modal {
+    max-height: calc(100vh - 24px);
+  }
+  .modal-header {
+    padding: 12px 16px 6px;
+  }
+  .title-row {
+    padding: 0 16px 10px;
+  }
+  .modal-footer {
+    padding: 12px 16px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .footer-buttons {
+    justify-content: flex-end;
+  }
 }
 
 .footer-summary {

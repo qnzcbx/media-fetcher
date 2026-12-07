@@ -172,6 +172,7 @@ jobs:
         run: |
           pnpm run test:youtube
           pnpm run test:downloads
+          pnpm run test:archive
           pnpm run test:credentials
           pnpm run test:preferences
           pnpm run test:creative-logo

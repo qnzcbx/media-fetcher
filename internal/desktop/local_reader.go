@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,8 @@ import (
 	"github.com/yuin/goldmark"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/unicode"
 	"media-fetcher/core/ebook"
 )
 
@@ -79,21 +82,21 @@ func (s *DesktopService) ReadLocalDocument(token string) (LocalDocument, error) 
 		if err != nil || len(raw) > maxReaderText {
 			return LocalDocument{}, errors.New("文档无法读取或超过 8 MiB")
 		}
-		raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
-		if !utf8.Valid(raw) {
-			return LocalDocument{}, errors.New("文档不是有效的 UTF-8 文本")
+		decoded, err := decodeReaderText(raw)
+		if err != nil {
+			return LocalDocument{}, err
 		}
 		switch ext {
 		case ".txt":
-			source = textDocument(string(raw))
+			source = textDocument(string(decoded))
 		case ".md", ".markdown":
 			var out bytes.Buffer
-			if err := goldmark.Convert(raw, &out); err != nil {
+			if err := goldmark.Convert(decoded, &out); err != nil {
 				return LocalDocument{}, errors.New("Markdown 文档无法解析")
 			}
 			source = out.String()
 		case ".html", ".htm":
-			source = string(raw)
+			source = string(decoded)
 		default:
 			return LocalDocument{}, errors.New("此格式暂不支持应用内阅读")
 		}
@@ -117,9 +120,112 @@ func (s *DesktopService) ReadLocalDocument(token string) (LocalDocument, error) 
 	return document, nil
 }
 
+// decodeReaderText 自动识别并解码 UTF-8（含 BOM）、UTF-16 LE/BE（含 BOM）及中文常见的 GB18030/GBK 文本，
+// 同时拒绝包含空字节的伪装二进制文件。
+func decodeReaderText(raw []byte) ([]byte, error) {
+	if len(raw) == 0 {
+		return raw, nil
+	}
+	// 1. 显式 UTF-8 BOM
+	if bytes.HasPrefix(raw, []byte{0xef, 0xbb, 0xbf}) {
+		trimmed := raw[3:]
+		if bytes.IndexByte(trimmed, 0) < 0 && utf8.Valid(trimmed) {
+			return trimmed, nil
+		}
+		raw = trimmed
+	}
+	// 2. 显式 UTF-16 LE / BE BOM
+	if bytes.HasPrefix(raw, []byte{0xff, 0xfe}) {
+		decoded, err := unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewDecoder().Bytes(raw)
+		if err != nil || !utf8.Valid(decoded) || bytes.IndexByte(decoded, 0) >= 0 {
+			return nil, errors.New("UTF-16 文档无法解码，请使用系统程序打开")
+		}
+		return decoded, nil
+	}
+	if bytes.HasPrefix(raw, []byte{0xfe, 0xff}) {
+		decoded, err := unicode.UTF16(unicode.BigEndian, unicode.UseBOM).NewDecoder().Bytes(raw)
+		if err != nil || !utf8.Valid(decoded) || bytes.IndexByte(decoded, 0) >= 0 {
+			return nil, errors.New("UTF-16 文档无法解码，请使用系统程序打开")
+		}
+		return decoded, nil
+	}
+	// 3. 无 BOM 合法 UTF-8（不含 NUL 字节）
+	if bytes.IndexByte(raw, 0) < 0 && utf8.Valid(raw) {
+		return raw, nil
+	}
+	// 4. 拒绝明显二进制文件（无 UTF-16 BOM 却包含 NUL 字节）
+	if bytes.IndexByte(raw, 0) >= 0 {
+		return nil, errors.New("文档包含非文本内容，暂不支持应用内阅读")
+	}
+	// 5. 中文常见 GB18030（兼容 GBK / GB2312）自动解码
+	decoded, err := simplifiedchinese.GB18030.NewDecoder().Bytes(raw)
+	if err != nil || !utf8.Valid(decoded) || bytes.IndexByte(decoded, 0) >= 0 {
+		return nil, errors.New("文档编码无法识别，请使用系统程序打开")
+	}
+	// 核对替换字符比例，避免把无法识别的乱码或损坏文件强行渲染成乱码
+	totalRunes := 0
+	badRunes := 0
+	for _, r := range string(decoded) {
+		totalRunes++
+		if r == utf8.RuneError {
+			badRunes++
+		}
+	}
+	if totalRunes > 0 && badRunes*20 > totalRunes {
+		return nil, errors.New("文档编码无法识别，请使用系统程序打开")
+	}
+	return decoded, nil
+}
+
+var (
+	txtVolumeHeadingRe  = regexp.MustCompile(`^(?:第[0-9０-９一二三四五六七八九十百千万零〇两]+[卷部篇册]|卷[0-9０-９一二三四五六七八九十百千万零〇两]+)(?:[\s　:：.、\-—·【\[(（].*)?$`)
+	txtChapterHeadingRe = regexp.MustCompile(`^(?:(?:第[0-9０-９一二三四五六七八九十百千万零〇两]+[章节回集幕折话])|(?:序章?|楔子|引子|前言|后记|尾声|终章|完本感言|番外(?:[\s　]*[0-9０-９一二三四五六七八九十百]+)?)|(?i:(?:Chapter|Prologue|Epilogue|Part)\s+[0-9IVXivx]+))(?:[\s　:：.、\-—·【\[(（].*)?$`)
+)
+
+func classifyTXTHeading(line string) string {
+	trimmed := strings.TrimSpace(line)
+	runes := []rune(trimmed)
+	if len(runes) < 2 || len(runes) > 64 {
+		return ""
+	}
+	// 排除典型对白与正文叙述句，避免误把正文句子当作章节目录
+	switch runes[0] {
+	case '“', '”', '‘', '「', '『', '"', '\'':
+		return ""
+	}
+	switch runes[len(runes)-1] {
+	case '。', '，', '、', '；', '”', '」', '』', '"', ',':
+		return ""
+	}
+	if strings.HasSuffix(trimmed, "——") || strings.HasSuffix(trimmed, "……") {
+		return ""
+	}
+	if txtVolumeHeadingRe.MatchString(trimmed) {
+		return "h1"
+	}
+	if txtChapterHeadingRe.MatchString(trimmed) {
+		return "h2"
+	}
+	return ""
+}
+
 func textDocument(text string) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
+	lines := strings.Split(text, "\n")
+
+	// 仅当整篇识别到至少 2 个规范章节/分卷标题时才启用自动目录，避免污染普通短文本
+	headingCount := 0
+	for _, line := range lines {
+		if classifyTXTHeading(line) != "" {
+			headingCount++
+			if headingCount >= 2 {
+				break
+			}
+		}
+	}
+	detectHeadings := headingCount >= 2
+
 	var out strings.Builder
 	var paragraph []string
 	flush := func() {
@@ -128,12 +234,20 @@ func textDocument(text string) string {
 			paragraph = paragraph[:0]
 		}
 	}
-	for line := range strings.SplitSeq(text, "\n") {
-		if strings.TrimSpace(line) == "" {
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
 			flush()
-		} else {
-			paragraph = append(paragraph, html.EscapeString(line))
+			continue
 		}
+		if detectHeadings {
+			if tag := classifyTXTHeading(trimmed); tag != "" {
+				flush()
+				out.WriteString("<" + tag + ">" + html.EscapeString(trimmed) + "</" + tag + ">")
+				continue
+			}
+		}
+		paragraph = append(paragraph, html.EscapeString(line))
 	}
 	flush()
 	return out.String()
@@ -156,7 +270,7 @@ func cleanReaderDocument(source string, imageURLs map[string]string) (LocalDocum
 }
 
 func renderLocalDocument(source string, imageURL func(string) string, bookLink func(string) []html.Attribute) (LocalDocument, error) {
-	if len(source) > maxReaderText*2 {
+	if len(source) > maxReaderText*3 {
 		return LocalDocument{}, errors.New("正文内容过大，请使用系统程序打开")
 	}
 	parsed, err := html.Parse(strings.NewReader(source))

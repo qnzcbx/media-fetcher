@@ -43,7 +43,10 @@ func rarEntryFromHeader(h *rardecode.FileHeader) Entry {
 	return entry
 }
 
-func scanRarEntries(vol *VolumeSet, password string) ([]Entry, bool, bool, bool, int64, error) {
+func scanRarEntries(ctx context.Context, vol *VolumeSet, password string, limits Limits) ([]Entry, bool, bool, bool, int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, false, false, 0, err
+	}
 	var opts []rardecode.Option
 	if password != "" {
 		opts = append(opts, rardecode.Password(password))
@@ -56,6 +59,9 @@ func scanRarEntries(vol *VolumeSet, password string) ([]Entry, bool, bool, bool,
 		}
 		return nil, false, false, false, 0, classified
 	}
+	if len(files) > limits.MaxEntries {
+		return nil, false, false, false, 0, fmt.Errorf("%w：条目数量 %d 超过上限 %d", ErrResourceLimitExceeded, len(files), limits.MaxEntries)
+	}
 
 	entries := make([]Entry, 0, len(files))
 	anyEncrypted := false
@@ -63,6 +69,9 @@ func scanRarEntries(vol *VolumeSet, password string) ([]Entry, bool, bool, bool,
 	var totalUncompressed int64
 	unknownTotal := false
 	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, false, false, false, 0, err
+		}
 		if f.HeaderEncrypted || f.Encrypted {
 			anyEncrypted = true
 		}

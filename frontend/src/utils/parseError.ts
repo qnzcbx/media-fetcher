@@ -7,12 +7,28 @@ export function decodeMediaError(error: unknown): { code?: string; message: stri
 
 export function parseErrorMessage(error: unknown): string {
   const { code, message } = decodeMediaError(error);
-  if (code === "credential_expired" || code === "resource_expired" || code === "cancelled" || code === "invalid_url" || code === "output_failed") return message;
+  if (
+    code === "credential_expired" ||
+    code === "resource_expired" ||
+    code === "passcode_required" ||
+    code === "passcode_invalid" ||
+    code === "transfer_required" ||
+    code === "cloud_capacity_exceeded" ||
+    code === "rate_limit" ||
+    code === "cancelled" ||
+    code === "invalid_url" ||
+    code === "output_failed"
+  ) {
+    return message;
+  }
   if (message.includes("未找到 X 解析组件")) return "未找到 X 解析组件 yt-dlp，请检查应用工具目录。";
   if (/(?:^|: )X |此 X 帖子|所选 X 媒体/.test(message)) return message.split(": ").at(-1) ?? "X 解析失败";
   if (message.includes("未找到解析组件 yt-dlp")) return "未找到 YouTube 解析组件 yt-dlp，请按说明配置后重试。";
   if (message.includes("未找到兼容的 JavaScript 运行时") || message.includes("挑战求解失败")) return "未找到兼容的 JavaScript 运行时（QuickJS-NG / Node 22+ / Deno 2.3+）。";
   if (message.includes("解析超时")) return "解析超时，请检查网络连接后重试。";
+  if (message.includes("百度网盘") || message.includes("夸克网盘")) {
+    return message.replace(/^extractor:\s*[^：:]+[：:]\s*/i, "").trim() || "网盘资源访问失败，请重试。";
+  }
   if (message.includes("人机校验") || message.includes("访问频率限制")) return "YouTube 触发访问频率限制或人机校验，请稍后重试。";
   if (message.includes("年龄限制")) return "该视频受年龄限制，当前暂不支持登录解析。";
   if (message.includes("私有视频")) return "该视频为私有视频，当前暂不支持下载。";

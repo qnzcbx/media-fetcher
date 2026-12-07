@@ -6,6 +6,7 @@ withDefaults(
   defineProps<{
     title?: string;
     qrUrl: string;
+    qrImageDataUrl?: string;
     qrStatus: string;
   }>(),
   {
@@ -21,7 +22,8 @@ defineEmits<{
 <template>
   <BaseModal :title="title" @close="$emit('close')">
     <div class="qr-container">
-      <qrcode-vue v-if="qrUrl" :value="qrUrl" :size="200" level="M" render-as="svg" />
+      <img v-if="qrImageDataUrl" :src="qrImageDataUrl" alt="扫码登录二维码" />
+      <qrcode-vue v-else-if="qrUrl" :value="qrUrl" :size="200" level="M" render-as="svg" />
       <div v-else class="qr-placeholder">加载中...</div>
     </div>
     <p class="qr-status">{{ qrStatus }}</p>
@@ -36,11 +38,17 @@ defineEmits<{
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .qr-container img {
+  display: block;
   width: 100%;
   height: 100%;
+  object-fit: contain;
 }
 
 .qr-placeholder {
