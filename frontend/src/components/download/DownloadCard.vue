@@ -8,6 +8,7 @@ import { resolveSourceBrand } from "../../utils/fileMetadata";
 import { isArchiveCard, archiveCardFormatText } from "../../utils/archive";
 import { formatDownloadErrorSummary } from "../../utils/downloadStatus";
 import BrandIcon from "../icons/BrandIcon.vue";
+import { isImageBrand } from "../../assets/brands";
 import DownloadActionMenu from "./DownloadActionMenu.vue";
 import DownloadProgressOverlay from "./DownloadProgressOverlay.vue";
 
@@ -104,10 +105,15 @@ const pick = (action: string) => {
       <span
         v-if="sourceBrand && !selecting"
         class="source-badge"
+        :class="{ 'source-badge--image': isImageBrand(sourceBrand.id) }"
         :title="sourceBrand.name"
         :aria-label="sourceBrand.name"
       >
-        <BrandIcon :name="sourceBrand.id" :size="18" variant="mono" />
+        <BrandIcon
+          :name="sourceBrand.id"
+          :size="isImageBrand(sourceBrand.id) ? 26 : 18"
+          variant="mono"
+        />
         <span class="source-badge__label" aria-hidden="true">
           {{ sourceBrand.name }}
         </span>
@@ -184,7 +190,7 @@ button {
   background: var(--input-bg);
   color: var(--text-sub);
 }
-img {
+.cover > img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -254,6 +260,13 @@ img {
   background: rgba(19, 21, 26, 0.58);
   color: #ffffff;
   backdrop-filter: blur(4px);
+}
+.source-badge--image {
+  width: 26px;
+  height: 26px;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
 }
 .source-badge__label {
   position: absolute;

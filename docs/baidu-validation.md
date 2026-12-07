@@ -8,12 +8,12 @@
 ## 1. Stage 04.2.C.1 实机失败根因与修复记录
 
 ### 1.1 复现场景与原始现象
-- 实测链接：`https://pan.baidu.com/s/19aOgDnPFtPRYZlh3Uvwn-A`（带提取码 `?pwd=afa4`）
+- 实测链接：公开有效百度网盘带提取码分享（`https://pan.baidu.com/s/1<已脱敏>`，含 4 位提取码）
 - 修复前现象：桌面端首页提示「站点拒绝访问该资源。」；CLI 复现原始错误为：
   `extractor: 接口拒绝访问或返回错误：百度网盘目录列表返回非预期响应（HTTP 200）`
 - 实际失败步骤：
-  1. `POST https://pan.baidu.com/share/verify?surl=9aOgDnPFtPRYZlh3Uvwn-A` 返回 `HTTP 200`，`errno: 0`，正常签发 `randsk`（长度 54）。
-  2. `GET https://pan.baidu.com/rest/2.0/xpan/share?method=list&shorturl=9aOgDnPFtPRYZlh3Uvwn-A&page=1&num=100&root=1&sekey=...` 返回 `HTTP 200`，`errno: 0`，**但接口在根目录（`root=1`）中将 `fs_id`、`isdir`、`size`、`server_mtime` 编码为 JSON 字符串（如 `"fs_id":"814715321934593","isdir":"1","size":"0"`），而在子目录（`root=0`）中又编码为 JSON 数字（如 `"fs_id":322783568178368,"isdir":0,"size":39`）**。原代码结构体对上述字段使用了强类型 `int64`/`int`，导致 `json.Unmarshal` 失败并误抛 `ErrAPIDenied`。
+  1. `POST https://pan.baidu.com/share/verify?surl=<已脱敏>` 返回 `HTTP 200`，`errno: 0`，正常签发 `randsk`（长度 54）。
+  2. `GET https://pan.baidu.com/rest/2.0/xpan/share?method=list&shorturl=<已脱敏>&page=1&num=100&root=1&sekey=<已脱敏>` 返回 `HTTP 200`，`errno: 0`，**但接口在根目录（`root=1`）中将 `fs_id`、`isdir`、`size`、`server_mtime` 编码为 JSON 字符串（如 `"fs_id":"<数字串>","isdir":"1","size":"0"`），而在子目录（`root=0`）中又编码为 JSON 数字（如 `"fs_id":<整数>,"isdir":0,"size":39`）**。原代码结构体对上述字段使用了强类型 `int64`/`int`，导致 `json.Unmarshal` 失败并误抛 `ErrAPIDenied`。
   3. 当不传提取码调用 `xpan/share?method=list` 时，真实线上返回 `{"errno":-9,"newno":"100000010001","show_msg":"提取码验证失败，请重试"}`；当向 `/share/verify` 传入错误提取码时也返回 `{"errno":-9,"err_msg":""}`。原代码将 `-9` 一律归类为 `ErrResourceExpired`（分享失效），未能触发提取码输入态。
   4. 前端 `frontend/src/utils/parseError.ts` 此前将 `[access_denied]` 一刀切折叠为「站点拒绝访问该资源。」，且未透传 `passcode_required` / `passcode_invalid` / `transfer_required` / `cloud_capacity_exceeded` / `rate_limit`，同时把包含「人机校验」的网盘报错误判成了 YouTube 提示。
 
@@ -48,17 +48,17 @@
 
 ## 3. 真实线上全链路验收记录（2026-12-07）
 
-测试账号：本机经桌面端百度官方 Passport 二维码扫码登录并由 Windows DPAPI 加密保存的真实账号（`baidu:2029255037`，状态 `active`）。  
-测试分享：`https://pan.baidu.com/s/19aOgDnPFtPRYZlh3Uvwn-A?pwd=afa4`。
+测试账号：本机经桌面端百度官方 Passport 二维码扫码登录并由 Windows DPAPI 加密保存的真实账号（账号 ID 已脱敏，状态 `active`）。  
+测试分享：公开有效百度网盘带提取码分享样本（链接与提取码已脱敏）。
 
 | 验证项 | 类别 | 实测结果 |
 | --- | --- | --- |
 | 匿名未带提取码访问 `xpan/share?method=list` | 真实线上 | 返回 `errno=-9`（`show_msg="提取码验证失败，请重试"`），准确映射为 `ErrPasscodeRequired` |
 | 错误提取码 `0000` 访问 `/share/verify` | 真实线上 | 返回 `errno=-9`，准确提示「提取码错误，请核对后重新输入」 |
-| 正确提取码 `afa4` 解析根目录 | 真实线上 | 成功解析分享标题与根目录文件夹 `盗l墓笔记ltlxltl百度l网l盘l资l源` |
+| 正确提取码解析根目录 | 真实线上 | 成功解析分享标题与根目录文件夹（含隐藏上级路径剥离） |
 | 进入子目录列举文件 | 真实线上 | 成功列出 4 个文件（39 B / 7.4 MB / 51 B / 54 B），兼容字符串/数字混合 JSON |
-| 真实下载小文件（`39 B`）+ 临时转存与清理 | 真实线上 | 完整下载落盘 `39 bytes`（SHA256 `AC2BEA2D1D78F494...`），UTF-8 内容完整可读，退出码 0，云端临时目录自动清理无告警 |
-| 真实下载大文件（`7.4 MB`）+ 临时转存与清理 | 真实线上 | 完整下载落盘 `7,801,405 bytes`（SHA256 `994D867628B2B5DA...`），100.0% 完整，隐藏上级路径已剥离，退出码 0，云端临时目录自动清理无告警 |
+| 真实下载小文件（`39 B`）+ 临时转存与清理 | 真实线上 | 完整下载落盘 `39 bytes`，UTF-8 内容完整可读，退出码 0，云端临时目录自动清理无告警 |
+| 真实下载大文件（`7.4 MB`）+ 临时转存与清理 | 真实线上 | 完整下载落盘 `7,801,405 bytes`，100.0% 完整，隐藏上级路径已剥离，退出码 0，云端临时目录自动清理无告警 |
 
 *速率说明*：大文件下载速率由百度网盘官方服务及当前账号权益决定，本项目不绕过限速、会员校验或人机验证码。
 

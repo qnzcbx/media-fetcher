@@ -35,6 +35,7 @@ export const ALL_HOME_SITES: readonly SupportedSiteItem[] = [
   { id: "qqreader", label: "QQ 阅读" },
   { id: "quark", label: "夸克网盘" },
   { id: "baidu", label: "百度网盘" },
+  { id: "xunlei", label: "迅雷云盘" },
 ] as const;
 
 const SITE_BY_ID = new Map<BrandName, SupportedSiteItem>(
@@ -75,6 +76,7 @@ const BOOK_SITE_IDS: readonly BrandName[] = [
 const CLOUD_SITE_IDS: readonly BrandName[] = [
   "quark",
   "baidu",
+  "xunlei",
 ];
 
 export interface HistorySiteRecord {

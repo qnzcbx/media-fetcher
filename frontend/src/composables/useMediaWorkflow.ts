@@ -10,10 +10,11 @@ import { useMediaPreview } from "./useMediaPreview";
 import { useMediaSelection } from "./useMediaSelection";
 
 interface WorkflowOptions {
-  credentials: Pick<ReturnType<typeof useCredentials>, "ensureInitialized" | "isInitialized" | "credentialError" | "getActiveAccountId" | "loginBilibili" | "loginQuark" | "loginBaidu">;
+  credentials: Pick<ReturnType<typeof useCredentials>, "ensureInitialized" | "isInitialized" | "credentialError" | "getActiveAccountId" | "loginBilibili" | "loginQuark" | "loginBaidu" | "loginXunlei">;
   downloads: Pick<ReturnType<typeof useDownloads>, "submitting" | "doDownload">;
   downloadDirectory: Readonly<Ref<string>>;
   isHome: () => boolean;
+  getAutoFilledPasscode?: (cleanedUrl: string) => string;
   onCapture: (cardId: string, preview?: string) => void;
 }
 
@@ -38,7 +39,7 @@ const quickGifSelection = (media: MediaInfoResponse): MediaSelection | undefined
 };
 
 export function useMediaWorkflow(options: WorkflowOptions) {
-  const { ensureInitialized, isInitialized, credentialError, getActiveAccountId, loginBilibili, loginQuark, loginBaidu } = options.credentials;
+  const { ensureInitialized, isInitialized, credentialError, getActiveAccountId, loginBilibili, loginQuark, loginBaidu, loginXunlei } = options.credentials;
   const { submitting, doDownload } = options.downloads;
   const {
     isParsing,
@@ -164,13 +165,15 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     let captured: { cardId: string; preview?: string } | undefined;
     try {
       const ready = await ensureInitialized();
-      if (!ready && (target.siteId === "bilibili" || target.siteId === "quark" || target.siteId === "baidu")) {
+      if (!ready && (target.siteId === "bilibili" || target.siteId === "quark" || target.siteId === "baidu" || target.siteId === "xunlei")) {
         parseError.value = credentialError.value;
         return;
       }
       const extractedPasscode =
-        target.siteId === "quark" || target.siteId === "baidu"
-          ? extractCloudPasscode(input, target.siteId)
+        target.siteId === "quark" || target.siteId === "baidu" || target.siteId === "xunlei"
+          ? extractCloudPasscode(input, target.siteId) ||
+            options.getAutoFilledPasscode?.(target.url) ||
+            ""
           : "";
       fileSharePasscode.value = extractedPasscode;
       if (target.siteId !== "booksource") target = resolveParseTarget(input, getActiveAccountId);
@@ -448,7 +451,7 @@ export function useMediaWorkflow(options: WorkflowOptions) {
   const handleFileShareLogin = () => {
     const original = snapshot;
     const siteId = original?.media.fileShare?.siteId;
-    const loginFn = siteId === "baidu" ? loginBaidu : loginQuark;
+    const loginFn = siteId === "baidu" ? loginBaidu : siteId === "xunlei" ? loginXunlei : loginQuark;
     void loginFn(async (accountId, isCurrent) => {
       if (!original || !original.media.fileShare) return;
       const canApply = () =>

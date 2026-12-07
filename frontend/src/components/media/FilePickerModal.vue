@@ -126,8 +126,13 @@ const siteMeta = computed(() =>
 const platformLabel = computed(() => siteMeta.value?.label || share.value.siteId);
 const shareTitle = computed(() => share.value.title || props.media.title || "网盘分享");
 
+const requiresLoginToBrowse = computed(
+  () => share.value.needsLogin && (share.value.items?.length ?? 0) === 0,
+);
+
 const accessBadge = computed(() => {
   if (share.value.needsPasscode) return { label: "需要提取码", tone: "warning" };
+  if (requiresLoginToBrowse.value) return { label: "需要登录", tone: "warning" };
   if (!props.isLoggedIn || share.value.needsLogin) return { label: "未登录 · 仅浏览", tone: "neutral" };
   return { label: "已登录 · 可下载", tone: "success" };
 });
@@ -367,6 +372,19 @@ const handleDownload = () => {
       <p v-if="share.passcodeError || error" class="error-msg" role="alert">
         {{ share.passcodeError || error }}
       </p>
+    </section>
+
+    <!-- 登录门禁态（例如迅雷云盘未登录无法浏览分享目录） -->
+    <section v-else-if="requiresLoginToBrowse" class="passcode-panel">
+      <div class="passcode-icon">
+        <LogIn :size="24" />
+      </div>
+      <p class="passcode-hint">浏览与下载{{ platformLabel }}分享文件需要先扫码登录账号。</p>
+      <button type="button" class="btn-primary passcode-btn" :disabled="parsing" @click="emit('login')">
+        <LogIn :size="15" />
+        <span>扫码登录{{ platformLabel }}</span>
+      </button>
+      <p v-if="error" class="error-msg" role="alert">{{ error }}</p>
     </section>
 
     <!-- 目录浏览与文件选择态 -->

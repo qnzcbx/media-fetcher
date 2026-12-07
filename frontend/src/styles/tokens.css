@@ -26,7 +26,8 @@
 
   --site-icon-mat: #ccecf6;
   --site-icon-mark: #fff;
-  --site-badge-bilibili: #007da9;
+  --site-badge-bilibili: #00a1d6;
+  --site-badge-bilibili-bg: #ffffff;
   --site-badge-youtube: #ff0000;
   --site-badge-youtube-bg: #ffffff;
   --site-badge-x: #080a0c;
@@ -44,6 +45,7 @@
   --site-badge-qqreader: #1677ff;
   --site-badge-quark: #4e6ef2;
   --site-badge-baidu: #06a7ff;
+  --site-badge-xunlei: #1e80ff;
 
   --selection-bg: #caedf6;
   --selection-text: #17323c;

@@ -642,6 +642,12 @@ export interface VideoStream {
  */
 export interface Window {}
 
+/** XunleiQRSession 迅雷云盘前端二维码会话信息。 */
+export interface XunleiQRSession {
+  qrcodeKey: string;
+  url: string;
+}
+
 // ---- Services ----
 
 export const DesktopService = {
@@ -682,6 +688,8 @@ export const DesktopService = {
   generateBiliQRCode: bind<[], BiliQRSession>("DesktopService.GenerateBiliQRCode", () => []),
   /** GenerateQuarkQRCode 生成夸克网盘官方扫码登录二维码。 */
   generateQuarkQRCode: bind<[], QuarkQRSession>("DesktopService.GenerateQuarkQRCode", () => []),
+  /** GenerateXunleiQRCode 生成迅雷云盘官方 OAuth2 设备授权扫码二维码。 */
+  generateXunleiQRCode: bind<[], XunleiQRSession>("DesktopService.GenerateXunleiQRCode", () => []),
   getAccounts: bind<[], SafeAccount[]>("DesktopService.GetAccounts", () => []),
   /** GetClipboardSignalState 返回当前已观测到的剪贴板变化序号，绝不读取剪贴板正文。 */
   getClipboardSignalState: bind<[], ClipboardSignalState>("DesktopService.GetClipboardSignalState", () => []),
@@ -729,6 +737,8 @@ export const DesktopService = {
   pollBiliQRCode: bind<[string], PollResult>("DesktopService.PollBiliQRCode", (qrcodeKey: string) => [qrcodeKey]),
   /** PollQuarkQRCode 轮询夸克网盘扫码状态，确认后写入加密凭证库。 */
   pollQuarkQRCode: bind<[string], PollResult>("DesktopService.PollQuarkQRCode", (qrcodeKey: string) => [qrcodeKey]),
+  /** PollXunleiQRCode 轮询迅雷云盘扫码授权状态，确认后加密写入凭证库。 */
+  pollXunleiQRCode: bind<[string], PollResult>("DesktopService.PollXunleiQRCode", (qrcodeKey: string) => [qrcodeKey]),
   prepareDownloadDeletion: bind<[string[]], DeletePlan>("DesktopService.PrepareDownloadDeletion", (ids: string[]) => [ids]),
   /**
    * ReadClipboardText 使用 MyGo 原生剪贴板能力读取纯文本内容。

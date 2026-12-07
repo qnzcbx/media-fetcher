@@ -32,6 +32,7 @@ import (
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/quark"
 	"media-fetcher/core/extractor/tiktok"
+	"media-fetcher/core/extractor/xunlei"
 	mediacore "media-fetcher/core/media"
 	"media-fetcher/pkg/vault"
 )
@@ -44,6 +45,8 @@ type DesktopService struct {
 	quarkQR         *auth.QuarkQRLoginCoordinator
 	baiduQRMu       sync.Mutex
 	baiduQR         *auth.BaiduQRLoginCoordinator
+	xunleiQRMu      sync.Mutex
+	xunleiQR        *auth.XunleiQRLoginCoordinator
 	registry        *extractor.Registry
 	bookSourcesMu   sync.RWMutex
 	bookSources     *mediacore.BookSources
@@ -519,6 +522,8 @@ func (s *DesktopService) StartDownload(params DownloadParams) (startErr error) {
 				opt.Passcode = pwd
 			} else if _, pwd, perr := baidu.ParseShareInput(params.URL); perr == nil && pwd != "" {
 				opt.Passcode = pwd
+			} else if parsed, ok := xunlei.ParseShareURL(params.URL); ok && parsed.Passcode != "" {
+				opt.Passcode = parsed.Passcode
 			}
 		}
 		opt.Selections = slices.Clone(opt.Selections)

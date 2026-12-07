@@ -17,6 +17,7 @@ const SITE_NAMES: Record<string, string> = {
   qqreader: "QQ 阅读",
   quark: "夸克网盘",
   baidu: "百度网盘",
+  xunlei: "迅雷云盘",
 };
 
 const props = withDefaults(

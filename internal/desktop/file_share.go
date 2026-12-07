@@ -36,6 +36,12 @@ type BaiduQRSession struct {
 	ImageDataURL string `json:"imageDataUrl,omitempty"`
 }
 
+// XunleiQRSession 迅雷云盘前端二维码会话信息。
+type XunleiQRSession struct {
+	QRCodeKey string `json:"qrcodeKey"`
+	URL       string `json:"url"`
+}
+
 func (s *DesktopService) quarkQRCoordinator() *auth.QuarkQRLoginCoordinator {
 	s.quarkQRMu.Lock()
 	defer s.quarkQRMu.Unlock()
@@ -52,6 +58,15 @@ func (s *DesktopService) baiduQRCoordinator() *auth.BaiduQRLoginCoordinator {
 		s.baiduQR = auth.NewBaiduQRLoginCoordinator(s.credService)
 	}
 	return s.baiduQR
+}
+
+func (s *DesktopService) xunleiQRCoordinator() *auth.XunleiQRLoginCoordinator {
+	s.xunleiQRMu.Lock()
+	defer s.xunleiQRMu.Unlock()
+	if s.xunleiQR == nil {
+		s.xunleiQR = auth.NewXunleiQRLoginCoordinator(s.credService)
+	}
+	return s.xunleiQR
 }
 
 // GenerateQuarkQRCode 生成夸克网盘官方扫码登录二维码。
@@ -107,6 +122,35 @@ func (s *DesktopService) PollBaiduQRCode(qrcodeKey string) (PollResult, error) {
 	defer cancel()
 
 	res, err := coord.PollStatus(ctx, qrcodeKey)
+	if err != nil {
+		return PollResult{}, classifyMediaError(err)
+	}
+	return mapQRPollResult(res), nil
+}
+
+// GenerateXunleiQRCode 生成迅雷云盘官方 OAuth2 设备授权扫码二维码。
+func (s *DesktopService) GenerateXunleiQRCode() (XunleiQRSession, error) {
+	coord := s.xunleiQRCoordinator()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	sess, err := coord.GenerateQRCode(ctx)
+	if err != nil {
+		return XunleiQRSession{}, classifyMediaError(err)
+	}
+	return XunleiQRSession{
+		QRCodeKey: sess.QRCodeKey,
+		URL:       sess.URL,
+	}, nil
+}
+
+// PollXunleiQRCode 轮询迅雷云盘扫码授权状态，确认后加密写入凭证库。
+func (s *DesktopService) PollXunleiQRCode(qrcodeKey string) (PollResult, error) {
+	coord := s.xunleiQRCoordinator()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	res, err := coord.PollQRCode(ctx, qrcodeKey)
 	if err != nil {
 		return PollResult{}, classifyMediaError(err)
 	}

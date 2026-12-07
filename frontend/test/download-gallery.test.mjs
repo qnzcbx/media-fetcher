@@ -430,12 +430,14 @@ try {
   );
   assert.deepEqual(
     getSitesForCategory("cloud", []).map((s) => s.id),
-    ["quark", "baidu"],
+    ["quark", "baidu", "xunlei"],
   );
   assert.deepEqual(resolveSourceBrand({ siteId: "quark", sourceUrl: "" }), { id: "quark", name: "夸克网盘" });
   assert.deepEqual(resolveSourceBrand({ siteId: "", sourceUrl: "https://pan.quark.cn/s/8d080634f207" }), { id: "quark", name: "夸克网盘" });
   assert.deepEqual(resolveSourceBrand({ siteId: "baidu", sourceUrl: "" }), { id: "baidu", name: "百度网盘" });
   assert.deepEqual(resolveSourceBrand({ siteId: "", sourceUrl: "https://pan.baidu.com/s/1ab580c0dab5b" }), { id: "baidu", name: "百度网盘" });
+  assert.deepEqual(resolveSourceBrand({ siteId: "xunlei", sourceUrl: "" }), { id: "xunlei", name: "迅雷云盘" });
+  assert.deepEqual(resolveSourceBrand({ siteId: "", sourceUrl: "https://pan.xunlei.com/s/VN_abc123XYZ" }), { id: "xunlei", name: "迅雷云盘" });
 
   // 夸克通用文件下载队列与列表项渲染（文件类型图标 + 扩展名标签，不伪装成文章或图片）
   const quarkFileHtml = await renderRow({

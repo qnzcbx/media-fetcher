@@ -40,7 +40,19 @@ Pinterest 标识取自 [Simple Icons](https://github.com/simple-icons/simple-ico
 
 Threads 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/threads.svg)（CC0-1.0 项目），保留原始路径与 viewBox，颜色沿用应用主题。商标权归相应权利人。
 
-番茄小说、晋江文学城、起点中文网、QQ 阅读与夸克网盘首页入口图标均由 Media Fetcher 原创极简几何线条绘制（48 × 48 坐标系，MIT），仅用于标明支持的平台，不表示官方合作关系。
+### 国内平台官方品牌标识（本地静态资产）
+
+以下国内文学与网盘平台的入口及状态标识均采用各平台真实公开品牌图标并静态打包在 `frontend/src/assets/brands/logos/`（不发起任何运行时外链请求），**仅用于客观标明本应用支持解析/下载的目标服务平台，不代表任何官方背书或合作关系；全部商标与标识权利归各自权利人所有**：
+
+| 平台 | 本地文件与格式 | 来源渠道与链接 | 权利与许可说明 |
+| --- | --- | --- | --- |
+| **番茄小说** (`fanqie`) | `frontend/src/assets/brands/logos/fanqie.png` (`128×128` PNG) | Apple App Store 中国区官方应用图标（`com.dragon.read`） | 官方品牌标识，商标权归北京臻鼎科技有限公司 / 字节跳动关联主体所有 |
+| **晋江文学城** (`jjwxc`) | `frontend/src/assets/brands/logos/jjwxc.png` (`128×128` PNG) | Apple App Store 中国区官方应用图标（`com.jieruitech1.JINGJIANG-iOS`） | 官方品牌标识，商标权归晋江原创网络科技有限公司所有 |
+| **起点中文网** (`qidian`) | `frontend/src/assets/brands/logos/qidian.png` (`128×128` PNG) | [luestr/IconResource](https://github.com/luestr/IconResource/blob/main/App_icon/120px/QiDian.png) 收录的起点官方无活动角标图标 | 官方品牌标识，商标权归上海玄霆娱乐信息科技有限公司 / 阅文集团所有 |
+| **QQ 阅读** (`qqreader`) | `frontend/src/assets/brands/logos/qqreader.png` (`128×128` PNG) | [book.qq.com](https://book.qq.com/) 官网导航品牌图标（裁剪左侧独立企鹅阅读标识） | 官方品牌标识，商标权归深圳市腾讯计算机系统有限公司 / 阅文集团所有 |
+| **夸克网盘** (`quark`) | `frontend/src/assets/brands/logos/quark.png` (`128×128` PNG) | [sooyaaabo/IconLibrary](https://github.com/sooyaaabo/IconLibrary/blob/main/App/QuarkCloudDrive-01.png) 收录的夸克网盘官方透明云标 | 官方品牌标识，商标权归广州动悦信息技术有限公司 / 阿里巴巴集团关联主体所有 |
+| **百度网盘** (`baidu`) | `frontend/src/assets/brands/logos/baidu.png` (`128×128` PNG) | Apple App Store 中国区官方应用图标（`com.baidu.netdisk`） | 官方品牌标识，商标权归百度网讯科技 / 北京度友科技有限公司所有 |
+| **迅雷云盘** (`xunlei`) | `frontend/src/assets/brands/logos/xunlei.png` (`128×128` PNG) | Apple App Store 中国区官方应用图标（`com.xunlei.mvideo`） | 官方品牌标识，商标权归深圳市迅雷网络技术有限公司所有 |
 
 ## 四、LOFTER 导出与本地阅读
 

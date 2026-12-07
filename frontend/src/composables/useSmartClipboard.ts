@@ -27,6 +27,7 @@ export const useSmartClipboard = (params: UseSmartClipboardParams) => {
   );
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   let lastAutoFilled = { url: "", at: 0 };
+  let autoFilledPasscode = { url: "", passcode: "" };
 
   const clearAutoFillNotice = () => {
     autoFillNotice.value = "";
@@ -45,9 +46,18 @@ export const useSmartClipboard = (params: UseSmartClipboardParams) => {
     }, 3600);
   };
 
-  const showAutoFillNotice = (filledUrl: string) => {
+  const showAutoFillNotice = (filledUrl: string, passcode = "") => {
     lastAutoFilled = { url: filledUrl, at: Date.now() };
-    showFeedbackNotice("已识别剪贴板中的链接");
+    autoFilledPasscode = passcode ? { url: filledUrl, passcode } : { url: "", passcode: "" };
+    showFeedbackNotice(passcode ? "已识别剪贴板中的链接与提取码" : "已识别剪贴板中的链接");
+  };
+
+  const getAutoFilledPasscode = (targetUrl: string): string => {
+    const trimmed = targetUrl.trim();
+    if (!trimmed || !autoFilledPasscode.passcode || autoFilledPasscode.url !== trimmed) {
+      return "";
+    }
+    return autoFilledPasscode.passcode;
   };
 
   const wasRecentlyAutoFilled = (currentInput: string) =>
@@ -67,7 +77,7 @@ export const useSmartClipboard = (params: UseSmartClipboardParams) => {
     },
     readClipboard: () => readClipboardText(),
     getSignalState: isMyGo() ? () => DesktopService.getClipboardSignalState() : undefined,
-    onAutoFilled: (filledUrl) => showAutoFillNotice(filledUrl),
+    onAutoFilled: (filledUrl, passcode) => showAutoFillNotice(filledUrl, passcode),
   });
 
   const triggerCheck = (trigger: AutoDetectTrigger, signal?: FocusTriggerSignal) => {
@@ -81,12 +91,14 @@ export const useSmartClipboard = (params: UseSmartClipboardParams) => {
 
   const markUserCleared = () => {
     lastAutoFilled = { url: "", at: 0 };
+    autoFilledPasscode = { url: "", passcode: "" };
     clearAutoFillNotice();
     controller.markUserCleared();
   };
 
   const markManualInput = (text: string) => {
     lastAutoFilled = { url: "", at: 0 };
+    autoFilledPasscode = { url: "", passcode: "" };
     clearAutoFillNotice();
     controller.markHandledText(text);
   };
@@ -185,6 +197,7 @@ export const useSmartClipboard = (params: UseSmartClipboardParams) => {
     clearAutoFillNotice,
     showFeedbackNotice,
     wasRecentlyAutoFilled,
+    getAutoFilledPasscode,
     triggerCheck,
     markWindowHidden,
     markUserCleared,

@@ -8,6 +8,8 @@ import {
   pollQuarkQRCode,
   generateBaiduQRCode,
   pollBaiduQRCode,
+  generateXunleiQRCode,
+  pollXunleiQRCode,
 } from "../api/credential";
 import type { MediaInfoResponse, SafeAccount } from "../mygo";
 import { extractSupportedURL, getSiteIdFromURL } from "../utils/url";
@@ -191,6 +193,20 @@ export const useCredentials = () => {
       onSuccess,
     );
 
+  const loginXunlei = (onSuccess?: (accountId: string, isCurrent: () => boolean) => Promise<void>) =>
+    startQRLogin(
+      {
+        siteId: "xunlei",
+        title: "登录迅雷云盘",
+        scanPrompt: "请使用手机迅雷 App 扫描二维码确认登录",
+        missingAccountError: "未找到有效的迅雷云盘活动账号",
+        pollIntervalMs: 2000,
+        generate: generateXunleiQRCode,
+        poll: pollXunleiQRCode,
+      },
+      onSuccess,
+    );
+
   void credentials.ensureInitialized();
   onUnmounted(stopPolling);
 
@@ -205,6 +221,7 @@ export const useCredentials = () => {
     loginBilibili,
     loginQuark,
     loginBaidu,
+    loginXunlei,
     closeQRModal,
   };
 };

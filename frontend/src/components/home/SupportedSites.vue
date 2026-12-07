@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import BrandIcon from "../icons/BrandIcon.vue";
+import { isImageBrand } from "../../assets/brands";
 import {
   getSitesForCategory,
   SITE_CATEGORY_TABS,
@@ -71,10 +72,10 @@ const onTabKeydown = (event: KeyboardEvent, index: number) => {
     >
       <li v-for="site in sites" :key="site.id" class="supported-site" :data-site="site.id">
         <span class="site-symbol">
-          <span class="site-badge">
+          <span class="site-badge" :class="{ 'site-badge--image': isImageBrand(site.id) }">
             <BrandIcon
               :name="site.id"
-              :size="site.id === 'lofter' || site.id === 'fanqie' || site.id === 'jjwxc' || site.id === 'qidian' || site.id === 'qqreader' || site.id === 'quark' || site.id === 'baidu' ? 20 : 17"
+              :size="isImageBrand(site.id) ? 28 : site.id === 'lofter' ? 20 : 17"
             />
           </span>
         </span>
@@ -174,10 +175,16 @@ const onTabKeydown = (event: KeyboardEvent, index: number) => {
   border-radius: 7px;
   background: var(--site-badge-background);
   color: var(--site-badge-mark, var(--site-icon-mark));
+  overflow: hidden;
+}
+
+.site-badge--image {
+  background: transparent;
 }
 
 [data-site="bilibili"] {
-  --site-badge-background: var(--site-badge-bilibili);
+  --site-badge-background: var(--site-badge-bilibili-bg);
+  --site-badge-mark: var(--site-badge-bilibili);
 }
 [data-site="youtube"] {
   --site-badge-background: var(--site-badge-youtube-bg);
@@ -221,6 +228,9 @@ const onTabKeydown = (event: KeyboardEvent, index: number) => {
 }
 [data-site="baidu"] {
   --site-badge-background: var(--site-badge-baidu);
+}
+[data-site="xunlei"] {
+  --site-badge-background: var(--site-badge-xunlei);
 }
 
 [data-site="tiktok"] svg {

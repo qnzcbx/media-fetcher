@@ -531,7 +531,47 @@ try {
     });
   }
 
-  // 4. 源码契约检查：LinkInput 不再直接调用 navigator.clipboard.readText，保留 @paste 支持 Ctrl+V
+  // 4. 迅雷云盘链接清洗、提取码提取、智能剪贴板内存保留提取码、精简凭证弹窗与真实品牌图标契约检查
+  assert.equal(
+    extractSingleSupportedURL("迅雷分享 https://pan.xunlei.com/s/VN_abc123XYZ?pwd=a1b2#list 复制打开迅雷"),
+    "https://pan.xunlei.com/s/VN_abc123XYZ",
+  );
+  assert.equal(
+    extractCloudPasscode("链接 https://pan.xunlei.com/s/VN_abc123XYZ 提取码：k9p2", "xunlei"),
+    "k9p2",
+  );
+  {
+    let filledUrl = "";
+    let capturedPwd = "";
+    const pwdCtrl = createSmartClipboardController({
+      isEnabled: () => true,
+      isHome: () => true,
+      isBusy: () => false,
+      isForeground: () => true,
+      getInput: () => filledUrl,
+      setInput: (v) => { filledUrl = v; },
+      readClipboard: async () => ({
+        status: "ok",
+        text: "分享文件：测试.flac 链接：https://pan.xunlei.com/s/VN_abc123XYZ?pwd=5rm5# 复制这段内容后打开手机迅雷App",
+        message: "",
+      }),
+      onAutoFilled: (_u, pwd) => { capturedPwd = pwd ?? ""; },
+    });
+    assert.deepEqual(await pwdCtrl.check("focus"), {
+      filled: true,
+      url: "https://pan.xunlei.com/s/VN_abc123XYZ",
+    });
+    assert.equal(filledUrl, "https://pan.xunlei.com/s/VN_abc123XYZ");
+    assert.equal(capturedPwd, "5rm5");
+  }
+  assert.equal(isAutoDetectableMediaURL("https://pan.xunlei.com/my"), false);
+  assert.equal(isAutoDetectableMediaURL("magnet:?xt=urn:btih:0123456789abcdef"), false);
+
+  const credModalSrc = readFileSync(path.join(root, "src/components/credential/CredentialModal.vue"), "utf8");
+  assert.doesNotMatch(credModalSrc, /lofter/i, "CredentialModal must not render LOFTER anonymous placeholder card");
+  assert.match(credModalSrc, /loginXunlei/, "CredentialModal must support Xunlei login");
+
+  // 5. 源码契约检查：LinkInput 不再直接调用 navigator.clipboard.readText，保留 @paste 支持 Ctrl+V
   const linkInputSrc = readFileSync(path.join(root, "src/components/home/LinkInput.vue"), "utf8");
   assert.doesNotMatch(linkInputSrc, /navigator\.clipboard/, "LinkInput must route through utils/clipboard instead of calling navigator.clipboard directly");
   assert.match(linkInputSrc, /readClipboardText/, "LinkInput must use readClipboardText");

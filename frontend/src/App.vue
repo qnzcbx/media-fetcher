@@ -46,6 +46,7 @@ const {
   loginBilibili,
   loginQuark,
   loginBaidu,
+  loginXunlei,
   closeQRModal,
 } = credentials;
 const downloads = useDownloads();
@@ -109,6 +110,7 @@ const workflow = useMediaWorkflow({
   downloads,
   downloadDirectory: computed(() => preferences.value.downloadDirectory),
   isHome: () => currentView.value === "home",
+  getAutoFilledPasscode: (cleanedUrl) => clipboard.getAutoFilledPasscode(cleanedUrl),
   onCapture: (cardId, preview) => {
     void homeView.value?.capture(cardId, preview);
   },
@@ -379,7 +381,9 @@ const openCredentials = () => {
                 ? '夸克网盘'
                 : logoutTarget.siteId === 'baidu'
                   ? '百度网盘'
-                  : 'Bilibili'),
+                  : logoutTarget.siteId === 'xunlei'
+                    ? '迅雷云盘'
+                    : 'Bilibili'),
             description: '退出后将清除本地登录凭证。',
             confirmLabel: '退出',
           }
@@ -628,6 +632,7 @@ const openCredentials = () => {
       @loginBilibili="() => loginBilibili()"
       @loginQuark="() => loginQuark()"
       @loginBaidu="() => loginBaidu()"
+      @loginXunlei="() => loginXunlei()"
     />
 
     <!-- Auth QR Modal -->

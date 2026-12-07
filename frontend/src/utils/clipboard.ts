@@ -4,7 +4,7 @@ import {
   type ClipboardReadResult,
   type ClipboardSignalState,
 } from "../mygo";
-import { extractSingleSupportedURL } from "./url";
+import { extractCloudPasscode, extractSingleSupportedURL } from "./url";
 
 export type ClipboardReadStatus = "ok" | "empty" | "non-text" | "busy" | "error";
 
@@ -111,7 +111,7 @@ export interface SmartClipboardOptions {
   setInput: (value: string) => void;
   readClipboard: () => Promise<NormalizedClipboardResult>;
   getSignalState?: () => Promise<ClipboardSignalState>;
-  onAutoFilled?: (url: string) => void;
+  onAutoFilled?: (url: string, passcode?: string) => void;
 }
 
 export interface SmartClipboardController {
@@ -223,13 +223,14 @@ export const createSmartClipboardController = (
       }
 
       const candidate = extractSingleSupportedURL(res.text);
+      const passcode = candidate ? extractCloudPasscode(res.text) : "";
       lastHandledFingerprint = fp;
       if (!candidate) {
         return { filled: false, url: "" };
       }
 
       options.setInput(candidate);
-      options.onAutoFilled?.(candidate);
+      options.onAutoFilled?.(candidate, passcode);
       return { filled: true, url: candidate };
     } catch {
       // 自动识别失败一律静默处理，不展示红色错误条。

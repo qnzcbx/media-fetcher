@@ -26,6 +26,7 @@ import (
 	"media-fetcher/core/extractor/threads"
 	"media-fetcher/core/extractor/tiktok"
 	"media-fetcher/core/extractor/twitter"
+	"media-fetcher/core/extractor/xunlei"
 	"media-fetcher/core/extractor/youtube"
 )
 
@@ -46,12 +47,13 @@ func NewRegistry(credService *auth.CredentialService) *extractor.Registry {
 	reg.Register(qqreader.New())
 	reg.Register(quark.New(credService))
 	reg.Register(baidu.New(credService))
+	reg.Register(xunlei.New(credService))
 	return reg
 }
 
 // IsFileShareSite 判断站点是否为网盘文件分享平台。
 func IsFileShareSite(site string) bool {
-	return site == quark.SiteID || site == baidu.SiteID
+	return site == quark.SiteID || site == baidu.SiteID || site == xunlei.SiteID
 }
 
 func IsCollectionSite(site string) bool {
@@ -132,6 +134,9 @@ func CleanSource(raw string) string {
 		return cleaned
 	}
 	if cleaned := baidu.CleanSource(raw); cleaned != "" {
+		return cleaned
+	}
+	if cleaned := xunlei.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}
 	u, err := url.Parse(strings.TrimSpace(raw))

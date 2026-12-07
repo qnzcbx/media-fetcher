@@ -28,4 +28,12 @@ export const pollBaiduQRCode = async (key: string) => {
   return await DesktopService.pollBaiduQRCode(key);
 };
 
+export const generateXunleiQRCode = async () => {
+  return await DesktopService.generateXunleiQRCode();
+};
+
+export const pollXunleiQRCode = async (key: string) => {
+  return await DesktopService.pollXunleiQRCode(key);
+};
+
 export const logoutAccount = (siteId: string, accountId: string) => DesktopService.logoutAccount(siteId, accountId);

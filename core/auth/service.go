@@ -84,6 +84,12 @@ func isHostTrustedForSite(siteID, host string) bool {
 				return true
 			}
 		}
+	case "xunlei":
+		for _, d := range []string{"xunlei.com", "sandai.net", "xlpan.com"} {
+			if host == d || strings.HasSuffix(host, "."+d) {
+				return true
+			}
+		}
 	default:
 		return false
 	}

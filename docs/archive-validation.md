@@ -34,7 +34,7 @@
 | 格式 / 场景 | 魔数探测 | 浏览目录（免预解压） | 选择性 / 全量解压 | 加密 / 加密头 | 分卷支持与缺卷识别 | 实测验证方式 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `.zip` | `PK\x03\x04` 等 | 支持（含 GB18030 自动解码） | 支持 | WinZip AES-256 & ZipCrypto | 支持 `.zip.001`+ 零拷贝读取与缺卷精确报错 | Go 真实生成 ZIP + AES-256 + ZipCrypto + 3 分卷 + SHA-256 校验 |
-| `.7z` | `7z\xbc\xaf\x27\x1c` | 支持 | 支持 | 支持 AES-256 加密与加密头识别 | 支持 `.7z.001`+ 零拷贝读取与缺卷精确报错 | Windows `tar.exe` 真实 `.7z` + 双分卷 + 官方 `aes7z.7z` 加密样例 + SHA-256 |
+| `.7z` | `7z\xbc\xaf\x27\x1c` | 支持 | 支持 | 支持 AES-256 加密与加密头识别 | 支持 `.7z.001`+ 零拷贝读取与缺卷精确报错 | 仓库内确定性真实样本 [`core/archive/testdata/sample.7z`](../core/archive/testdata/sample.7z) + 3 分卷（含缺卷诊断）+ 官方 `aes7z.7z` 加密样例 + SHA-256 |
 | `.rar`（RAR4/RAR5） | `Rar!\x1a\x07\x00` / `\x01\x00` | 支持（`rardecode.List`） | 支持 | 支持文件加密与目录头加密（`-hp`） | 支持 `.part1.rar`+ / `.rar`+`.r00`+ 及缺卷报错 | RAR5 规范二进制真实样例（普通、文件加密、加密目录头、双分卷跨卷文件、缺卷）+ SHA-256 |
 | `.tar` / `.tar.gz` / `.tgz` / `.tar.bz2` / `.tar.xz` / `.tar.zst` | 流内探测 `ustar` 头 | 支持 | 支持 | 不适用（格式无内置加密） | 单文件 | Go 真实 `.tar.gz` / `.tar.zst` + SHA-256 |
 | 单文件 `.gz` | `\x1f\x8b`（非 tar） | 支持（如实标为未知大小 `-1`） | 支持 | 不适用 | 单文件 | Go 真实 `.gz` + SHA-256 |
@@ -55,7 +55,17 @@
 - **不覆盖已有文件 & 保留原包**：默认解压到同级独立文件夹（同名自动顺延 `(1)`）；自定义/当前目录遇同名文件自动顺延，既有用户文件内容 100% 保持原样；无论成功、失败或取消，原压缩包与所有分卷绝不被修改或删除。
 - **资源边界与取消**：校验最大条目数（默认 `50,000`）、单文件上限（`64 GiB`）、总解压上限（`256 GiB`）、磁盘可用空间（`AvailableDiskBytes`）与异常膨胀率保护；支持 `context.Context` 实时取消，无 `.mfetch-tmp-*` 残余文件。
 
-## 4. 平台与构建验证结果
+## 4. 确定性 7Z 测试样本说明（Stage 04.2.D CI 修复）
+
+GitHub Actions Windows Runner 的系统 `tar.exe`（libarchive）在打包 `--format 7zip` 时出现访问冲突崩溃（`exit status 0xc0000005`），为彻底消除测试对宿主机外部命令行为的依赖，`TestSevenZipRealAndSplitVolumes` 已切换为仓库内固定真实 `.7z` 样本：
+
+- **样本路径**：[`core/archive/testdata/sample.7z`](../core/archive/testdata/sample.7z)
+- **文件大小**：`382` 字节
+- **SHA-256**：`17c282b72b47511b3fe609c6f4ce2fddfd8a82898ace1ccb5a62d2b05b4ae80c`
+- **生成方式**：使用本地 `bsdtar -a --format 7zip -cf sample.7z 中文目录/nested/data.bin empty.txt` 一次生成并提交入库；其中 `中文目录/nested/data.bin` 为 `bytes.Repeat([]byte("SEVENZIP-REAL-CONTENT-0123456789-中文验证内容\n"), 2000)`（`104,000` 字节，SHA-256 `1fcadc1952b92ad53b8c82964ab91a7a412d06db64351968c2a44b3add3444b6`），`empty.txt` 为 `0` 字节空文件。
+- **测试覆盖**：单文件校验（SHA-256 与中文嵌套目录）、3 分卷（`.7z.001`/`.7z.002`/`.7z.003`）零拷贝读取解压、删除中间卷 `.7z.002` 后的精确缺卷诊断（`MissingVolumes: ["split.7z.002"]` 与 `ErrMissingVolume`），以及上游官方 `bodgit/sevenzip` 模块内的 `aes7z.7z` 加密样例（缺密码/错密码/正确密码）。
+
+## 5. 平台与构建验证结果
 
 - `go vet ./core/... ./pkg/... ./cmd/media-fetcher-cli/...`：通过。
 - `CGO_ENABLED=0 go build ./core/... ./pkg/... ./internal/... ./cmd/media-fetcher-cli/...`：通过。

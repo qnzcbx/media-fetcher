@@ -296,7 +296,7 @@ const pausedOrPendingMetaText = computed(() => {
   display: grid;
   place-items: center;
 }
-img {
+.cover > img {
   position: absolute;
   inset: 0;
   width: 100%;

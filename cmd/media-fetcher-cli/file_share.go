@@ -154,10 +154,80 @@ func handleBaiduQR(ctx context.Context, args []string) error {
 	}
 }
 
+func handleXunleiQR(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("xunlei-qr", flag.ContinueOnError)
+	debug := fs.Bool("debug", false, "输出调试信息")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	v := vault.NewDefaultVault()
+	credService, err := auth.NewCredentialService("", v)
+	if err != nil {
+		return fmt.Errorf("初始化凭证服务失败: %w", err)
+	}
+
+	coord := auth.NewXunleiQRLoginCoordinator(credService)
+	defer coord.Close()
+	requestCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	sess, err := coord.GenerateQRCode(requestCtx)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("申请迅雷云盘二维码失败: %w", err)
+	}
+
+	fmt.Println("已成功申请迅雷云盘扫码登录:")
+	fmt.Println("  请使用迅雷 App 扫描以下二维码确认登录：")
+	qrterminal.GenerateHalfBlock(sess.URL, qrterminal.L, os.Stdout)
+
+	fmt.Println("\n开始轮询扫码状态...")
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	lastState := auth.QRStateWaiting
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			res, err := coord.PollQRCode(ctx, sess.QRCodeKey)
+			if err != nil {
+				fmt.Printf("\n轮询状态错误: %v", err)
+				continue
+			}
+			if *debug {
+				fmt.Printf("\n[DEBUG] RawCode: %d, State: %s, Message: %s\n", res.RawCode, res.State, res.Message)
+			}
+			if res.State != lastState {
+				fmt.Printf("\n[%s] %s", res.State, res.Message)
+				lastState = res.State
+			} else if res.State == auth.QRStateWaiting && !*debug {
+				fmt.Print(".")
+			}
+
+			switch res.State {
+			case auth.QRStateConfirmed:
+				if res.AccountInfo != nil {
+					fmt.Printf("\n登录成功！已保存迅雷云盘账号: %s (ID: %s)\n", res.AccountInfo.Name, res.AccountInfo.AccountID)
+				} else {
+					fmt.Println("\n登录成功！迅雷云盘凭证已保存。")
+				}
+				return nil
+			case auth.QRStateExpired:
+				return errors.New("二维码已过期，请重新运行命令")
+			case auth.QRStateFailed:
+				return fmt.Errorf("扫码流程失败: %s", res.Message)
+			}
+		}
+	}
+}
+
 func cloudLoginCommand(siteID string) (label, cmd string) {
 	switch strings.ToLower(strings.TrimSpace(siteID)) {
 	case "baidu":
 		return "百度网盘", "media-fetcher-cli baidu-qr"
+	case "xunlei":
+		return "迅雷云盘", "media-fetcher-cli xunlei-qr"
 	default:
 		return "夸克网盘", "media-fetcher-cli quark-qr"
 	}

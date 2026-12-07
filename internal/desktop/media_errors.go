@@ -84,7 +84,9 @@ func classifyMediaError(err error) mediaError {
 		problem.code, problem.message = "transfer_required", "该文件暂不支持直接分享下载，需要先转存到个人网盘后再下载。"
 	case errors.Is(err, extractor.ErrCloudCapacityExceeded):
 		problem.code, problem.message = "cloud_capacity_exceeded", "个人网盘剩余空间不足，请清理网盘空间后重试。"
-	case errors.Is(err, extractor.ErrCredentialExpired), errors.Is(err, auth.ErrAccountNotFound):
+	case errors.Is(err, auth.ErrXunleiCaptchaChallenge):
+		problem.code, problem.message = "access_denied", "触发迅雷安全验证，请在官方迅雷云盘网页或客户端完成校验后重试。"
+	case errors.Is(err, extractor.ErrCredentialExpired), errors.Is(err, auth.ErrAccountNotFound), errors.Is(err, auth.ErrNoActiveAccount):
 		problem.code, problem.message = "credential_expired", "登录已失效，请重新登录。"
 	case errors.Is(err, extractor.ErrResourceExpired), errors.As(err, &status) && status.Code == http.StatusGone:
 		problem.code, problem.message = "resource_expired", "媒体下载链接已失效，请重新解析。"

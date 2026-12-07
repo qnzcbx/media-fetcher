@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -257,29 +258,17 @@ func TestZipBrowseSelectiveExtractEncryptedGBKAndSplitVolumes(t *testing.T) {
 
 func TestSevenZipRealAndSplitVolumes(t *testing.T) {
 	ctx := context.Background()
-	tarExe, err := exec.LookPath("tar")
+	sevenPath := filepath.Join("testdata", "sample.7z")
+	raw7z, err := os.ReadFile(sevenPath)
 	if err != nil {
-		t.Skip("系统缺少 bsdtar，跳过外部生成 7z 测试")
+		t.Fatalf("读取固定真实 7z 样本失败: %v", err)
 	}
-	srcDir := t.TempDir()
-	subDir := filepath.Join(srcDir, "中文目录", "nested")
-	if err := os.MkdirAll(subDir, 0755); err != nil {
-		t.Fatal(err)
+	const wantFixtureSHA = "17c282b72b47511b3fe609c6f4ce2fddfd8a82898ace1ccb5a62d2b05b4ae80c"
+	if got := hex.EncodeToString(func() []byte { s := sha256.Sum256(raw7z); return s[:] }()); got != wantFixtureSHA {
+		t.Fatalf("固定 7z 样本 SHA-256 异常: got=%s want=%s", got, wantFixtureSHA)
 	}
-	payload := bytes.Repeat([]byte("SEVENZIP-REAL-CONTENT-🚀-0123456789\n"), 20000)
+	payload := bytes.Repeat([]byte("SEVENZIP-REAL-CONTENT-0123456789-中文验证内容\n"), 2000)
 	payloadSum := sha256.Sum256(payload)
-	if err := os.WriteFile(filepath.Join(subDir, "data.bin"), payload, 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(srcDir, "empty.txt"), nil, 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	sevenPath := filepath.Join(t.TempDir(), "real-pack.7z")
-	cmd := exec.Command(tarExe, "-a", "-cf", sevenPath, "-C", srcDir, "中文目录", "empty.txt")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("tar 生成真实 .7z 失败: %v (%s)", err, string(out))
-	}
 
 	info, err := Inspect(ctx, sevenPath, "")
 	if err != nil || info.Format != Format7Z || info.EntryCount < 2 {
@@ -293,18 +282,23 @@ func TestSevenZipRealAndSplitVolumes(t *testing.T) {
 	if sha256File(t, filepath.Join(dest, "中文目录", "nested", "data.bin")) != payloadSum {
 		t.Fatal("7z 解压文件 SHA-256 校验失败")
 	}
+	if st, err := os.Stat(filepath.Join(dest, "empty.txt")); err != nil || st.Size() != 0 {
+		t.Fatalf("7z 空文件校验失败: st=%v err=%v", st, err)
+	}
 
-	// 将真实 7z 拆分为 .7z.001 / .7z.002，验证零拷贝多卷读取与缺卷报错
-	raw7z, _ := os.ReadFile(sevenPath)
+	// 将固定真实 7z 拆分为 .7z.001 / .7z.002 / .7z.003，验证零拷贝多卷读取与中间缺卷报错
 	splitDir := t.TempDir()
-	mid := len(raw7z) / 2
+	p1 := len(raw7z) / 3
+	p2 := (len(raw7z) * 2) / 3
 	v1 := filepath.Join(splitDir, "split.7z.001")
 	v2 := filepath.Join(splitDir, "split.7z.002")
-	_ = os.WriteFile(v1, raw7z[:mid], 0644)
-	_ = os.WriteFile(v2, raw7z[mid:], 0644)
+	v3 := filepath.Join(splitDir, "split.7z.003")
+	_ = os.WriteFile(v1, raw7z[:p1], 0644)
+	_ = os.WriteFile(v2, raw7z[p1:p2], 0644)
+	_ = os.WriteFile(v3, raw7z[p2:], 0644)
 
 	mvInfo, err := Inspect(ctx, v2, "")
-	if err != nil || mvInfo.Format != Format7Z || !mvInfo.IsMultiVolume || mvInfo.VolumeCount != 2 {
+	if err != nil || mvInfo.Format != Format7Z || !mvInfo.IsMultiVolume || mvInfo.VolumeCount != 3 {
 		t.Fatalf("7z 分卷识别失败: info=%+v err=%v", mvInfo, err)
 	}
 	mvDest := t.TempDir()
@@ -314,6 +308,16 @@ func TestSevenZipRealAndSplitVolumes(t *testing.T) {
 	}
 	if sha256File(t, filepath.Join(mvDest, "中文目录", "nested", "data.bin")) != payloadSum {
 		t.Fatal("7z 分卷解压内容校验失败")
+	}
+
+	// 删除中间分卷 .7z.002 验证缺卷诊断与拒绝解压
+	_ = os.Remove(v2)
+	missInfo, err := Inspect(ctx, v1, "")
+	if err != nil || len(missInfo.MissingVolumes) != 1 || missInfo.MissingVolumes[0] != "split.7z.002" {
+		t.Fatalf("7z 缺失分卷诊断异常: info=%+v err=%v", missInfo, err)
+	}
+	if _, err := Extract(ctx, v1, ExtractOptions{Mode: DestinationCustom, DestinationDir: t.TempDir()}); !errors.Is(err, ErrMissingVolume) {
+		t.Fatalf("7z 缺失分卷解压应返回 ErrMissingVolume，实际 %v", err)
 	}
 
 	// 若本地 Go 模块缓存存在上游官方 7-Zip 生成的 AES 加密样例（aes7z.7z），同步验证加密 7z 无密码/错密码/正密码行为。

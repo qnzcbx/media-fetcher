@@ -1,3 +1,11 @@
+import fanqieLogo from "./logos/fanqie.png";
+import jjwxcLogo from "./logos/jjwxc.png";
+import qidianLogo from "./logos/qidian.png";
+import qqreaderLogo from "./logos/qqreader.png";
+import quarkLogo from "./logos/quark.png";
+import baiduLogo from "./logos/baidu.png";
+import xunleiLogo from "./logos/xunlei.png";
+
 type BrandShape =
   | { tag: "path"; attrs: { d: string; "fill-rule"?: "evenodd" | "nonzero"; "clip-rule"?: "evenodd" | "nonzero" } }
   | { tag: "rect"; attrs: { x: number; y: number; width: number; height: number; rx: number } };
@@ -8,9 +16,14 @@ export interface BrandDefinition {
   color: string;
   source: string;
   license: string;
-  style: "outline" | "solid";
+  style: "outline" | "solid" | "image";
   defaultStrokeWidth?: number;
-  shapes: BrandShape[];
+  shapes?: BrandShape[];
+  imageSrc?: string;
+  /** full: 官方实底方形 App 图标（铺满圆角槽位）；white: 官方透明彩标（配白底圆角槽位确保明暗主题与小角标高对比） */
+  imageBackdrop?: "full" | "white";
+  /** 白色边缘图标在浅色模式下加细微描边，避免与浅灰底融合 */
+  lightEdge?: boolean;
 }
 
 export const brands = {
@@ -31,60 +44,64 @@ export const brands = {
     ],
   },
   fanqie: {
-    name: "番茄小说", viewBox: "0 0 48 48", color: "#e84e22",
-    source: "Media Fetcher original geometric glyph",
-    license: "MIT", style: "outline", defaultStrokeWidth: 2.8,
-    shapes: [
-      { tag: "path", attrs: { d: "M24 14.5c-9.4 0-15.5 6.2-15.5 14.4c0 7.7 5.8 12.6 15.5 12.6s15.5-4.9 15.5-12.6c0-8.2-6.1-14.4-15.5-14.4Z" } },
-      { tag: "path", attrs: { d: "M24 14.5c0-4 2.2-6.8 5.2-8.2M24 14.5c-3.4-.5-6.6-2.4-8.4-5.2M24 14.5c3.2-.5 6.3-2 8.2-4.6" } },
-    ],
+    name: "番茄小说", viewBox: "0 0 128 128", color: "#e84e22",
+    source: "Apple App Store CN (com.dragon.read / 番茄小说官方应用图标)",
+    license: "Official Brand Mark (Trademark of Beijing Zhending Technology Co., Ltd.)",
+    style: "image",
+    imageSrc: fanqieLogo,
+    imageBackdrop: "full",
+    lightEdge: true,
   },
   jjwxc: {
-    name: "晋江文学城", viewBox: "0 0 48 48", color: "#0b8b55",
-    source: "Media Fetcher original geometric glyph",
-    license: "MIT", style: "outline", defaultStrokeWidth: 2.8,
-    shapes: [
-      { tag: "path", attrs: { d: "M24 14.5C20.5 11.4 14.8 10.6 9 11.8v23.6c5.8-1.2 11.5-.3 15 2.8m0-23.7c3.5-3.1 9.2-3.9 15-2.7v23.6c-5.8-1.2-11.5-.3-15 2.8m0-23.7v23.7" } },
-      { tag: "path", attrs: { d: "M30.5 12v9.5l3-2.2 3 2.2v-9" } },
-    ],
+    name: "晋江文学城", viewBox: "0 0 128 128", color: "#0b8b55",
+    source: "Apple App Store CN (com.jieruitech1.JINGJIANG-iOS / 晋江小说阅读官方应用图标)",
+    license: "Official Brand Mark (Trademark of Jinjiang Original Technology Co., Ltd.)",
+    style: "image",
+    imageSrc: jjwxcLogo,
+    imageBackdrop: "full",
   },
   qidian: {
-    name: "起点中文网", viewBox: "0 0 48 48", color: "#d62828",
-    source: "Media Fetcher original geometric glyph",
-    license: "MIT", style: "outline", defaultStrokeWidth: 2.8,
-    shapes: [
-      { tag: "path", attrs: { d: "M24 9.5a14.5 14.5 0 1 0 0 29a14.5 14.5 0 1 0 0-29Z" } },
-      { tag: "path", attrs: { d: "M26.5 26.5L38 38" } },
-      { tag: "path", attrs: { d: "M17.5 19.5h13M17.5 25h6.5" } },
-    ],
+    name: "起点中文网", viewBox: "0 0 128 128", color: "#d62828",
+    source: "https://github.com/luestr/IconResource/blob/main/App_icon/120px/QiDian.png",
+    license: "Official Brand Mark (Trademark of China Literature / Yuewen Group)",
+    style: "image",
+    imageSrc: qidianLogo,
+    imageBackdrop: "full",
   },
   qqreader: {
-    name: "QQ 阅读", viewBox: "0 0 48 48", color: "#1677ff",
-    source: "Media Fetcher original geometric glyph",
-    license: "MIT", style: "outline", defaultStrokeWidth: 2.8,
-    shapes: [
-      { tag: "path", attrs: { d: "M12.5 10.5h19a4 4 0 0 1 4 4v23H16.5a4 4 0 0 1-4-4V10.5Z" } },
-      { tag: "path", attrs: { d: "M12.5 33.5a4 4 0 0 1 4-4h19M18.5 10.5v19" } },
-      { tag: "path", attrs: { d: "M24 17h6.5M24 22.5h4.5" } },
-    ],
+    name: "QQ 阅读", viewBox: "0 0 128 128", color: "#1677ff",
+    source: "https://book.qq.com/ (官方导航标识 qqreader-site-1252317822.file.myqcloud.com)",
+    license: "Official Brand Mark (Trademark of Tencent / China Literature)",
+    style: "image",
+    imageSrc: qqreaderLogo,
+    imageBackdrop: "white",
+    lightEdge: true,
   },
   quark: {
-    name: "夸克网盘", viewBox: "0 0 48 48", color: "#4e6ef2",
-    source: "Media Fetcher original geometric glyph",
-    license: "MIT", style: "outline", defaultStrokeWidth: 2.8,
-    shapes: [
-      { tag: "path", attrs: { d: "M15.5 35.5h18.5a7.5 7.5 0 0 0 1.4-14.87A11 11 0 0 0 14.3 18.6a8.5 8.5 0 0 0 1.2 16.9Z" } },
-      { tag: "path", attrs: { d: "M24 21v9.5m0 0l-3.6-3.6m3.6 3.6l3.6-3.6" } },
-    ],
+    name: "夸克网盘", viewBox: "0 0 128 128", color: "#4e6ef2",
+    source: "https://github.com/sooyaaabo/IconLibrary/blob/main/App/QuarkCloudDrive-01.png",
+    license: "Official Brand Mark (Trademark of Alibaba / Quark)",
+    style: "image",
+    imageSrc: quarkLogo,
+    imageBackdrop: "white",
+    lightEdge: true,
   },
   baidu: {
-    name: "百度网盘", viewBox: "0 0 48 48", color: "#06a7ff",
-    source: "Media Fetcher original geometric glyph",
-    license: "MIT", style: "outline", defaultStrokeWidth: 2.8,
-    shapes: [
-      { tag: "path", attrs: { d: "M15 36h19a7.2 7.2 0 0 0 1.6-14.22A10.6 10.6 0 0 0 14.8 19.6A8.2 8.2 0 0 0 15 36Z" } },
-      { tag: "path", attrs: { d: "M19.5 27.5a2.6 2.6 0 1 0 5.2 0a2.6 2.6 0 1 0-5.2 0ZM26.8 26.8a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0Z" } },
-    ],
+    name: "百度网盘", viewBox: "0 0 128 128", color: "#06a7ff",
+    source: "Apple App Store CN (com.baidu.netdisk / 百度网盘官方应用图标)",
+    license: "Official Brand Mark (Trademark of Baidu, Inc.)",
+    style: "image",
+    imageSrc: baiduLogo,
+    imageBackdrop: "full",
+    lightEdge: true,
+  },
+  xunlei: {
+    name: "迅雷云盘", viewBox: "0 0 128 128", color: "#1e80ff",
+    source: "Apple App Store CN (com.xunlei.mvideo / 迅雷官方应用图标)",
+    license: "Official Brand Mark (Trademark of Shenzhen Xunlei Network Technology Co., Ltd.)",
+    style: "image",
+    imageSrc: xunleiLogo,
+    imageBackdrop: "full",
   },
   twitter: {
     name: "X", viewBox: "-2.5 -2.5 29 29", color: "var(--text-main)",
@@ -127,3 +144,5 @@ export const brands = {
 } satisfies Record<string, BrandDefinition>;
 
 export type BrandName = keyof typeof brands;
+
+export const isImageBrand = (name: BrandName): boolean => brands[name].style === "image";
