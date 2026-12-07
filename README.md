@@ -6,11 +6,34 @@ MFetch 是一款多平台媒体下载与本地资源管理工具，支持视频�
 
 ## 应用截图
 
-| 首页 | 资源选择 |
+| 首页（浅色主题） | 首页（深色主题） |
 | --- | --- |
-| ![MFetch 首页](docs/screenshots/home-dark.png) | ![选择视频和音轨](docs/screenshots/resource-picker-light.png) |
+| ![MFetch 首页浅色主题](docs/screenshots/home-light.png) | ![MFetch 首页深色主题](docs/screenshots/home-dark.png) |
 
-![我的下载](docs/screenshots/downloads-light.png)
+| Liquid Glass 分类导航动效 | 卡片更多菜单弹性变形动效 |
+| --- | --- |
+| ![Liquid Glass Tabs 切换动效](docs/screenshots/liquid-tabs-motion.gif) | ![卡片更多菜单弹性展开与收回动效](docs/screenshots/elastic-menu-motion.gif) |
+
+| 媒体资源选择 | 图文与实况归档选择 |
+| --- | --- |
+| ![媒体资源选择器](docs/screenshots/resource-picker-light.png) | ![图文与实况照片归档选择器](docs/screenshots/article-archive-picker-light.png) |
+
+| 网盘文件选择 | 我的下载 |
+| --- | --- |
+| ![网盘分享文件选择器](docs/screenshots/cloud-file-picker-light.png) | ![我的下载列表](docs/screenshots/downloads-light.png) |
+
+<details>
+<summary>展开查看本地阅读器、音视频播放器与压缩包浏览界面</summary>
+
+| 本地电子书阅读器 | 应用内音视频播放器 |
+| --- | --- |
+| ![本地电子书阅读器](docs/screenshots/local-reader-light.png) | ![应用内音视频播放器](docs/screenshots/media-player-dark.png) |
+
+![本地压缩包浏览与解压](docs/screenshots/archive-browser-light.png)
+
+</details>
+
+> 以上截图与动效均基于真实 MFetch 前端与独立 Mock 演示数据渲染生成，仅用于界面与交互展示，不代表真实联网解析或下载结果；素材来源与复现脚本见 [README 演示素材说明](docs/readme-media-assets.md)。
 
 ## 核心功能
 
@@ -68,13 +91,6 @@ go run ./cmd/media-fetcher-cli extract "https://www.youtube.com/watch?v=jNQXAC9I
 
 - [CLI 参数与使用示例](docs/cli.md)
 - [本地开发、构建与运行组件](docs/development.md)
-- [电子书验证记录](docs/ebook-validation.md)
-- [夸克网盘实网与受控验证记录](docs/quark-validation.md)
-- [百度网盘原生接入与交互统一验证记录](docs/baidu-validation.md)
-- [迅雷云盘原生接入、品牌图标统一与 CI 修复验证记录](docs/xunlei-validation.md)
-- [小红书媒体与图文抓取技术预研报告](docs/xiaohongshu-research.md)
-- [小红书原生接入与迅雷异常路径收尾验证记录](docs/xiaohongshu-validation.md)
-- [本地压缩包浏览与解压技术选型及验证记录](docs/archive-validation.md)
 
 ## Roadmap
 
