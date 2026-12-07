@@ -413,7 +413,7 @@ try {
   assert.match(liveToast.toasts.value[0].summary, /已获取 59 \/ 64 章/);
   liveToast.clearAllToastTimers();
 
-  // 首页平台分类：常用 8、媒体 9（含 Threads 与 Pinterest）、书籍 5（LOFTER 同时属于媒体与书籍；同 taskId 多文件历史合并计 1 次）。
+  // 首页平台分类：常用 8、媒体 10（含 Threads、Pinterest 与小红书）、书籍 5（LOFTER 同时属于媒体与书籍；同 taskId 多文件历史合并计 1 次）。
   const { getSitesForCategory, resolveFrequentSites } =
     await vite.ssrLoadModule("/src/utils/supportedSites.ts");
   assert.deepEqual(
@@ -422,7 +422,7 @@ try {
   );
   assert.deepEqual(
     getSitesForCategory("media", []).map((s) => s.id),
-    ["bilibili", "youtube", "twitter", "bluesky", "instagram", "threads", "tiktok", "pinterest", "lofter"],
+    ["bilibili", "youtube", "twitter", "bluesky", "instagram", "threads", "tiktok", "pinterest", "xiaohongshu", "lofter"],
   );
   assert.deepEqual(
     getSitesForCategory("books", []).map((s) => s.id),
@@ -438,6 +438,8 @@ try {
   assert.deepEqual(resolveSourceBrand({ siteId: "", sourceUrl: "https://pan.baidu.com/s/1ab580c0dab5b" }), { id: "baidu", name: "百度网盘" });
   assert.deepEqual(resolveSourceBrand({ siteId: "xunlei", sourceUrl: "" }), { id: "xunlei", name: "迅雷云盘" });
   assert.deepEqual(resolveSourceBrand({ siteId: "", sourceUrl: "https://pan.xunlei.com/s/VN_abc123XYZ" }), { id: "xunlei", name: "迅雷云盘" });
+  assert.deepEqual(resolveSourceBrand({ siteId: "xiaohongshu", sourceUrl: "" }), { id: "xiaohongshu", name: "小红书" });
+  assert.deepEqual(resolveSourceBrand({ siteId: "", sourceUrl: "https://xhslink.cn/o/27gx6tx9hLp" }), { id: "xiaohongshu", name: "小红书" });
 
   // 夸克通用文件下载队列与列表项渲染（文件类型图标 + 扩展名标签，不伪装成文章或图片）
   const quarkFileHtml = await renderRow({

@@ -19,7 +19,7 @@ interface WorkflowOptions {
 }
 
 export const isCollectionSite = (site: string) =>
-  ["twitter", "bluesky", "instagram", "threads", "tiktok", "pinterest"].includes(site);
+  ["twitter", "bluesky", "instagram", "threads", "tiktok", "pinterest", "xiaohongshu"].includes(site);
 
 const twitterID = /^[1-9][0-9]{0,19}$/;
 const quickGifSelection = (media: MediaInfoResponse): MediaSelection | undefined => {

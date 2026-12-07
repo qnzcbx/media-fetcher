@@ -32,6 +32,7 @@ import (
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/quark"
 	"media-fetcher/core/extractor/tiktok"
+	"media-fetcher/core/extractor/xiaohongshu"
 	"media-fetcher/core/extractor/xunlei"
 	mediacore "media-fetcher/core/media"
 	"media-fetcher/pkg/vault"
@@ -851,9 +852,13 @@ func (s *DesktopService) completeDownload(ctx context.Context, params DownloadPa
 	if info, err := os.Stat(path); err == nil {
 		fileSize = info.Size()
 	}
+	sourceURL := mediacore.CleanSource(params.URL)
+	if media.SiteID == xiaohongshu.SiteID {
+		sourceURL = xiaohongshu.RedactURL(sourceURL)
+	}
 	record := DownloadRecord{
 		ID: params.TaskID + "-" + itemID, TaskID: params.TaskID, SiteID: media.SiteID, Kind: kind,
-		Title: media.Title, Animated: animated, SourceURL: mediacore.CleanSource(params.URL), FinalPath: path, CreatedAt: createdAt,
+		Title: media.Title, Animated: animated, SourceURL: sourceURL, FinalPath: path, CreatedAt: createdAt,
 		CompletedAt: time.Now(), Status: "done", ResourceID: resourceID, Codec: params.VideoCodec,
 		FileSize: fileSize,
 	}

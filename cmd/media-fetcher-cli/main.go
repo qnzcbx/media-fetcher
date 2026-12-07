@@ -24,6 +24,7 @@ import (
 	"media-fetcher/core/extractor/lofter"
 	"media-fetcher/core/extractor/threads"
 	"media-fetcher/core/extractor/tiktok"
+	"media-fetcher/core/extractor/xiaohongshu"
 	mediacore "media-fetcher/core/media"
 	coreruntime "media-fetcher/core/runtime"
 	"media-fetcher/pkg/vault"
@@ -148,6 +149,9 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID || mediacore.IsNativeBookSite(ext.SiteID()) {
 		targetURL = mediacore.CleanSource(targetURL)
 		displayURL = targetURL
+	} else if ext.SiteID() == xiaohongshu.SiteID {
+		targetURL = mediacore.CleanSource(targetURL)
+		displayURL = xiaohongshu.RedactURL(targetURL)
 	} else if isFileShare {
 		displayURL = mediacore.CleanSource(targetURL)
 	}
@@ -452,8 +456,8 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	if ext.SiteID() != lofter.SiteID && (*saveMode != "separate" || *works != "") {
 		return errors.New("合集参数仅适用于 LOFTER")
 	}
-	if ext.SiteID() != lofter.SiteID && ext.SiteID() != "twitter" && ext.SiteID() != threads.SiteID && ext.SiteID() != bluesky.SiteID && !isNativeNovel && *documentFormat != "" {
-		return errors.New("文档格式参数仅适用于 LOFTER、X、Threads、Bluesky 或小说平台")
+	if ext.SiteID() != lofter.SiteID && ext.SiteID() != "twitter" && ext.SiteID() != threads.SiteID && ext.SiteID() != bluesky.SiteID && ext.SiteID() != xiaohongshu.SiteID && !isNativeNovel && *documentFormat != "" {
+		return errors.New("文档格式参数仅适用于 LOFTER、X、Threads、Bluesky、小红书或小说平台")
 	}
 	if !isNativeNovel && *chapters != "" {
 		return errors.New("章节参数仅适用于小说平台")
@@ -462,6 +466,9 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == threads.SiteID || ext.SiteID() == lofter.SiteID || isNativeNovel {
 		targetURL = mediacore.CleanSource(targetURL)
 		displayURL = targetURL
+	} else if ext.SiteID() == xiaohongshu.SiteID {
+		targetURL = mediacore.CleanSource(targetURL)
+		displayURL = xiaohongshu.RedactURL(targetURL)
 	} else if isFileShare {
 		displayURL = mediacore.CleanSource(targetURL)
 	}

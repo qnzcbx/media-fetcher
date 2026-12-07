@@ -19,6 +19,7 @@ import (
 	"media-fetcher/core/extractor/qqreader"
 	"media-fetcher/core/extractor/threads"
 	"media-fetcher/core/extractor/twitter"
+	"media-fetcher/core/extractor/xiaohongshu"
 	"media-fetcher/pkg/httpguard"
 )
 
@@ -82,6 +83,8 @@ func PreviewURL(site, raw string) string {
 		ok = pinterest.IsCoverURL(raw)
 	case "twitter":
 		ok = twitter.IsCoverURL(raw)
+	case xiaohongshu.SiteID:
+		ok = xiaohongshu.IsCoverURL(raw)
 	default:
 		ok = previewHost(site, u.Hostname())
 	}
@@ -102,6 +105,8 @@ func PreviewClient(site, raw string, creds *auth.CredentialService) *http.Client
 		client = threads.PreviewClient()
 	case pinterest.SiteID:
 		client = pinterest.PreviewClient()
+	case xiaohongshu.SiteID:
+		client = xiaohongshu.PreviewClient()
 	case lofter.SiteID:
 		client = lofter.ImageClient(raw, creds.GetAnonymousClient(site))
 	default:

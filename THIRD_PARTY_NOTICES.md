@@ -53,6 +53,7 @@ Threads 标识取自 [Simple Icons](https://github.com/simple-icons/simple-icons
 | **夸克网盘** (`quark`) | `frontend/src/assets/brands/logos/quark.png` (`128×128` PNG) | [sooyaaabo/IconLibrary](https://github.com/sooyaaabo/IconLibrary/blob/main/App/QuarkCloudDrive-01.png) 收录的夸克网盘官方透明云标 | 官方品牌标识，商标权归广州动悦信息技术有限公司 / 阿里巴巴集团关联主体所有 |
 | **百度网盘** (`baidu`) | `frontend/src/assets/brands/logos/baidu.png` (`128×128` PNG) | Apple App Store 中国区官方应用图标（`com.baidu.netdisk`） | 官方品牌标识，商标权归百度网讯科技 / 北京度友科技有限公司所有 |
 | **迅雷云盘** (`xunlei`) | `frontend/src/assets/brands/logos/xunlei.png` (`128×128` PNG) | Apple App Store 中国区官方应用图标（`com.xunlei.mvideo`） | 官方品牌标识，商标权归深圳市迅雷网络技术有限公司所有 |
+| **小红书** (`xiaohongshu`) | `frontend/src/assets/brands/logos/xiaohongshu.png` (`128×128` PNG) | Apple App Store 中国区官方应用图标（`com.xingin.discover`） | 官方品牌标识，商标权归行吟信息科技（上海）有限公司所有 |
 
 ## 四、LOFTER 导出与本地阅读
 

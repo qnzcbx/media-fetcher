@@ -31,6 +31,8 @@ const TIKTOK_SHARE_RE = /^\/t\/[A-Za-z0-9]{4,24}\/?$/;
 const TIKTOK_SHORT_RE = /^\/[A-Za-z0-9]{4,24}\/?$/;
 const PINTEREST_PIN_RE = /^\/pin\/(?:[^/]+--)?([1-9][0-9]{0,23})(?:\/sent)?\/?$/;
 const PINTEREST_SHORT_RE = /^\/([A-Za-z0-9_-]{3,32})\/?$/;
+const XHS_SHORT_RE = /^\/o\/([A-Za-z0-9_-]{4,32})\/?$/;
+const XHS_NOTE_RE = /^\/(explore|discovery\/item)\/([0-9a-fA-F]{24})\/?$/;
 const PINTEREST_TLDS = new Set([
   "com", "fr", "de", "ch", "jp", "cl", "ca", "it", "co.uk", "nz", "ru", "com.au",
   "at", "pt", "co.kr", "es", "com.mx", "dk", "ph", "th", "com.uy", "co", "nl", "info",
@@ -80,7 +82,7 @@ export const extractSupportedURL = (text: string): string => {
     const candidate = link.replace(/[\]）)]+$/, "");
     const siteId = getSiteIdFromURL(candidate);
     if (siteId === "bluesky") return blueskyPostURL(candidate);
-    if (siteId === "instagram" || siteId === "threads" || siteId === "tiktok" || siteId === "pinterest" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "quark" || siteId === "baidu" || siteId === "xunlei") return cleanSupportedURL(candidate);
+    if (siteId === "instagram" || siteId === "threads" || siteId === "tiktok" || siteId === "pinterest" || siteId === "xiaohongshu" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "quark" || siteId === "baidu" || siteId === "xunlei") return cleanSupportedURL(candidate);
     if (siteId) return new URL(candidate).href;
   }
   return "";
@@ -130,6 +132,21 @@ export const cleanSupportedURL = (rawUrl: string): string => {
       }
       const pin = PINTEREST_PIN_RE.exec(parsed.pathname);
       return pin ? `https://www.pinterest.com/pin/${pin[1]}/` : "";
+    }
+    if (siteId === "xiaohongshu") {
+      if (host === "xhslink.com" || host === "xhslink.cn") {
+        const short = XHS_SHORT_RE.exec(parsed.pathname);
+        return short ? `https://${host}/o/${short[1]}` : "";
+      }
+      const note = XHS_NOTE_RE.exec(parsed.pathname);
+      if (!note) return "";
+      const xhsKept = new URLSearchParams();
+      const xsecToken = (parsed.searchParams.get("xsec_token") ?? "").trim();
+      const xsecSource = (parsed.searchParams.get("xsec_source") ?? "").trim();
+      if (xsecToken) xhsKept.set("xsec_token", xsecToken);
+      if (xsecSource) xhsKept.set("xsec_source", xsecSource);
+      const q = xhsKept.toString();
+      return `https://www.xiaohongshu.com/${note[1].toLowerCase()}/${note[2].toLowerCase()}${q ? `?${q}` : ""}`;
     }
     const kept = new URLSearchParams();
     if (siteId === "bilibili") {
@@ -217,7 +234,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
 export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
   const siteId = getSiteIdFromURL(rawUrl);
   if (!siteId) return false;
-  if (siteId === "bluesky" || siteId === "instagram" || siteId === "threads" || siteId === "tiktok" || siteId === "pinterest" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "quark" || siteId === "baidu" || siteId === "xunlei") return true;
+  if (siteId === "bluesky" || siteId === "instagram" || siteId === "threads" || siteId === "tiktok" || siteId === "pinterest" || siteId === "xiaohongshu" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "quark" || siteId === "baidu" || siteId === "xunlei") return true;
   try {
     const parsed = new URL(rawUrl);
     if (siteId === "youtube" || siteId === "twitter") return true;
@@ -298,6 +315,12 @@ export const getSiteIdFromURL = (url: string): string => {
     }
     if (isPinterestHost(host)) {
       return !parsed.port && PINTEREST_PIN_RE.test(pathname) ? "pinterest" : "";
+    }
+    if (host === "xhslink.com" || host === "xhslink.cn") {
+      return !parsed.port && XHS_SHORT_RE.test(pathname) ? "xiaohongshu" : "";
+    }
+    if (host === "xiaohongshu.com" || host === "www.xiaohongshu.com" || host === "m.xiaohongshu.com") {
+      return !parsed.port && XHS_NOTE_RE.test(pathname) ? "xiaohongshu" : "";
     }
     if (["x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.x.com", "mobile.twitter.com"].includes(host)) return !parsed.port && (X_STATUS_RE.test(pathname) || X_ARTICLE_RE.test(pathname)) ? "twitter" : "";
     if (host === "www.bilibili.com" || host === "bilibili.com" || host === "m.bilibili.com") return "bilibili";

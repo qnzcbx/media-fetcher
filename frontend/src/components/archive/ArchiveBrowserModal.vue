@@ -103,7 +103,7 @@ const resolveEntryIcon = (entry: Entry) => {
   if (["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst"].includes(ext)) return FileArchive;
   if (["mp4", "mkv", "mov", "webm", "m4v", "avi"].includes(ext)) return FileVideo;
   if (["mp3", "flac", "wav", "m4a", "aac", "ogg", "opus"].includes(ext)) return FileAudio;
-  if (["jpg", "jpeg", "png", "webp", "gif", "bmp", "avif"].includes(ext)) return FileImage;
+  if (["jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "heic", "heif"].includes(ext)) return FileImage;
   if (["pdf", "txt", "md", "docx", "doc", "epub", "json", "xml"].includes(ext)) return FileText;
   return File;
 };

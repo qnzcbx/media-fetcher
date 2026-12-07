@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"media-fetcher/core/downloader"
@@ -56,16 +57,28 @@ func checkedPreviewType(header string, data []byte) (string, error) {
 	return detected, nil
 }
 
+func isHEICPath(p string) bool {
+	ext := strings.ToLower(filepath.Ext(p))
+	return ext == ".heic" || ext == ".heif"
+}
+
+func canRepairThumbnail(record DownloadRecord) bool {
+	if record.Status != "done" || record.FileIdentity == "" || !filepath.IsAbs(record.FinalPath) {
+		return false
+	}
+	return record.Kind == "video" || (record.Kind == "image" && isHEICPath(record.FinalPath))
+}
+
 func thumbnailSource(record DownloadRecord) (os.FileInfo, error) {
-	if record.Status != "done" || record.Kind != "video" || record.FileIdentity == "" || !filepath.IsAbs(record.FinalPath) {
-		return nil, errors.New("没有可确认的视频文件")
+	if !canRepairThumbnail(record) {
+		return nil, errors.New("没有可确认的媒体文件")
 	}
 	info, err := os.Lstat(record.FinalPath)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || record.FileIdentity != fileIdentity(info) {
-		return nil, errors.New("视频文件身份已变化")
+		return nil, errors.New("媒体文件身份已变化")
 	}
 	return info, nil
 }
@@ -83,13 +96,18 @@ func localVideoThumbnail(ctx context.Context, record DownloadRecord) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	frame, err := downloader.ExtractVideoFrame(ctx, record.FinalPath, thumbnailEdge)
+	var frame []byte
+	if record.Kind == "image" && isHEICPath(record.FinalPath) {
+		frame, err = renderHEIC(ctx, record.FinalPath, thumbnailEdge)
+	} else {
+		frame, err = downloader.ExtractVideoFrame(ctx, record.FinalPath, thumbnailEdge)
+	}
 	if err != nil {
 		return nil, err
 	}
 	current, err := thumbnailSource(record)
 	if err != nil || !os.SameFile(source, current) {
-		return nil, errors.New("抽帧时视频文件已变化")
+		return nil, errors.New("抽帧时媒体文件已变化")
 	}
 	return makeThumbnail(frame)
 }
@@ -140,7 +158,7 @@ func (s *DesktopService) GalleryThumbnail(id string) (string, error) {
 			return thumbnailDataURL(data), nil
 		}
 	}
-	if record.Status != "done" || record.Kind != "video" || record.FileIdentity == "" {
+	if !canRepairThumbnail(record) {
 		s.historyMu.Unlock()
 		return "", nil
 	}

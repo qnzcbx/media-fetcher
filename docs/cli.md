@@ -1,6 +1,6 @@
 # 命令行使用
 
-CLI 与桌面端共用十六站装配、媒体下载、封装、文章归档、网盘通用文件下载和不可覆盖发布。同名文件自动顺延。批次部分成功时，CLI 保留已发布文件、列出成功与失败数并返回非零退出码。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
+CLI 与桌面端共用十七站装配、媒体下载、封装、文章归档、网盘通用文件下载和不可覆盖发布。同名文件自动顺延。批次部分成功时，CLI 保留已发布文件、列出成功与失败数并返回非零退出码。可在仓库根目录通过 `go run ./cmd/media-fetcher-cli` 或编译后的 `media-fetcher-cli` 运行：
 
 Bilibili 和 YouTube 单视频可加上 `-resume` 保留可验证的轨道断点。中断后在相同输出位置重跑同一命令。指定轨道键可以固定已选规格。
 
@@ -44,6 +44,14 @@ go run ./cmd/media-fetcher-cli download -format epub -output ".\downloads" "http
 # $TikTokPostURL 为官方长链或短链，先用 extract 查看可用规格，再用 -video-key 精确选择
 go run ./cmd/media-fetcher-cli extract $TikTokPostURL
 go run ./cmd/media-fetcher-cli download -output ".\downloads" $TikTokPostURL
+
+# 小红书：支持官方短链（xhslink.cn/o/、xhslink.com/o/）、带有效 xsec_token 的笔记链接及完整 App 分享文案
+# 可下载多图原图、原画/多编码视频、实况照片静态图与动态 MP4（可用 -media 与 -video-key 精确选择），或用 -format 导出正文与图文归档
+go run ./cmd/media-fetcher-cli extract "https://xhslink.cn/o/5c1xBSkztO5"
+go run ./cmd/media-fetcher-cli download -output ".\downloads" "https://xhslink.cn/o/27gx6tx9hLp"
+go run ./cmd/media-fetcher-cli download -video-key vid:origin -output ".\downloads" "https://xhslink.cn/o/TGkHwZTaVB"
+go run ./cmd/media-fetcher-cli download -media 2 -output ".\downloads" "https://xhslink.cn/o/5c1xBSkztO5"
+go run ./cmd/media-fetcher-cli download -format md -output ".\downloads" "https://xhslink.cn/o/5c1xBSkztO5"
 
 # 按解析输出的 StreamKey 精确指定轨道（如 VP9 + Opus 无损封装 WebM）
 go run ./cmd/media-fetcher-cli download -output ".\downloads" -video-key 242 -audio-key 250 "https://www.youtube.com/watch?v=jNQXAC9IVRw"
@@ -98,14 +106,14 @@ go run ./cmd/media-fetcher-cli archive extract -output ".\out" -entries "docs/re
 | --- | --- |
 | `-output` | 输出目录，默认当前目录 |
 | `-account`、`-require-auth` | 指定账号或要求使用有效登录凭证，适用于解析与下载 |
-| `-media` | 多媒体帖的资源序号，从 1 开始。X 支持默认下载全部媒体，也可用 `-media` 或链接中的 `/photo/N`、`/video/N` 定位单项；适用于 X、Bluesky、Instagram、Threads、TikTok 与 Pinterest |
+| `-media` | 多媒体帖的资源序号，从 1 开始。X 支持默认下载全部媒体，也可用 `-media` 或链接中的 `/photo/N`、`/video/N` 定位单项；适用于 X、Bluesky、Instagram、Threads、TikTok、Pinterest 与小红书 |
 | `-video`、`-audio` | 从 0 开始选择轨道 |
 | `-video-key`、`-audio-key` | 使用解析结果中的轨道键精确选择规格 |
 | `-video-only`、`-audio-only` | 仅下载指定类型的轨道 |
 | `-audio-format` | 音频输出，支持 `original`、`m4a`、`mp3` |
 | `-resume` | 保留 Bilibili、YouTube 单视频、LOFTER 合并 EPUB、原生小说归档及网盘文件下载的可验证断点，使用同一命令继续 |
 | `-passcode`、`-dir`、`-page`、`-files`、`-confirm-transfer`、`-cleanup-temp` | 网盘分享通用参数（夸克网盘 / 百度网盘 / 迅雷云盘）：分别指定分享提取码、浏览/下载子目录 ID（百度网盘为目录路径如 `/资料`）、目录分页、待下载序号或文件 ID、直链不可用时允许通过个人网盘临时中转下载，以及下载完成后是否自动清理本次临时副本（默认 `true`） |
-| `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号；X、Threads、Bluesky 的正文/图文/长文帖，以及番茄小说、晋江文学城、起点中文网与 QQ 阅读也使用 `-format` |
+| `-format`、`-save`、`-works` | 选择 LOFTER 导出格式、分别保存或合并，以及合集作品序号；X、Threads、Bluesky、小红书的正文/图文/长文帖，以及番茄小说、晋江文学城、起点中文网与 QQ 阅读也使用 `-format` |
 | `-chapters` | 选择番茄小说、晋江文学城、起点中文网、QQ 阅读或本地书源的章节序号或区间（从 1 开始，如 `1,4-7`） |
 | `-export-partial` | 文学归档部分章节失败时，显式将已成功获取的章节导出为「（选集）」（默认关闭，不自动输出残缺成品） |
 | `archive list` / `archive extract` | 浏览或解压本地压缩包；支持 `-password`（仅本次内存使用）、`-dir`、`-page`、`-size`、`-output`、`-into-current`、`-entries` |

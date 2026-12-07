@@ -63,3 +63,53 @@ func missingThumbnailFilter(err error, name string) bool {
 	}
 	return strings.Contains(string(exit.Stderr), "No such filter: '"+name+"'")
 }
+
+// RenderHEICToJPEG 使用随包 FFmpeg 在内存中将本地 HEIC/HEIF 静态图像解码为 JPEG 字节流，
+// 仅供桌面端应用内查看与缩略图展示，绝不修改磁盘上的原始 .heic/.heif 文件。
+// 注意：
+// 1. 故意不指定 -map 0:v:0，以便 FFmpeg 自动合成 HEIC 分块图（Tile Grid stream_group）的主画面；
+// 2. 故意不附加简单滤镜 -vf，因为 FFmpeg 9.x 的 Tile Grid 合成使用内部复杂滤镜图，同时附加 -vf 会报 Invalid argument；
+//    缩略图场景由调用方 makeThumbnail 在 Go 侧缩放，大图查看由 WebView2 直接渲染原分辨率 JPEG。
+func RenderHEICToJPEG(ctx context.Context, path string, _ int) ([]byte, error) {
+	bin, err := FindFFmpeg()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	args := []string{
+		"-nostdin", "-v", "error",
+		"-protocol_whitelist", "file",
+		"-format_whitelist", "mov",
+		"-max_pixels", "67108864",
+		"-threads", "2",
+		"-i", path,
+		"-frames:v", "1",
+		"-c:v", "mjpeg",
+		"-pix_fmt", "yuvj420p",
+		"-q:v", "2",
+		"-f", "image2pipe",
+		"pipe:1",
+	}
+
+	cmd := exec.CommandContext(ctx, bin, args...)
+	coreruntime.HideWindow(cmd)
+	release, err := LimitProcessing(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	data, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("HEIC 图像解码失败: %w", err)
+	}
+	if len(data) < 3 || data[0] != 0xFF || data[1] != 0xD8 || data[2] != 0xFF {
+		return nil, errors.New("HEIC 解码输出非有效 JPEG 画面")
+	}
+	return data, nil
+}

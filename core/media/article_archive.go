@@ -21,6 +21,7 @@ import (
 	"media-fetcher/core/extractor/bluesky"
 	"media-fetcher/core/extractor/threads"
 	"media-fetcher/core/extractor/twitter"
+	"media-fetcher/core/extractor/xiaohongshu"
 	"media-fetcher/pkg/fsutil"
 )
 
@@ -85,6 +86,12 @@ func ArticleImageDownloader(site string, base *http.Client) LofterImageDownload 
 					failed = errors.Join(failed, clientErr)
 					continue
 				}
+			case xiaohongshu.SiteID:
+				if !xiaohongshu.IsCoverURL(raw) {
+					failed = errors.Join(failed, fmt.Errorf("%w: 文章图片地址超出受信任 CDN 边界", extractor.ErrAPIDenied))
+					continue
+				}
+				client = xiaohongshu.ImageClient(base)
 			default:
 				return "", extractor.ErrUnsupportedMedia
 			}

@@ -26,6 +26,7 @@ import (
 	"media-fetcher/core/extractor/threads"
 	"media-fetcher/core/extractor/tiktok"
 	"media-fetcher/core/extractor/twitter"
+	"media-fetcher/core/extractor/xiaohongshu"
 	"media-fetcher/core/extractor/xunlei"
 	"media-fetcher/core/extractor/youtube"
 )
@@ -40,6 +41,7 @@ func NewRegistry(credService *auth.CredentialService) *extractor.Registry {
 	reg.Register(threads.New())
 	reg.Register(tiktok.New())
 	reg.Register(pinterest.New())
+	reg.Register(xiaohongshu.New())
 	reg.Register(lofter.New(credService))
 	reg.Register(fanqie.New())
 	reg.Register(jjwxc.New())
@@ -58,7 +60,7 @@ func IsFileShareSite(site string) bool {
 
 func IsCollectionSite(site string) bool {
 	switch site {
-	case "twitter", bluesky.SiteID, instagram.SiteID, threads.SiteID, tiktok.SiteID, pinterest.SiteID:
+	case "twitter", bluesky.SiteID, instagram.SiteID, threads.SiteID, tiktok.SiteID, pinterest.SiteID, xiaohongshu.SiteID:
 		return true
 	default:
 		return false
@@ -87,6 +89,9 @@ func OpenBatch(ext extractor.Extractor, raw string) (func(context.Context, extra
 	case *tiktok.Extractor:
 		batch := tiktok.NewDownloadBatch(raw)
 		return batch.Extract, batch.Download, batch.Close
+	case *xiaohongshu.Extractor:
+		batch := xiaohongshu.NewDownloadBatch(e, raw)
+		return batch.Extract, batch.Download, func() {}
 	default:
 		return func(ctx context.Context, opt extractor.ExtractOptions) (*extractor.MediaInfo, error) {
 			return ext.Extract(ctx, raw, opt)
@@ -128,6 +133,9 @@ func CleanSource(raw string) string {
 		return cleaned
 	}
 	if cleaned := pinterest.CleanSource(raw); cleaned != "" {
+		return cleaned
+	}
+	if cleaned := xiaohongshu.CleanSource(raw); cleaned != "" {
 		return cleaned
 	}
 	if cleaned := quark.CleanSource(raw); cleaned != "" {
@@ -198,6 +206,9 @@ func ValidateSelections(selections []MediaSelection, site string) error {
 		}
 		if site == pinterest.SiteID {
 			valid = pinterest.ValidSelection(selected.PostID, selected.MediaID, selected.StreamKey)
+		}
+		if site == xiaohongshu.SiteID {
+			valid = xiaohongshu.ValidSelection(selected.PostID, selected.MediaID, selected.StreamKey)
 		}
 		if !valid || selected.PostID != postID || seen[selected.MediaID] {
 			return errors.New("无效的媒体选择")

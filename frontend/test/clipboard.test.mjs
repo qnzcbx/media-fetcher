@@ -571,7 +571,24 @@ try {
   assert.doesNotMatch(credModalSrc, /lofter/i, "CredentialModal must not render LOFTER anonymous placeholder card");
   assert.match(credModalSrc, /loginXunlei/, "CredentialModal must support Xunlei login");
 
-  // 5. 源码契约检查：LinkInput 不再直接调用 navigator.clipboard.readText，保留 @paste 支持 Ctrl+V
+  // 5. 小红书官方短链、完整链接（保留 xsec_token/xsec_source）、App 分享文案及非单帖拒绝
+  assert.equal(
+    extractSingleSupportedURL("伪装学渣|高清壁纸存档 “我最近发现... https://xhslink.cn/o/27gx6tx9hLp 戳进【小红书】阅读这篇分享笔记~"),
+    "https://xhslink.cn/o/27gx6tx9hLp",
+  );
+  assert.equal(
+    extractSingleSupportedURL("看看这篇笔记 http://xhslink.com/o/8bEsbYC7apd 复制打开小红书"),
+    "https://xhslink.com/o/8bEsbYC7apd",
+  );
+  assert.equal(
+    extractSingleSupportedURL("https://www.xiaohongshu.com/discovery/item/6a255d48000000003503a29e?app_platform=ios&xsec_source=app_share&xsec_token=TOKEN_TEST_1&share_id=drop#top"),
+    "https://www.xiaohongshu.com/discovery/item/6a255d48000000003503a29e?xsec_token=TOKEN_TEST_1&xsec_source=app_share",
+  );
+  assert.equal(isAutoDetectableMediaURL("https://www.xiaohongshu.com/explore"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.xiaohongshu.com/user/profile/621661a800000000210238f5"), false);
+  assert.equal(isAutoDetectableMediaURL("https://www.xiaohongshu.com.evil.org/explore/6a255d48000000003503a29e"), false);
+
+  // 6. 源码契约检查：LinkInput 不再直接调用 navigator.clipboard.readText，保留 @paste 支持 Ctrl+V
   const linkInputSrc = readFileSync(path.join(root, "src/components/home/LinkInput.vue"), "utf8");
   assert.doesNotMatch(linkInputSrc, /navigator\.clipboard/, "LinkInput must route through utils/clipboard instead of calling navigator.clipboard directly");
   assert.match(linkInputSrc, /readClipboardText/, "LinkInput must use readClipboardText");

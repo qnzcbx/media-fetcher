@@ -3,6 +3,7 @@ package desktop
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"image"
 	"image/png"
 	"net/http/httptest"
@@ -377,5 +378,73 @@ func TestLocalImageGroupUsesOriginalWorkOnly(t *testing.T) {
 	assets, index := s.imageGroup(second, []DownloadRecord{second, other, first}, localAsset{})
 	if len(assets) != 2 || assets[0].recordID != "first" || index != 1 {
 		t.Fatal("图片组混入其他作品或顺序不正确")
+	}
+}
+
+func TestLocalViewerHEICTranscodesOnTheFlyWithoutModifyingSource(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("本地查看复用 Windows 路径校验")
+	}
+	origRender := renderHEIC
+	defer func() { renderHEIC = origRender }()
+
+	fakeJPEG := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01, 0xFF, 0xD9}
+	calls := 0
+	renderHEIC = func(_ context.Context, _ string, maxEdge int) ([]byte, error) {
+		calls++
+		if maxEdge != maxViewerHEICEdge {
+			t.Fatalf("unexpected maxEdge: %d", maxEdge)
+		}
+		return fakeJPEG, nil
+	}
+
+	s := &DesktopService{historyDir: t.TempDir()}
+	files := t.TempDir()
+	origBytes := []byte("0000ftypheic-original-bytes")
+	heicPath := filepath.Join(files, "photo_01.heic")
+	heicRec := viewerTestRecord(t, heicPath, "xhs-heic-1", "image", origBytes)
+	heicRec.SiteID = "xiaohongshu"
+	heicRec.TaskID = "task-heic-mix"
+	heicRec.SourceURL = "https://xhslink.cn/o/5c1xBSkztO5"
+	heicRec.ResourceID = 1
+
+	jpgRec := viewerTestRecord(t, filepath.Join(files, "photo_02.jpg"), "xhs-jpg-2", "image", []byte("jpg-data"))
+	jpgRec.SiteID = "xiaohongshu"
+	jpgRec.TaskID = "task-heic-mix"
+	jpgRec.SourceURL = "https://xhslink.cn/o/5c1xBSkztO5"
+	jpgRec.ResourceID = 2
+
+	if err := writeHistory(s.historyDir, []DownloadRecord{heicRec, jpgRec}); err != nil {
+		t.Fatal(err)
+	}
+
+	view, err := s.OpenLocalView(heicRec.ID)
+	if err != nil {
+		t.Fatalf("OpenLocalView(.heic) failed: %v", err)
+	}
+	if view.Kind != "image" || len(view.URLs) != 2 || view.Index != 0 {
+		t.Fatalf("expected 2-item mixed HEIC+JPG image group, got %+v", view)
+	}
+
+	// 首次请求触发按需内存转码，返回 image/jpeg
+	req1 := httptest.NewRequest("GET", viewerScheme+"://localhost/"+view.Token+"/0", nil)
+	res1 := httptest.NewRecorder()
+	s.serveLocalResource(res1, req1)
+	if res1.Code != 200 || res1.Header().Get("Content-Type") != "image/jpeg" || !bytes.Equal(res1.Body.Bytes(), fakeJPEG) {
+		t.Fatalf("first HEIC serve failed: code=%d ct=%q len=%d", res1.Code, res1.Header().Get("Content-Type"), res1.Body.Len())
+	}
+
+	// 二次请求命中会话缓存，不重复调用 FFmpeg
+	req2 := httptest.NewRequest("GET", viewerScheme+"://localhost/"+view.Token+"/0", nil)
+	res2 := httptest.NewRecorder()
+	s.serveLocalResource(res2, req2)
+	if res2.Code != 200 || calls != 1 {
+		t.Fatalf("expected cached HEIC serve (calls=1), got code=%d calls=%d", res2.Code, calls)
+	}
+
+	// 原始磁盘 .heic 文件必须保持完全未修改
+	gotDisk, err := os.ReadFile(heicPath)
+	if err != nil || !bytes.Equal(gotDisk, origBytes) {
+		t.Fatalf("original .heic file on disk was modified")
 	}
 }

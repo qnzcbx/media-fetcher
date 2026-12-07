@@ -208,6 +208,9 @@ const onTabKeydown = (event: KeyboardEvent, index: number) => {
 [data-site="pinterest"] {
   --site-badge-background: var(--site-badge-pinterest);
 }
+[data-site="xiaohongshu"] {
+  --site-badge-background: var(--site-badge-xiaohongshu);
+}
 [data-site="lofter"] {
   --site-badge-background: var(--site-badge-lofter);
 }

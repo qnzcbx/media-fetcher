@@ -5,6 +5,7 @@ import qqreaderLogo from "./logos/qqreader.png";
 import quarkLogo from "./logos/quark.png";
 import baiduLogo from "./logos/baidu.png";
 import xunleiLogo from "./logos/xunlei.png";
+import xiaohongshuLogo from "./logos/xiaohongshu.png";
 
 type BrandShape =
   | { tag: "path"; attrs: { d: string; "fill-rule"?: "evenodd" | "nonzero"; "clip-rule"?: "evenodd" | "nonzero" } }
@@ -101,6 +102,14 @@ export const brands = {
     license: "Official Brand Mark (Trademark of Shenzhen Xunlei Network Technology Co., Ltd.)",
     style: "image",
     imageSrc: xunleiLogo,
+    imageBackdrop: "full",
+  },
+  xiaohongshu: {
+    name: "小红书", viewBox: "0 0 128 128", color: "#ff2442",
+    source: "Apple App Store CN (com.xingin.discover / 小红书官方应用图标)",
+    license: "Official Brand Mark (Trademark of Xingin Information Technology (Shanghai) Co., Ltd.)",
+    style: "image",
+    imageSrc: xiaohongshuLogo,
     imageBackdrop: "full",
   },
   twitter: {

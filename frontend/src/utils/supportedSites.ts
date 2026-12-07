@@ -28,6 +28,7 @@ export const ALL_HOME_SITES: readonly SupportedSiteItem[] = [
   { id: "threads", label: "Threads" },
   { id: "tiktok", label: "TikTok" },
   { id: "pinterest", label: "Pinterest" },
+  { id: "xiaohongshu", label: "小红书" },
   { id: "lofter", label: "LOFTER" },
   { id: "fanqie", label: "番茄小说" },
   { id: "jjwxc", label: "晋江文学城" },
@@ -62,6 +63,7 @@ const MEDIA_SITE_IDS: readonly BrandName[] = [
   "threads",
   "tiktok",
   "pinterest",
+  "xiaohongshu",
   "lofter",
 ];
 

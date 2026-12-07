@@ -19,11 +19,15 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"media-fetcher/core/downloader"
 	"media-fetcher/core/ebook"
 )
 
 const viewerScheme = "mfetchmedia"
 const viewerTTL = 30 * time.Minute
+const maxViewerHEICEdge = 4096
+
+var renderHEIC = downloader.RenderHEICToJPEG
 
 type LocalView struct {
 	Token string   `json:"token"`
@@ -60,6 +64,7 @@ var localMediaTypes = map[string]string{
 	".ogg": "audio/ogg", ".flac": "audio/flac", ".wav": "audio/wav", ".ac3": "audio/ac3", ".eac3": "audio/eac3",
 	".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
 	".gif": "image/gif", ".avif": "image/avif", ".bmp": "image/bmp",
+	".heic": "image/heic", ".heif": "image/heif",
 }
 
 func RegisterLocalViewerProtocol(s *DesktopService) error {
@@ -349,6 +354,34 @@ func (s *DesktopService) serveLocalResource(w http.ResponseWriter, r *http.Reque
 		reader = bytes.NewReader(raw)
 	} else if asset.data != nil {
 		reader = bytes.NewReader(asset.data)
+	} else if asset.mimeType == "image/heic" || asset.mimeType == "image/heif" {
+		// Windows WebView2 默认无法直接渲染 HEIC/HEIF，按需在内存中通过随包 FFmpeg 转码为 JPEG 展示，不改动磁盘原文件。
+		f, err := s.openSessionAsset(session, asset)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusGone)
+			return
+		}
+		s.closeSessionAsset(session, f)
+		decoded, err := renderHEIC(r.Context(), asset.filePath, maxViewerHEICEdge)
+		if err != nil {
+			http.Error(w, "HEIC 图像解码失败，请使用外部程序打开", http.StatusInternalServerError)
+			return
+		}
+		// 解码完成后再次核验文件身份，防止查看期间原文件被替换。
+		checkF, err := s.openSessionAsset(session, asset)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusGone)
+			return
+		}
+		s.closeSessionAsset(session, checkF)
+		asset.mimeType = "image/jpeg"
+		s.viewerMu.Lock()
+		if cur := s.viewerSessions[token]; cur == session && index < len(cur.assets) {
+			cur.assets[index].data = decoded
+			cur.assets[index].mimeType = "image/jpeg"
+		}
+		s.viewerMu.Unlock()
+		reader = bytes.NewReader(decoded)
 	} else {
 		f, err := s.openSessionAsset(session, asset)
 		if err != nil {

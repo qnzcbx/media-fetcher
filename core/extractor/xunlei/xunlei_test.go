@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -377,4 +378,177 @@ func TestXunleiFullBrowseExpandTransferDownloadAndCleanup(t *testing.T) {
 	if len(deletedIDs) != 1 || deletedIDs[0] != createdDirID {
 		t.Fatalf("expected batchDelete [%s], got %v", createdDirID, deletedIDs)
 	}
+}
+
+func TestResolveFileDownloadCleanupOnFailurePaths(t *testing.T) {
+	newFixture := func(t *testing.T, restoreErr, urlErr, deleteErr bool) (*Extractor, *[]string, *int, func(bool)) {
+		t.Helper()
+		var (
+			mu          sync.Mutex
+			deletedIDs  []string
+			dirSeq      int
+			failURLFlag = urlErr
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/drive/v1/share":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"share_status":    "OK",
+					"title":           "异常路径测试分享",
+					"pass_code_token": "pct-ok",
+					"files": []map[string]any{
+						{"id": "share-file-1", "parent_id": "", "kind": "drive#file", "name": "demo.flac", "size": "1024"},
+					},
+				})
+			case "/drive/v1/about":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"quota": map[string]any{"usage": "1024", "limit": "1073741824"},
+				})
+			case "/drive/v1/files":
+				if r.Method == http.MethodPost {
+					mu.Lock()
+					dirSeq++
+					id := "temp-dir-x-" + strconv.Itoa(dirSeq)
+					mu.Unlock()
+					_ = json.NewEncoder(w).Encode(map[string]any{"file": map[string]any{"id": id}})
+					return
+				}
+			case "/drive/v1/share/restore":
+				if restoreErr {
+					w.WriteHeader(http.StatusInternalServerError)
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": "restore_failed", "error_description": "模拟转存失败"})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"params": map[string]any{
+						"trace_file_ids": `{"share-file-1":"restored-file-1"}`,
+					},
+				})
+			case "/drive/v1/files/share-file-1":
+				// 非本人网盘文件，触发转存流程
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "not_found"})
+			case "/drive/v1/files/restored-file-1":
+				mu.Lock()
+				shouldFail := failURLFlag
+				mu.Unlock()
+				if shouldFail {
+					w.WriteHeader(http.StatusBadGateway)
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": "upstream_bad_gateway", "error_description": "获取直链失败"})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id":   "restored-file-1",
+					"size": 1024,
+					"links": map[string]any{
+						"application/octet-stream": map[string]any{
+							"url": "http://" + r.Host + "/cdn/demo.flac",
+						},
+					},
+				})
+			case "/drive/v1/files:batchDelete":
+				var body struct {
+					IDs []string `json:"ids"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				mu.Lock()
+				deletedIDs = append(deletedIDs, body.IDs...)
+				mu.Unlock()
+				if deleteErr {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": "delete_unavailable", "error_description": "删除接口异常"})
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		tok := makeJWT("uid-888", time.Now().Add(time.Hour).Unix())
+		svc := setupXunleiCredService(t, tok, "ref-valid")
+		ext := New(svc)
+		ext.SetTestEndpoints(srv.URL, srv.URL)
+		ext.cleanupRetryDelay = time.Millisecond
+		return ext, &deletedIDs, &dirSeq, func(v bool) {
+			mu.Lock()
+			failURLFlag = v
+			mu.Unlock()
+		}
+	}
+
+	ctx := context.Background()
+	shareURL := "https://pan.xunlei.com/s/VP8DDDKSq_6eMeel3jxDLF4xA1"
+	file := extractor.FileItem{ID: "share-file-1", Name: "demo.flac", RelativePath: "demo.flac", Size: 1024}
+	opts := extractor.FileDownloadOptions{TaskID: "task-err-1", ConfirmTransfer: true, CleanupTempTransfer: true}
+
+	t.Run("fetchURL失败时自动清理本次临时目录且不留转存缓存", func(t *testing.T) {
+		ext, deletedIDs, _, _ := newFixture(t, false, true, false)
+		_, _, err := ext.ResolveFileDownload(ctx, shareURL, "uid-888", file, opts)
+		if err == nil {
+			t.Fatal("expected error when fetchRestoredDownloadURL fails")
+		}
+		if len(*deletedIDs) != 1 || (*deletedIDs)[0] != "temp-dir-x-1" {
+			t.Fatalf("expected temp-dir-x-1 to be cleaned up, got %v", *deletedIDs)
+		}
+		ext.mu.Lock()
+		remDirs := len(ext.createdTempDirs)
+		remTransferred := len(ext.transferred)
+		ext.mu.Unlock()
+		if remDirs != 0 || remTransferred != 0 {
+			t.Fatalf("expected clean state after rollback, dirs=%d transferred=%d", remDirs, remTransferred)
+		}
+	})
+
+	t.Run("fetchURL失败且清理也失败时保留原始错误与清理告警", func(t *testing.T) {
+		ext, _, _, _ := newFixture(t, false, true, true)
+		_, _, err := ext.ResolveFileDownload(ctx, shareURL, "uid-888", file, opts)
+		if err == nil {
+			t.Fatal("expected combined error")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "获取直链失败") || !strings.Contains(msg, "清理临时转存目录 temp-dir-x-1 失败") {
+			t.Fatalf("expected both original error and cleanup warning, got: %s", msg)
+		}
+		if err := ext.CleanupTransfer(ctx, "uid-888", "user-own-dir"); err == nil {
+			t.Fatal("must never delete non-owned user directory")
+		}
+	})
+
+	t.Run("restore失败且清理也失败时保留原始错误与清理告警", func(t *testing.T) {
+		ext, _, _, _ := newFixture(t, true, false, true)
+		_, _, err := ext.ResolveFileDownload(ctx, shareURL, "uid-888", file, opts)
+		if err == nil {
+			t.Fatal("expected combined error")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "模拟转存失败") || !strings.Contains(msg, "清理临时转存目录 temp-dir-x-1 失败") {
+			t.Fatalf("expected both restore error and cleanup warning, got: %s", msg)
+		}
+	})
+
+	t.Run("已有转存的刷新恢复路径失败时不提前删除交由外层任务清理", func(t *testing.T) {
+		ext, deletedIDs, _, setFailURL := newFixture(t, false, false, false)
+		plan, _, err := ext.ResolveFileDownload(ctx, shareURL, "uid-888", file, opts)
+		if err != nil || plan == nil || plan.TempTransferDirFID != "temp-dir-x-1" {
+			t.Fatalf("initial resolve failed: plan=%+v err=%v", plan, err)
+		}
+		// 模拟刷新地址时临时失败：不销毁已交付给外层的临时目录，保证合法刷新/恢复链路
+		setFailURL(true)
+		if _, _, err := ext.ResolveFileDownload(ctx, shareURL, "uid-888", file, opts); err == nil {
+			t.Fatal("expected refresh error")
+		}
+		if len(*deletedIDs) != 0 {
+			t.Fatalf("refresh failure must not prematurely delete handed-off temp dir, got %v", *deletedIDs)
+		}
+		// 随后外层任务恢复成功后仍可正常清理
+		if err := ext.CleanupTransfer(ctx, "uid-888", plan.TempTransferDirFID); err != nil {
+			t.Fatalf("outer cleanup failed: %v", err)
+		}
+		if len(*deletedIDs) != 1 || (*deletedIDs)[0] != "temp-dir-x-1" {
+			t.Fatalf("expected outer cleanup to delete temp-dir-x-1, got %v", *deletedIDs)
+		}
+	})
 }

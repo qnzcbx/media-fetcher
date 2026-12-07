@@ -8,6 +8,7 @@ const SITE_NAMES: Record<string, string> = {
   threads: "Threads",
   tiktok: "TikTok",
   pinterest: "Pinterest",
+  xiaohongshu: "小红书",
   youtube: "YouTube",
   bilibili: "Bilibili",
   lofter: "LOFTER",

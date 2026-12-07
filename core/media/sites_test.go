@@ -19,6 +19,7 @@ func TestRegistryAndCollectionSites(t *testing.T) {
 		{"threads", "https://www.threads.com/@threads/post/DgifrpYEmWa", true},
 		{"tiktok", "https://vt.tiktok.com/Share12/", true},
 		{"pinterest", "https://pin.it/JiNmL8uct", true},
+		{"xiaohongshu", "https://xhslink.cn/o/27gx6tx9hLp", true},
 		{"lofter", "https://example.lofter.com/post/abc_def", false},
 		{"fanqie", "https://fanqienovel.com/page/7276384138653862966", false},
 		{"jjwxc", "https://www.jjwxc.net/onebook.php?novelid=2368172", false},
@@ -35,7 +36,7 @@ func TestRegistryAndCollectionSites(t *testing.T) {
 			}
 		})
 	}
-	if len(reg.All()) != 16 {
+	if len(reg.All()) != 17 {
 		t.Fatalf("注册站点数 = %d", len(reg.All()))
 	}
 	if !IsFileShareSite("xunlei") {
@@ -56,6 +57,7 @@ func TestPreviewClientBoundaries(t *testing.T) {
 		{"instagram", "https://scontent.cdninstagram.com/cover.jpg"},
 		{"threads", "https://scontent-lax3-2.cdninstagram.com/v/cover.jpg"},
 		{"pinterest", "https://i.pinimg.com/736x/b4/58/52/b458520fd5c0bc09b7143b6cb97d70bf.jpg"},
+		{"xiaohongshu", "https://sns-webpic-qc.xhscdn.com/20261207/hash/notes_pre_post/sample!h5_1080jpg"},
 		{"fanqie", "https://p6-novel-sign.byteimg.com/novel-pic/sample.jpg"},
 		{"jjwxc", "https://i5-static.jjwxc.net/tmp/backend/authorspace/sample.png"},
 		{"qidian", "https://bookcover.yuewen.com/qdbimg/349573/1010868264/600"},

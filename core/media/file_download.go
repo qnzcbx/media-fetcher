@@ -29,7 +29,7 @@ func ClassifyLocalFileKind(path string) string {
 		return "video"
 	case ".m4a", ".aac", ".mp3", ".opus", ".ogg", ".flac", ".wav":
 		return "audio"
-	case ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp":
+	case ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".bmp", ".heic", ".heif":
 		return "image"
 	case ".epub", ".txt", ".md", ".docx":
 		return "document"

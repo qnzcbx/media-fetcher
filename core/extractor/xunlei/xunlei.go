@@ -1099,7 +1099,10 @@ func (e *Extractor) ResolveFileDownload(ctx context.Context, rawURL, accountID s
 	existing, hasExisting := e.transferred[transferKey]
 	e.mu.Unlock()
 
-	var restoredID, tempDirID string
+	var (
+		restoredID, tempDirID string
+		createdNow            bool
+	)
 	if hasExisting && existing.restoredFileID != "" {
 		restoredID = existing.restoredFileID
 		tempDirID = existing.tempDirID
@@ -1109,6 +1112,7 @@ func (e *Extractor) ResolveFileDownload(ctx context.Context, rawURL, accountID s
 		if err != nil {
 			return nil, nil, err
 		}
+		createdNow = true
 		e.mu.Lock()
 		e.createdTempDirs[tempDirID] = tempDirOwnership{
 			accountID: accID,
@@ -1121,8 +1125,10 @@ func (e *Extractor) ResolveFileDownload(ctx context.Context, rawURL, accountID s
 
 		restoredID, err = e.restoreFileToTempDir(ctx, client, parsed.ShareID, sess.passCodeToken, tempDirID, file.ID)
 		if err != nil {
-			// 转存失败时立即清理空临时目录，不留孤儿目录
-			_ = e.CleanupTransfer(context.Background(), accID, tempDirID)
+			// 转存失败时立即清理空临时目录，不留孤儿目录；清理失败时保留原始错误与清理告警。
+			if cleanErr := e.CleanupTransfer(context.WithoutCancel(ctx), accID, tempDirID); cleanErr != nil {
+				return nil, nil, fmt.Errorf("%w（且清理临时转存目录 %s 失败: %v）", err, tempDirID, cleanErr)
+			}
 			return nil, nil, err
 		}
 
@@ -1136,6 +1142,16 @@ func (e *Extractor) ResolveFileDownload(ctx context.Context, rawURL, accountID s
 
 	dlURL, resolvedSize, err := e.fetchRestoredDownloadURL(ctx, client, restoredID)
 	if err != nil {
+		// 本次调用刚创建的隔离临时目录尚未通过 FileDownloadPlan 交付给外层任务清理机制，
+		// 获取下载地址失败时必须在此处清理临时副本，避免云端残留孤儿目录。
+		if createdNow && tempDirID != "" {
+			if cleanErr := e.CleanupTransfer(context.WithoutCancel(ctx), accID, tempDirID); cleanErr != nil {
+				e.mu.Lock()
+				delete(e.transferred, transferKey)
+				e.mu.Unlock()
+				return nil, nil, fmt.Errorf("%w（且清理临时转存目录 %s 失败: %v）", err, tempDirID, cleanErr)
+			}
+		}
 		return nil, nil, err
 	}
 	if resolvedSize <= 0 {
