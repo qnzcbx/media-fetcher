@@ -17,6 +17,8 @@ const props = defineProps<{
   busy: boolean;
   hideMore?: boolean;
   selecting?: boolean;
+  /** 仅首页下载卡片启用弹性生长/收回菜单动效 */
+  elasticMenu?: boolean;
 }>();
 const emit = defineEmits<{ action: [card: GalleryCard, action: string] }>();
 const sourceBrand = computed(() => resolveSourceBrand(props.card));
@@ -56,7 +58,40 @@ const coverTooltip = computed(() => {
   }
   return props.card.title || "下载资源";
 });
-watch(() => props.selecting, (selecting) => { if (selecting) closeMenu(); });
+const menuOpen = computed(() => menu.value && !props.selecting);
+// 启用弹性菜单时，在收回动画完成前保持节点挂载，并隐藏原按钮视觉表现，确保全程仅有一个连续主体
+const menuMounted = ref(false);
+const moreRestoring = ref(false);
+watch(
+  menuOpen,
+  (openNow) => {
+    if (openNow) {
+      moreRestoring.value = false;
+      menuMounted.value = true;
+    } else if (!props.elasticMenu) {
+      menuMounted.value = false;
+    }
+  },
+  { immediate: true },
+);
+const onMenuAfterClose = () => {
+  if (!menuOpen.value) {
+    // 先将还原后的按钮无缝接管 1 帧，再在鼠标已离开卡片时由 CSS 柔和淡出
+    moreRestoring.value = true;
+    menuMounted.value = false;
+    requestAnimationFrame(() => {
+      moreRestoring.value = false;
+    });
+  }
+};
+const moreTaken = computed(() => !!props.elasticMenu && menuMounted.value);
+
+watch(
+  () => props.selecting,
+  (selecting) => {
+    if (selecting) closeMenu();
+  },
+);
 
 const pick = (action: string) => {
   closeMenu();
@@ -92,16 +127,26 @@ const pick = (action: string) => {
         </span>
       </span>
       <span
-        v-else-if="(card.kind === 'file' || card.kind === 'audio') && card.status === 'done' && !hasCover"
+        v-else-if="
+          (card.kind === 'file' || card.kind === 'audio') && card.status === 'done' && !hasCover
+        "
         class="file-tile-face"
         aria-hidden="true"
       >
         <Music v-if="card.kind === 'audio'" :size="30" class="file-tile-icon" />
         <component v-else :is="fileTypeIcon" :size="30" class="file-tile-icon" />
         <span class="article-title">{{ card.title }}</span>
-        <span v-if="card.format || isArchive" class="article-format">{{ isArchive ? archiveCardFormatText(card) : (card.format || "").toUpperCase() }}</span>
+        <span v-if="card.format || isArchive" class="article-format">
+          {{ isArchive ? archiveCardFormatText(card) : (card.format || "").toUpperCase() }}
+        </span>
       </span>
-      <Image v-else-if="card.kind !== 'document' && card.kind !== 'file' && card.kind !== 'audio' && !hasCover" class="placeholder" aria-hidden="true" />
+      <Image
+        v-else-if="
+          card.kind !== 'document' && card.kind !== 'file' && card.kind !== 'audio' && !hasCover
+        "
+        class="placeholder"
+        aria-hidden="true"
+      />
       <span
         v-if="sourceBrand && !selecting"
         class="source-badge"
@@ -134,27 +179,35 @@ const pick = (action: string) => {
       >
         {{ card.fileState === "missing" ? "文件不存在" : "文件不可用" }}
       </span>
-      <span
-        v-else-if="card.cleanupWarning"
-        class="file-warning"
-        :title="card.cleanupWarning"
-      >
+      <span v-else-if="card.cleanupWarning" class="file-warning" :title="card.cleanupWarning">
         临时副本清理失败
       </span>
-      <Transition name="fade"><DownloadProgressOverlay :card="card" :hasCover="hasCover" /></Transition>
+      <Transition name="fade">
+        <DownloadProgressOverlay :card="card" :hasCover="hasCover" />
+      </Transition>
     </button>
     <button
       v-if="!hideMore"
       ref="moreBtnRef"
       class="more"
+      :class="{ 'more--taken': moreTaken, 'more--restoring': moreRestoring }"
       aria-label="下载操作"
       :aria-expanded="menu"
       @click.stop="toggleMenu"
     >
       <Ellipsis :size="16" />
     </button>
-    <DownloadActionMenu v-if="menu && !selecting" ref="menuPanel" :card="card"
-      :anchor="moreBtnRef ?? coverRef" :busy="busy" @action="pick" />
+    <DownloadActionMenu
+      v-if="elasticMenu ? menuMounted : menuOpen"
+      ref="menuPanel"
+      :card="card"
+      :anchor="moreBtnRef ?? coverRef"
+      :busy="busy"
+      :open="menuOpen"
+      :animated="Boolean(elasticMenu)"
+      @action="pick"
+      @afterClose="onMenuAfterClose"
+    />
   </article>
 </template>
 
@@ -238,7 +291,9 @@ button {
   color: white;
   background: linear-gradient(to top, rgb(19 21 26 / 82%), transparent);
 }
-.article-caption--image .article-format { color: inherit; }
+.article-caption--image .article-format {
+  color: inherit;
+}
 .article-caption--image .article-title {
   -webkit-line-clamp: 2;
   line-clamp: 2;
@@ -320,11 +375,18 @@ button {
   background: #202427aa;
   color: white;
   opacity: 0;
+  transition: opacity 0.16s ease;
 }
 .tile:hover .more,
 .more:focus-visible,
-.more[aria-expanded="true"] {
+.more[aria-expanded="true"],
+.more--restoring {
   opacity: 1;
+}
+/* 菜单接管单一视觉主体期间隐藏原按钮实体外观，但保留 DOM 尺寸测量与键盘焦点 */
+.more.more--taken {
+  opacity: 0;
+  transition: none;
 }
 .fade-leave-active {
   transition: opacity 0.22s ease;

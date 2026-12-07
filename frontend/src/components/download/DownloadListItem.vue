@@ -42,6 +42,23 @@ const { isOpen: menu, close: closeMenu, toggle: toggleMenu } = useActionMenu({
   contextRootRef: rowRef,
 });
 
+const menuOpen = computed(() => menu.value && !props.isSelectionMode);
+const menuMounted = ref(false);
+watch(
+  menuOpen,
+  (openNow) => {
+    if (openNow) {
+      menuMounted.value = true;
+    }
+  },
+  { immediate: true },
+);
+const onMenuAfterClose = () => {
+  if (!menuOpen.value) {
+    menuMounted.value = false;
+  }
+};
+
 watch(
   () => props.isSelectionMode,
   (selecting) => {
@@ -228,11 +245,28 @@ const pausedOrPendingMetaText = computed(() => {
     </div>
 
     <div v-if="!isSelectionMode">
-      <button ref="moreBtnRef" class="more-btn" aria-label="操作" :aria-expanded="menu" @click.stop="toggleMenu">
+      <button
+        ref="moreBtnRef"
+        class="more-btn"
+        :class="{ 'more-btn--taken': menuMounted }"
+        aria-label="操作"
+        :aria-expanded="menu"
+        @click.stop="toggleMenu"
+      >
         <Ellipsis :size="18" />
       </button>
-      <DownloadActionMenu v-if="menu" ref="menuPanel" :card="card"
-        :anchor="moreBtnRef" :busy="busy" @action="pick" />
+      <DownloadActionMenu
+        v-if="menuMounted"
+        ref="menuPanel"
+        :card="card"
+        :anchor="moreBtnRef"
+        :busy="busy"
+        :open="menuOpen"
+        animated
+        anchor-variant="row"
+        @action="pick"
+        @afterClose="onMenuAfterClose"
+      />
     </div>
   </div>
 </template>
@@ -373,6 +407,11 @@ const pausedOrPendingMetaText = computed(() => {
 .more-btn[aria-expanded="true"] {
   background: var(--border);
   color: var(--text-main);
+}
+/* 菜单接管单一视觉主体期间隐藏原按钮外观，保留 DOM 尺寸与焦点锚点 */
+.more-btn.more-btn--taken {
+  opacity: 0;
+  transition: none;
 }
 
 .fade-leave-active {
