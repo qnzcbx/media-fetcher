@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { ChevronDown, ChevronUp, RefreshCw } from "@lucide/vue";
-import { DesktopService } from "../../mygo";
+import { AppService } from "../../mygo";
 import {
   formatRuntimeSource,
+  formatRuntimeAvailability,
   formatRuntimeSummary,
   orderedRuntimeItems,
   type RuntimeStatusData,
@@ -23,7 +24,7 @@ const loadStatus = async () => {
   loading.value = true;
   loadError.value = "";
   try {
-    status.value = await DesktopService.getRuntimeStatus();
+    status.value = await AppService.getRuntimeStatus();
   } catch (err) {
     loadError.value = err instanceof Error ? err.message : "无法读取运行组件状态";
   } finally {
@@ -79,9 +80,9 @@ watch(
         </div>
         <div class="runtime-badges">
           <span class="runtime-badge" :class="item.available ? 'ok' : 'bad'">
-            {{ item.available ? "可用" : "异常" }}
+            {{ formatRuntimeAvailability(item) }}
           </span>
-          <span v-if="item.source !== 'missing'" class="runtime-source">
+          <span v-if="item.source !== 'missing' && item.source !== 'unsupported'" class="runtime-source">
             {{ formatRuntimeSource(item.source) }}
           </span>
         </div>

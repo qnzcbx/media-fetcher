@@ -29,7 +29,7 @@ func FindFFmpeg() (string, error) {
 		if errors.Is(err, coreruntime.ErrInvalidExplicitPath) {
 			return "", err
 		}
-		return "", fmt.Errorf("%w: %v", ErrFFmpegNotFound, err)
+		return "", fmt.Errorf("%w: %w", ErrFFmpegNotFound, err)
 	}
 	return tools.FFmpeg.Path, nil
 }

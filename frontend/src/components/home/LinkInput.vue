@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { nextTick, ref, watch } from "vue";
 import { Download, ClipboardPaste, X } from "@lucide/vue";
 import { readClipboardText } from "../../utils/clipboard";
+import { normalizeShareText } from "../../utils/url";
 
 const props = defineProps<{
   modelValue: string;
@@ -39,7 +40,7 @@ const onPaste = async () => {
   try {
     const res = await readClipboardText();
     if (res.status === "ok") {
-      localUrl.value = res.text;
+      localUrl.value = normalizeShareText(res.text);
       emit("pasteError", "");
       emit("pasteSuccess", res.text);
       return;
@@ -50,10 +51,20 @@ const onPaste = async () => {
   }
 };
 
-const onNativePaste = (event: ClipboardEvent) => {
+const onNativePaste = async (event: ClipboardEvent) => {
   const pasted = event.clipboardData?.getData("text/plain") ?? "";
   emit("pasteError", "");
   if (pasted) {
+    const text = normalizeShareText(pasted);
+    const input = event.target;
+    if (text !== pasted && input instanceof HTMLInputElement) {
+      event.preventDefault();
+      const start = input.selectionStart ?? input.value.length;
+      const end = input.selectionEnd ?? start;
+      localUrl.value = input.value.slice(0, start) + text + input.value.slice(end);
+      await nextTick();
+      input.setSelectionRange(start + text.length, start + text.length);
+    }
     emit("pasteSuccess", pasted);
   }
 };

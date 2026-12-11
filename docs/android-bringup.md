@@ -107,7 +107,7 @@ pnpm run mygo:build -platform android/arm64
 ## Windows 回归
 
 - `CGO_ENABLED=0 go build -p 2 ./...`、`go test -p 2 ./...` 和 9 项前端契约测试通过。第一次 Go 全量测试出现一项 Twitter 批次时序断言失败，单独重跑及限并发全量重跑均已通过。
-- `go vet ./...` 仍报告 `internal/desktop/recycle_sink_windows.go` 中 5 处既有 `unsafe.Pointer` 诊断。
+- `go vet ./...` 仍报告 `internal/app/recycle_sink_windows.go` 中 5 处既有 `unsafe.Pointer` 诊断。
 
 ## 后续适配
 

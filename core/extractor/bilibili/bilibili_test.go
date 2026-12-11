@@ -168,6 +168,7 @@ func TestBilibiliExtractor_Match(t *testing.T) {
 	ext := New(nil)
 
 	validURLs := []string{
+		"【我让8个ai比谁能写出bug最多的代码！】\nhttps://b23.tv/1hlGyY3、打开哔哩哔哩",
 		"https://www.bilibili.com/video/BV1xXYx6BE1a/",
 		"http://bilibili.com/video/BV1xXYx6BE1a?p=2",
 		"【标题】https://www.bilibili.com/video/BV1kAtz6QEun/?share_source=copy 复制分享",
@@ -179,6 +180,10 @@ func TestBilibiliExtractor_Match(t *testing.T) {
 	}
 
 	invalidURLs := []string{
+		"https://b23.tv.example/1hlGyY3",
+		"https://b23.tv:444/1hlGyY3",
+		"https://name@b23.tv/1hlGyY3",
+		"https://b23.tv/1hlGyY3/extra",
 		"https://www.youtube.com/watch?v=123",
 		"https://www.bilibili.com/read/cv123",
 		"https://bilibili.com/video/invalid_bv",

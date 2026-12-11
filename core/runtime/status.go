@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -26,6 +27,17 @@ type StatusSnapshot struct {
 	YTDLP     ComponentStatus `json:"ytdlp"`
 	JSRuntime ComponentStatus `json:"jsRuntime"`
 	FFmpeg    ComponentStatus `json:"ffmpeg"`
+}
+
+func statusResolveError(st ComponentStatus, err error) ComponentStatus {
+	switch {
+	case errors.Is(err, ErrUnsupportedRuntime):
+		st.Source = SourceUnsupported
+	case errors.Is(err, ErrInvalidExplicitPath):
+		st.Source = SourceExplicit
+	}
+	st.Detail = err.Error()
+	return st
 }
 
 // InspectStatus 检测下载引擎（yt-dlp）、JS 运行时与媒体处理（FFmpeg / ffprobe）的可用状态与版本。
@@ -108,8 +120,7 @@ func inspectYTDLP(ctx context.Context, opts Options) ComponentStatus {
 	}
 	tool, err := ResolveYTDLP(opts)
 	if err != nil {
-		st.Detail = err.Error()
-		return st
+		return statusResolveError(st, err)
 	}
 	st.Source = tool.Source
 	st.Path = tool.Path
@@ -132,8 +143,10 @@ func inspectJS(ctx context.Context, opts Options) ComponentStatus {
 	}
 	tool, err := ResolveJSRuntime(ctx, opts)
 	if err != nil {
-		st.Detail = err.Error()
-		return st
+		if tool.Source != "" {
+			st.Source, st.Path, st.Kind = tool.Source, tool.Path, tool.Kind
+		}
+		return statusResolveError(st, err)
 	}
 	st.Available = true
 	st.Kind = tool.Kind
@@ -166,8 +179,7 @@ func inspectMedia(ctx context.Context, opts Options) ComponentStatus {
 	}
 	tools, err := ResolveMediaTools(opts)
 	if err != nil {
-		st.Detail = err.Error()
-		return st
+		return statusResolveError(st, err)
 	}
 	st.Source = tools.Source
 	st.Path = tools.FFmpeg.Path

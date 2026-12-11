@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { FolderOpen, Plus, Trash2 } from "@lucide/vue";
-import { DesktopService, type SourceInfo } from "../../mygo";
+import { AppService, type SourceInfo } from "../../mygo";
+import { usePlatformCapabilities } from "../../composables/usePlatformCapabilities";
 
 const sources = ref<SourceInfo[]>([]);
 const loading = ref(false);
 const busy = ref(false);
 const message = ref("");
 const failed = ref(false);
+const capabilities = usePlatformCapabilities();
 
 const builtinSources = computed(() => sources.value.filter((item) => item.builtin));
 const customSources = computed(() => sources.value.filter((item) => !item.builtin));
@@ -15,7 +17,7 @@ const customSources = computed(() => sources.value.filter((item) => !item.builti
 async function refresh() {
   loading.value = true;
   try {
-    sources.value = (await DesktopService.listBookSources()) ?? [];
+    sources.value = (await AppService.listBookSources()) ?? [];
   } catch {
     failed.value = true;
     message.value = "无法读取文学书源列表";
@@ -34,7 +36,7 @@ async function handleImport() {
   message.value = "";
   failed.value = false;
   try {
-    const imported = await DesktopService.importBookSource();
+    const imported = await AppService.importBookSource();
     if (imported?.id) {
       await refresh();
       message.value = `已导入「${imported.name}」`;
@@ -53,7 +55,7 @@ async function handleToggle(item: SourceInfo) {
   message.value = "";
   failed.value = false;
   try {
-    await DesktopService.setBookSourceEnabled(item.id, !item.enabled);
+    await AppService.setBookSourceEnabled(item.id, !item.enabled);
     await refresh();
   } catch (error) {
     failed.value = true;
@@ -69,7 +71,7 @@ async function handleDelete(item: SourceInfo) {
   message.value = "";
   failed.value = false;
   try {
-    await DesktopService.deleteBookSource(item.id);
+    await AppService.deleteBookSource(item.id);
     await refresh();
     message.value = `已删除「${item.name}」`;
   } catch (error) {
@@ -84,7 +86,7 @@ async function handleOpenDir() {
   message.value = "";
   failed.value = false;
   try {
-    await DesktopService.openBookSourceDirectory();
+    await AppService.openBookSourceDirectory();
   } catch (error) {
     failed.value = true;
     message.value = error instanceof Error ? error.message : "无法打开书源目录";
@@ -148,7 +150,7 @@ function hostOf(raw: string) {
           <Plus :size="14" />
           <span>导入书源 JSON</span>
         </button>
-        <button type="button" class="bs-btn" :disabled="busy" @click="handleOpenDir">
+          <button v-if="capabilities.externalFiles" type="button" class="bs-btn" :disabled="busy" @click="handleOpenDir">
           <FolderOpen :size="14" />
           <span>打开目录</span>
         </button>

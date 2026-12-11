@@ -84,6 +84,10 @@ export const errorCodeLabel = (code?: string) => {
       return "来源暂不允许访问该内容";
     case "unsupported_media":
       return "暂不支持下载当前媒体类型";
+    case "runtime_unsupported":
+      return "此操作所需的外部运行组件尚未适配 Android";
+    case "runtime_unavailable":
+      return "所需运行组件不可用，请查看设置中的运行组件状态";
     case "output_failed":
       return "文件保存失败，请检查下载目录和磁盘空间";
     case "cancelled":

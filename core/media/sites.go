@@ -156,7 +156,7 @@ func CleanSource(raw string) string {
 	kept := url.Values{}
 
 	switch host {
-	case "bilibili.com", "www.bilibili.com", "m.bilibili.com":
+	case "bilibili.com", "www.bilibili.com", "m.bilibili.com", "b23.tv":
 		if n, err := strconv.Atoi(q.Get("p")); err == nil && n > 0 {
 			kept.Set("p", strconv.Itoa(n))
 		}

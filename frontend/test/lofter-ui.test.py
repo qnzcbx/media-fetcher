@@ -45,7 +45,7 @@ const audio = {id:30280,quality:"192Kbps",codec:"mp4a.40.2",container:"m4a",band
 const works = Array.from({length:18}, (_,i) => ({id:String(i+11), title:`篇目 ${i+1}`,
   kind:i===0 ? "image" : "article", imageCount: i===0 ? 2 : i===2 || i===3 ? null : 0,
   wordCount:i>0 ? 123 : 0, unavailable:i===1}));
-export const DesktopService = {
+export const AppService = {
   getAccounts: async () => [],
   downloadHistory: async () => [x,b,d,articleCover,articleSibling,articleMerge,articleBroken,...Array.from({length:15}, (_, i) => ({...x,id:`gallery-${i}`}))],
   galleryThumbnail: async id => {

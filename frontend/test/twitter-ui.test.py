@@ -19,7 +19,7 @@ const standaloneGif = {...gif, index: 1, progressiveStreams: [
   {...variant('202', '720p30', 1280, 720, 1024), frame_rate: '30', bandwidth: 900, container: 'mp4'},
   {...gif.progressiveStreams[0], container: 'mp4'},
 ]};
-export const DesktopService = {
+export const AppService = {
   getAccounts: async () => [],
   downloadHistory: async () => window.fixtureHistory ?? [],
   fetchPreviewBase64: async () => {

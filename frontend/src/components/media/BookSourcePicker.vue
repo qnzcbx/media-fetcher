@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { AlertTriangle, ChevronDown, ChevronRight, Circle, CircleCheck, CircleMinus, ExternalLink, LoaderCircle, Search, X } from "@lucide/vue";
 import {
-  DesktopService,
+  AppService,
   type BookArchiveOptions,
   type BookSourceChapter,
   type BookSourceWork,
@@ -189,7 +189,7 @@ function download() {
         <button
           type="button"
           class="source-link"
-          @click="DesktopService.openLocalDocumentLink(book.sourceUrl)"
+          @click="AppService.openLocalDocumentLink(book.sourceUrl)"
         >
           <span>{{ book.sourceName }}</span>
           <ExternalLink :size="13" />
@@ -294,7 +294,7 @@ function download() {
             class="source-card__open"
             :title="originalSource.sourceUrl"
             aria-label="在浏览器中查看来源"
-            @click.stop="DesktopService.openLocalDocumentLink(originalSource.sourceUrl)"
+            @click.stop="AppService.openLocalDocumentLink(originalSource.sourceUrl)"
           >
             <ExternalLink :size="14" />
           </button>
@@ -346,7 +346,7 @@ function download() {
             class="source-card__open"
             :title="source.sourceUrl"
             aria-label="在浏览器中查看来源"
-            @click.stop="DesktopService.openLocalDocumentLink(source.sourceUrl)"
+            @click.stop="AppService.openLocalDocumentLink(source.sourceUrl)"
           >
             <ExternalLink :size="14" />
           </button>
@@ -406,7 +406,7 @@ function download() {
                 class="source-card__open"
                 :title="source.sourceUrl"
                 aria-label="在浏览器中查看来源"
-                @click.stop="DesktopService.openLocalDocumentLink(source.sourceUrl)"
+                @click.stop="AppService.openLocalDocumentLink(source.sourceUrl)"
               >
                 <ExternalLink :size="14" />
               </button>

@@ -20,6 +20,7 @@ import DownloadsView from "./views/DownloadsView.vue";
 import LocalViewerPage from "./views/LocalViewerPage.vue";
 import type { SafeAccount } from "./mygo";
 import { useAppLifecycle } from "./composables/useAppLifecycle";
+import { providePlatformCapabilities } from "./composables/usePlatformCapabilities";
 import { useAppNavigation } from "./composables/useAppNavigation";
 import { useCredentials } from "./composables/useCredentials";
 import { useDownloads, type GalleryCard } from "./composables/useDownloads";
@@ -31,6 +32,7 @@ import { useSmartClipboard } from "./composables/useSmartClipboard";
 import { closeActiveActionMenu } from "./composables/useActionMenu";
 import { pasteLinkFromTray } from "./utils/lifecycle";
 
+const capabilities = providePlatformCapabilities();
 const credentials = useCredentials();
 const {
   accounts,
@@ -364,6 +366,7 @@ const handleToggleAutoDetectClipboard = (enabled: boolean) => {
 };
 
 const openCredentials = () => {
+  if (!capabilities.value.credentialStorage) return;
   showAuthManage.value = true;
   void ensureInitialized();
 };
@@ -612,7 +615,7 @@ const openCredentials = () => {
       :selectedAudioID="selectedAudioID"
       :selectedAudioKey="selectedAudioKey"
       :uniqueVideoStreams="uniqueVideoStreams"
-      :showUnlockCard="showUnlockCard"
+      :showUnlockCard="capabilities.credentialStorage && showUnlockCard"
       :defaultAudioFormat="preferences.defaultAudioFormat"
       @close="closeResourcePicker"
       @startDownload="handleStartDownload"

@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { PanelLeft, PanelLeftClose, SlidersHorizontal } from "@lucide/vue";
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from "reka-ui";
-import { DesktopService, type LocalDocument, type LocalBook } from "../../mygo";
+import { AppService, type LocalDocument, type LocalBook } from "../../mygo";
 
 const props = defineProps<{ token: string; epub: boolean }>();
 const emit = defineEmits<{ external: [] }>();
@@ -90,7 +90,7 @@ async function loadBookChapter(index: number, anchor = "", saved?: ReadingPositi
   linkError.value = false;
   try {
     const doc = work.value && index === bookChapter.value
-      ? work.value : await DesktopService.readLocalBookChapter(token, index);
+      ? work.value : await AppService.readLocalBookChapter(token, index);
     if (request !== bookRequest || token !== props.token) return;
     work.value = doc;
     bookChapter.value = index;
@@ -170,7 +170,7 @@ watch(() => props.token, async (token, _, onCleanup) => {
   outlineOpen.value = false;
   try {
     if (props.epub) {
-      const metadata = await DesktopService.openLocalBook(token);
+      const metadata = await AppService.openLocalBook(token);
       if (!current) return;
       book.value = metadata;
       const saved = positions()[metadata.positionKey];
@@ -178,7 +178,7 @@ watch(() => props.token, async (token, _, onCleanup) => {
       await loadBookChapter(restored ? saved.chapter : metadata.readingOrder[0], "", restored ? saved : undefined);
       return;
     }
-    const doc = await DesktopService.readLocalDocument(token);
+    const doc = await AppService.readLocalDocument(token);
     if (current) work.value = doc;
   } catch (reason) {
     if (current) error.value = reason instanceof Error ? reason.message : String(reason || "无法读取作品");
@@ -365,7 +365,7 @@ async function link(event: MouseEvent) {
   if (!url) return;
   linkError.value = false;
   try {
-    await DesktopService.openLocalDocumentLink(url);
+    await AppService.openLocalDocumentLink(url);
   } catch {
     linkError.value = true;
   }

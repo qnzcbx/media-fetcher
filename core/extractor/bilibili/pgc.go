@@ -17,19 +17,11 @@ import (
 var pgcRE = regexp.MustCompile(`^/bangumi/play/(ep|ss)([1-9][0-9]*)/?$`)
 
 func parsePGCTarget(raw string) (string, string) {
-	if link := linkRE.FindString(raw); link != "" {
-		raw = strings.TrimRight(link, `，。),。）》】`)
-	}
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil {
+	u := parseShareURL(raw)
+	if !isBilibiliPage(u) {
 		return "", ""
 	}
-	switch strings.ToLower(u.Hostname()) {
-	case "bilibili.com", "www.bilibili.com", "m.bilibili.com":
-	default:
-		return "", ""
-	}
-	m := pgcRE.FindStringSubmatch(u.Path)
+	m := pgcRE.FindStringSubmatch(u.EscapedPath())
 	if m == nil {
 		return "", ""
 	}

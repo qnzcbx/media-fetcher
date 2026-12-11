@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { Trash2 } from "@lucide/vue";
 import { computed } from "vue";
+import { usePlatformCapabilities } from "../../composables/usePlatformCapabilities";
+const capabilities = usePlatformCapabilities();
+const removalLabel = computed(() => capabilities.value.recycleFiles ? "删除" : "移除记录");
 
 const props = withDefaults(
   defineProps<{
@@ -39,8 +42,8 @@ const allSelected = computed(
         <button
           class="trash"
           :disabled="count === 0 || busy"
-          title="删除"
-          aria-label="删除"
+          :title="removalLabel"
+          :aria-label="removalLabel"
           @click="$emit('recycle')"
         >
           <Trash2 :size="18" />

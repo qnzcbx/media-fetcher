@@ -504,29 +504,29 @@ def build_mock_ipc_script(base_url: str, artworks: dict[str, dict[str, str]], vi
 
   async function dispatch(method, args = []) {{
     switch (method) {{
-      case "DesktopService.DownloadHistory": return DEMO.records;
-      case "DesktopService.GetDownloadTasks": return [];
-      case "DesktopService.GetDownloadFileStates": return fileStates;
-      case "DesktopService.GalleryThumbnail": return DEMO.thumbs[args[0]] || "";
-      case "DesktopService.FetchPreviewBase64": return DEMO.previewByUrl[args[0]] || "";
-      case "DesktopService.GetAccounts": return accounts;
-      case "DesktopService.GetRuntimeStatus": return runtimeStatus;
-      case "DesktopService.GetDownloadSettings": return downloadSettings;
-      case "DesktopService.GetLifecycleState": return lifecycleState;
-      case "DesktopService.GetDefaultDownloadDirectory": return "C:/DemoDownloads";
-      case "DesktopService.ValidateDownloadDirectory": return args[0] || "C:/DemoDownloads";
-      case "DesktopService.ListBookSources": return [];
-      case "DesktopService.GetClipboardSignalState": return {{ seq: 0, watching: false }};
-      case "DesktopService.Extract":
-      case "DesktopService.ExtractWithPasscode": {{
+      case "AppService.DownloadHistory": return DEMO.records;
+      case "AppService.GetDownloadTasks": return [];
+      case "AppService.GetDownloadFileStates": return fileStates;
+      case "AppService.GalleryThumbnail": return DEMO.thumbs[args[0]] || "";
+      case "AppService.FetchPreviewBase64": return DEMO.previewByUrl[args[0]] || "";
+      case "AppService.GetAccounts": return accounts;
+      case "AppService.GetRuntimeStatus": return runtimeStatus;
+      case "AppService.GetDownloadSettings": return downloadSettings;
+      case "AppService.GetLifecycleState": return lifecycleState;
+      case "AppService.GetDefaultDownloadDirectory": return "C:/DemoDownloads";
+      case "AppService.ValidateDownloadDirectory": return args[0] || "C:/DemoDownloads";
+      case "AppService.ListBookSources": return [];
+      case "AppService.GetClipboardSignalState": return {{ seq: 0, watching: false }};
+      case "AppService.Extract":
+      case "AppService.ExtractWithPasscode": {{
         const url = String(args[0] || "");
         if (url.includes("xiaohongshu")) return DEMO.extractArticle;
         if (url.includes("quark")) return DEMO.extractCloud;
         return DEMO.extractVideo;
       }}
-      case "DesktopService.ListShareDirectory":
+      case "AppService.ListShareDirectory":
         return {{ parentId: args[3] || "0", items: DEMO.extractCloud.fileShare.items, total: 6, page: 1, hasMore: false }};
-      case "DesktopService.OpenLocalView": {{
+      case "AppService.OpenLocalView": {{
         const id = args[0];
         if (id === "demo-epub") {{
           return {{ token: "tok-epub", kind: "document", urls: [], index: 0, book: true }};
@@ -536,15 +536,15 @@ def build_mock_ipc_script(base_url: str, artworks: dict[str, dict[str, str]], vi
         }}
         return {{ token: "tok-other", kind: "image", urls: [DEMO.thumbs["demo-livephoto"]], index: 0, book: false }};
       }}
-      case "DesktopService.OpenLocalBook": return DEMO.localBook;
-      case "DesktopService.ReadLocalBookChapter":
+      case "AppService.OpenLocalBook": return DEMO.localBook;
+      case "AppService.ReadLocalBookChapter":
         return {{ html: DEMO.chapter0Html, sections: [{{ id: "sec-0", title: "卷三 · 湖心亭看雪", level: 1 }}] }};
-      case "DesktopService.RenewLocalView": return true;
-      case "DesktopService.CloseLocalView": return;
-      case "DesktopService.InspectDownloadArchive":
-      case "DesktopService.InspectArchive":
+      case "AppService.RenewLocalView": return true;
+      case "AppService.CloseLocalView": return;
+      case "AppService.InspectDownloadArchive":
+      case "AppService.InspectArchive":
         return DEMO.archiveInfo;
-      case "DesktopService.ListArchiveDirectory":
+      case "AppService.ListArchiveDirectory":
         return {{ dirPath: args[2] || "", items: DEMO.archiveRootEntries, total: DEMO.archiveRootEntries.length, page: 1, pageSize: 200, hasMore: false }};
       default:
         return null;

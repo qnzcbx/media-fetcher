@@ -22,8 +22,7 @@ const (
 )
 
 var (
-	linkPattern  = regexp.MustCompile(`https?://[^\s<>"'，。！？；【】（）]+`)
-	shortPathRe  = regexp.MustCompile(`^/o/([A-Za-z0-9_-]{4,32})/?$`)
+	shortPathRe  = regexp.MustCompile(`^/(?:o|a)/[A-Za-z0-9_-]{4,32}/?$`)
 	notePathRe   = regexp.MustCompile(`^/(explore|discovery/item)/([0-9a-fA-F]{24})/?$`)
 	noteIDRe     = regexp.MustCompile(`^[0-9a-f]{24}$`)
 	mediaIDRe    = regexp.MustCompile(`^(?:img|live|vid)-[0-9]{2}-[0-9a-f]{8}$`)
@@ -40,8 +39,6 @@ var (
 
 type target struct {
 	isShort    bool
-	shortHost  string
-	shortCode  string
 	noteKind   string // "explore" | "discovery/item"
 	noteID     string
 	xsecToken  string
@@ -91,7 +88,7 @@ func parseURL(raw string) (target, error) {
 	if trimmed == "" {
 		return target{}, extractor.ErrInvalidURL
 	}
-	candidates := linkPattern.FindAllString(trimmed, 8)
+	candidates := extractor.ShareURLs(trimmed)
 	if len(candidates) == 0 {
 		candidates = []string{trimmed}
 	}
@@ -111,15 +108,12 @@ func parseSingleURL(raw string) (target, error) {
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if isShortHost(host) {
-		m := shortPathRe.FindStringSubmatch(u.EscapedPath())
-		if m == nil {
+		if !shortPathRe.MatchString(u.EscapedPath()) {
 			return target{}, extractor.ErrInvalidURL
 		}
-		clean := "https://" + host + "/o/" + m[1]
+		clean := "https://" + host + strings.TrimSuffix(u.EscapedPath(), "/")
 		return target{
 			isShort:   true,
-			shortHost: host,
-			shortCode: m[1],
 			fetchURL:  clean,
 			sourceURL: clean,
 		}, nil

@@ -52,6 +52,12 @@ func (e *Extractor) Extract(ctx context.Context, raw string, opt extractor.Extra
 	}
 	ctx, cancel := context.WithTimeout(ctx, 70*time.Second)
 	defer cancel()
+	if t.short {
+		t, err = resolveSharedPost(ctx, &http.Client{Transport: pageTransport, Timeout: 14 * time.Second}, t)
+		if err != nil {
+			return nil, err
+		}
+	}
 	page, err := e.fetch(ctx, t)
 	if err != nil {
 		return nil, err

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { ChevronLeft, Ellipsis, ExternalLink, LoaderCircle } from "@lucide/vue";
-import { DesktopService, type LocalView } from "../mygo";
+import { AppService, type LocalView } from "../mygo";
 import { useActionMenu } from "../composables/useActionMenu";
 import type { GalleryCard } from "../composables/useDownloads";
 import { resolveSourceBrand } from "../utils/fileMetadata";
@@ -42,7 +42,7 @@ async function action(kind: string) {
   imageActionError.value = "";
   if (kind === "file" && view.value?.kind === "image" && imageIndex.value !== view.value.index) {
     try {
-      await DesktopService.openLocalImageFile(view.value.token, imageIndex.value);
+      await AppService.openLocalImageFile(view.value.token, imageIndex.value);
     } catch (reason) {
       imageActionError.value = reason instanceof Error ? reason.message : "无法打开当前图片";
     }
@@ -78,7 +78,7 @@ watch(
       renewing = true;
       const opened = token;
       try {
-        if (!(await DesktopService.renewLocalView(opened))) {
+        if (!(await AppService.renewLocalView(opened))) {
           if (token !== opened) return;
           token = "";
           view.value = undefined;
@@ -102,7 +102,7 @@ watch(
       token = "";
       clearTimeout(renewal);
       window.removeEventListener("focus", renewOnFocus);
-      if (opened) await DesktopService.closeLocalView(opened).catch(() => {});
+      if (opened) await AppService.closeLocalView(opened).catch(() => {});
     };
     release = closeSession;
     onCleanup(() => {
@@ -112,9 +112,9 @@ watch(
     view.value = undefined;
     error.value = "";
     try {
-      const opened = await DesktopService.openLocalView(id);
+      const opened = await AppService.openLocalView(id);
       if (!current) {
-        await DesktopService.closeLocalView(opened.token);
+        await AppService.closeLocalView(opened.token);
         return;
       }
       token = opened.token;

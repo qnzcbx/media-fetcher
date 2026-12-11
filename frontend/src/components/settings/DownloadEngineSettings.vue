@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { DesktopService, type DownloadSettings } from "../../mygo";
+import { AppService, type DownloadSettings } from "../../mygo";
 
 const draft = ref<DownloadSettings>();
 const speedMiB = ref(0);
@@ -10,7 +10,7 @@ const failed = ref(false);
 
 onMounted(async () => {
   try {
-    draft.value = await DesktopService.getDownloadSettings();
+    draft.value = await AppService.getDownloadSettings();
     speedMiB.value = draft.value.speedLimit / 1048576;
   } catch {
     failed.value = true;
@@ -22,7 +22,7 @@ async function save() {
   if (busy.value || !draft.value) return;
   busy.value = true;
   try {
-    await DesktopService.setDownloadSettings({
+    await AppService.setDownloadSettings({
       ...draft.value,
       speedLimit: Math.round(speedMiB.value * 1048576),
     });

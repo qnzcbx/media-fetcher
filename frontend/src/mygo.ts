@@ -522,6 +522,15 @@ export interface MediaSelection {
 
 export type MediaType = string;
 
+/** PlatformCapabilities 表示当前安装包对应用层功能的支持情况。 */
+export interface PlatformCapabilities {
+  desktopWindow: boolean;
+  externalFiles: boolean;
+  recycleFiles: boolean;
+  credentialStorage: boolean;
+  foregroundClipboard: boolean;
+}
+
 export interface PollResult {
   state: string;
   message: string;
@@ -650,142 +659,143 @@ export interface XunleiQRSession {
 
 // ---- Services ----
 
-export const DesktopService = {
+export const AppService = {
   /** CancelArchiveExtract 取消正在执行或排队中的本地压缩包解压任务。 */
-  cancelArchiveExtract: bind<[string], void>("DesktopService.CancelArchiveExtract", (jobID: string) => [jobID]),
+  cancelArchiveExtract: bind<[string], void>("AppService.CancelArchiveExtract", (jobID: string) => [jobID]),
   /** CancelBookSourceDiscovery 取消当前进行中的备选来源查询。 */
-  cancelBookSourceDiscovery: bind<[], void>("DesktopService.CancelBookSourceDiscovery", () => []),
-  cancelDownload: bind<[string], void>("DesktopService.CancelDownload", (taskID: string) => [taskID]),
-  cancelLofterCollectionImages: bind<[string], void>("DesktopService.CancelLofterCollectionImages", (requestID: string) => [requestID]),
+  cancelBookSourceDiscovery: bind<[], void>("AppService.CancelBookSourceDiscovery", () => []),
+  cancelDownload: bind<[string], void>("AppService.CancelDownload", (taskID: string) => [taskID]),
+  cancelLofterCollectionImages: bind<[string], void>("AppService.CancelLofterCollectionImages", (requestID: string) => [requestID]),
   /** ClearExtractSnapshot 主动清除当前内存解析快照（关闭资源选择弹窗或切换资源时调用）。 */
-  clearExtractSnapshot: bind<[], void>("DesktopService.ClearExtractSnapshot", () => []),
-  closeLocalView: bind<[string], void>("DesktopService.CloseLocalView", (token: string) => [token]),
+  clearExtractSnapshot: bind<[], void>("AppService.ClearExtractSnapshot", () => []),
+  closeLocalView: bind<[string], void>("AppService.CloseLocalView", (token: string) => [token]),
   /** ConfirmForceQuit 在用户明确确认退出活跃下载后取消任务、等待清理并退出应用。 */
-  confirmForceQuit: bind<[], void>("DesktopService.ConfirmForceQuit", () => []),
+  confirmForceQuit: bind<[], void>("AppService.ConfirmForceQuit", () => []),
   /** DeleteBookSource 删除本地书源目录内对应配置并同步热重载。 */
-  deleteBookSource: bind<[string], void>("DesktopService.DeleteBookSource", (sourceID: string) => [sourceID]),
+  deleteBookSource: bind<[string], void>("AppService.DeleteBookSource", (sourceID: string) => [sourceID]),
   /** DiscoverBookSources 根据当前作品原始元数据，按需查询已启用的可搜索本地书源；可随时取消。 */
-  discoverBookSources: bind<[string], BookDiscoveryResult>("DesktopService.DiscoverBookSources", (originURL: string) => [originURL]),
+  discoverBookSources: bind<[string], BookDiscoveryResult>("AppService.DiscoverBookSources", (originURL: string) => [originURL]),
   /** DismissDownload 回收已从界面移除的终态任务，保留需要恢复的回执。 */
-  dismissDownload: bind<[string], void>("DesktopService.DismissDownload", (taskID: string) => [taskID]),
+  dismissDownload: bind<[string], void>("AppService.DismissDownload", (taskID: string) => [taskID]),
   /** DownloadDuration 按需补读旧记录，工具或文件不可用时仍保留历史。 */
-  downloadDuration: bind<[string], number>("DesktopService.DownloadDuration", (id: string) => [id]),
-  downloadHistory: bind<[], DownloadRecord[]>("DesktopService.DownloadHistory", () => []),
-  executeDownloadDeletion: bind<[string], RecycleResult[]>("DesktopService.ExecuteDownloadDeletion", (token: string) => [token]),
+  downloadDuration: bind<[string], number>("AppService.DownloadDuration", (id: string) => [id]),
+  downloadHistory: bind<[], DownloadRecord[]>("AppService.DownloadHistory", () => []),
+  executeDownloadDeletion: bind<[string], RecycleResult[]>("AppService.ExecuteDownloadDeletion", (token: string) => [token]),
   /**
    * ExportPartialBookArchive 仅在用户主动确认后触发：直接利用任务工作区中已校验的章节缓存生成「（选集）」，
    * 不重新拉取任何章节正文；仅在最终成品发布成功后才写入下载历史并清理任务工作目录。
    */
-  exportPartialBookArchive: bind<[string], void>("DesktopService.ExportPartialBookArchive", (taskID: string) => [taskID]),
-  extract: bind<[string, string], MediaInfoResponse>("DesktopService.Extract", (urlStr: string, accountID: string) => [urlStr, accountID]),
+  exportPartialBookArchive: bind<[string], void>("AppService.ExportPartialBookArchive", (taskID: string) => [taskID]),
+  extract: bind<[string, string], MediaInfoResponse>("AppService.Extract", (urlStr: string, accountID: string) => [urlStr, accountID]),
   /** ExtractWithPasscode 支持可选提取码的通用解析入口，兼容所有现有平台与网盘分享链接。 */
-  extractWithPasscode: bind<[string, string, string], MediaInfoResponse>("DesktopService.ExtractWithPasscode", (urlStr: string, accountID: string, passcode: string) => [urlStr, accountID, passcode]),
-  fetchPreviewBase64: bind<[string, string], string>("DesktopService.FetchPreviewBase64", (imgUrl: string, siteId: string) => [imgUrl, siteId]),
+  extractWithPasscode: bind<[string, string, string], MediaInfoResponse>("AppService.ExtractWithPasscode", (urlStr: string, accountID: string, passcode: string) => [urlStr, accountID, passcode]),
+  fetchPreviewBase64: bind<[string, string], string>("AppService.FetchPreviewBase64", (imgUrl: string, siteId: string) => [imgUrl, siteId]),
   /** GalleryThumbnail 仅按可见卡片请求的历史记录 ID 按需读取或补齐缩略图。 */
-  galleryThumbnail: bind<[string], string>("DesktopService.GalleryThumbnail", (id: string) => [id]),
+  galleryThumbnail: bind<[string], string>("AppService.GalleryThumbnail", (id: string) => [id]),
   /** GenerateBaiduQRCode 生成百度网盘官方 Passport 扫码登录二维码。 */
-  generateBaiduQRCode: bind<[], BaiduQRSession>("DesktopService.GenerateBaiduQRCode", () => []),
-  generateBiliQRCode: bind<[], BiliQRSession>("DesktopService.GenerateBiliQRCode", () => []),
+  generateBaiduQRCode: bind<[], BaiduQRSession>("AppService.GenerateBaiduQRCode", () => []),
+  generateBiliQRCode: bind<[], BiliQRSession>("AppService.GenerateBiliQRCode", () => []),
   /** GenerateQuarkQRCode 生成夸克网盘官方扫码登录二维码。 */
-  generateQuarkQRCode: bind<[], QuarkQRSession>("DesktopService.GenerateQuarkQRCode", () => []),
+  generateQuarkQRCode: bind<[], QuarkQRSession>("AppService.GenerateQuarkQRCode", () => []),
   /** GenerateXunleiQRCode 生成迅雷云盘官方 OAuth2 设备授权扫码二维码。 */
-  generateXunleiQRCode: bind<[], XunleiQRSession>("DesktopService.GenerateXunleiQRCode", () => []),
-  getAccounts: bind<[], SafeAccount[]>("DesktopService.GetAccounts", () => []),
+  generateXunleiQRCode: bind<[], XunleiQRSession>("AppService.GenerateXunleiQRCode", () => []),
+  getAccounts: bind<[], SafeAccount[]>("AppService.GetAccounts", () => []),
   /** GetClipboardSignalState 返回当前已观测到的剪贴板变化序号，绝不读取剪贴板正文。 */
-  getClipboardSignalState: bind<[], ClipboardSignalState>("DesktopService.GetClipboardSignalState", () => []),
-  getDefaultDownloadDirectory: bind<[], string>("DesktopService.GetDefaultDownloadDirectory", () => []),
-  getDownloadFileStates: bind<[string[]], DownloadFileState[]>("DesktopService.GetDownloadFileStates", (ids: string[]) => [ids]),
-  getDownloadSettings: bind<[], DownloadSettings>("DesktopService.GetDownloadSettings", () => []),
-  getDownloadTasks: bind<[], DownloadTask[]>("DesktopService.GetDownloadTasks", () => []),
+  getClipboardSignalState: bind<[], ClipboardSignalState>("AppService.GetClipboardSignalState", () => []),
+  getDefaultDownloadDirectory: bind<[], string>("AppService.GetDefaultDownloadDirectory", () => []),
+  getDownloadFileStates: bind<[string[]], DownloadFileState[]>("AppService.GetDownloadFileStates", (ids: string[]) => [ids]),
+  getDownloadSettings: bind<[], DownloadSettings>("AppService.GetDownloadSettings", () => []),
+  getDownloadTasks: bind<[], DownloadTask[]>("AppService.GetDownloadTasks", () => []),
   /** GetLifecycleState 返回当前托盘可用性、通知能力及生命周期设置，供设置页与关闭逻辑使用。 */
-  getLifecycleState: bind<[], LifecycleState>("DesktopService.GetLifecycleState", () => []),
+  getLifecycleState: bind<[], LifecycleState>("AppService.GetLifecycleState", () => []),
+  getPlatformCapabilities: bind<[], PlatformCapabilities>("AppService.GetPlatformCapabilities", () => []),
   /** GetRuntimeStatus 返回下载引擎（yt-dlp）、JS 运行时与媒体处理（FFmpeg / ffprobe）的可用状态与来源。 */
-  getRuntimeStatus: bind<[], RuntimeStatusResponse>("DesktopService.GetRuntimeStatus", () => []),
+  getRuntimeStatus: bind<[], RuntimeStatusResponse>("AppService.GetRuntimeStatus", () => []),
   /** HideToTray 将主窗口隐藏至系统托盘；若托盘不可用则拒绝隐藏并返回 false。 */
-  hideToTray: bind<[], boolean>("DesktopService.HideToTray", () => []),
+  hideToTray: bind<[], boolean>("AppService.HideToTray", () => []),
   /** ImportBookSource 通过系统文件选择框导入并校验单个本地书源 JSON。 */
-  importBookSource: bind<[], SourceInfo>("DesktopService.ImportBookSource", () => []),
+  importBookSource: bind<[], SourceInfo>("AppService.ImportBookSource", () => []),
   /** InitTray 在 mygo.App.WhenReady 内创建原生系统托盘；创建失败时优雅降级并禁止隐藏主窗口。 */
-  initTray: bind<[], void>("DesktopService.InitTray", () => []),
+  initTray: bind<[], void>("AppService.InitTray", () => []),
   /** InspectArchive 识别任意本地压缩包的格式、分卷完整性、加密状态与条目总数（无需提前解压）。 */
-  inspectArchive: bind<[string, string], ArchiveInfo>("DesktopService.InspectArchive", (archivePath: string, password: string) => [archivePath, password]),
+  inspectArchive: bind<[string, string], ArchiveInfo>("AppService.InspectArchive", (archivePath: string, password: string) => [archivePath, password]),
   /** InspectDownloadArchive 根据历史下载记录 ID 识别本地压缩包。 */
-  inspectDownloadArchive: bind<[string, string], ArchiveInfo>("DesktopService.InspectDownloadArchive", (recordID: string, password: string) => [recordID, password]),
+  inspectDownloadArchive: bind<[string, string], ArchiveInfo>("AppService.InspectDownloadArchive", (recordID: string, password: string) => [recordID, password]),
   /** ListArchiveDirectory 分页列出压缩包指定逻辑目录的直接子条目。 */
-  listArchiveDirectory: bind<[string, string, string, number, number], ListPage>("DesktopService.ListArchiveDirectory", (archivePath: string, password: string, dirPath: string, page: number, pageSize: number) => [archivePath, password, dirPath, page, pageSize]),
+  listArchiveDirectory: bind<[string, string, string, number, number], ListPage>("AppService.ListArchiveDirectory", (archivePath: string, password: string, dirPath: string, page: number, pageSize: number) => [archivePath, password, dirPath, page, pageSize]),
   /** ListBookSources 返回已配置的本地书源摘要列表（包含启用/停用状态与搜索能力）。 */
-  listBookSources: bind<[], SourceInfo[]>("DesktopService.ListBookSources", () => []),
+  listBookSources: bind<[], SourceInfo[]>("AppService.ListBookSources", () => []),
   /** ListShareDirectory 按目录 ID 与页码懒加载网盘分享子目录。 */
-  listShareDirectory: bind<[string, string, string, string, number], FileDirectoryPage>("DesktopService.ListShareDirectory", (urlStr: string, accountID: string, passcode: string, parentID: string, page: number) => [urlStr, accountID, passcode, parentID, page]),
+  listShareDirectory: bind<[string, string, string, string, number], FileDirectoryPage>("AppService.ListShareDirectory", (urlStr: string, accountID: string, passcode: string, parentID: string, page: number) => [urlStr, accountID, passcode, parentID, page]),
   /** LogoutAccount 仅清理 Media Fetcher 本地指定账号，不触发平台远程注销。 */
-  logoutAccount: bind<[string, string], void>("DesktopService.LogoutAccount", (siteID: string, accountID: string) => [siteID, accountID]),
+  logoutAccount: bind<[string, string], void>("AppService.LogoutAccount", (siteID: string, accountID: string) => [siteID, accountID]),
   /** MatchBookSource 只匹配本地配置，手动输入时不发出网络请求。 */
-  matchBookSource: bind<[string], boolean>("DesktopService.MatchBookSource", (raw: string) => [raw]),
+  matchBookSource: bind<[string], boolean>("AppService.MatchBookSource", (raw: string) => [raw]),
   /** OpenArchiveOutputDir 在系统文件管理器中打开解压后的目标目录。 */
-  openArchiveOutputDir: bind<[string], void>("DesktopService.OpenArchiveOutputDir", (dirPath: string) => [dirPath]),
+  openArchiveOutputDir: bind<[string], void>("AppService.OpenArchiveOutputDir", (dirPath: string) => [dirPath]),
   /** OpenBookSourceDirectory 在系统文件管理器中打开本地书源目录。 */
-  openBookSourceDirectory: bind<[], void>("DesktopService.OpenBookSourceDirectory", () => []),
-  openDownloadDirectory: bind<[string], void>("DesktopService.OpenDownloadDirectory", (path: string) => [path]),
-  openDownloadRecord: bind<[string, string], void>("DesktopService.OpenDownloadRecord", (id: string, action: string) => [id, action]),
-  openLocalBook: bind<[string], LocalBook>("DesktopService.OpenLocalBook", (token: string) => [token]),
-  openLocalDocumentLink: bind<[string], void>("DesktopService.OpenLocalDocumentLink", (raw: string) => [raw]),
-  openLocalImageFile: bind<[string, number], void>("DesktopService.OpenLocalImageFile", (token: string, index: number) => [token, index]),
-  openLocalView: bind<[string], LocalView>("DesktopService.OpenLocalView", (id: string) => [id]),
-  pauseDownload: bind<[string], void>("DesktopService.PauseDownload", (taskID: string) => [taskID]),
+  openBookSourceDirectory: bind<[], void>("AppService.OpenBookSourceDirectory", () => []),
+  openDownloadDirectory: bind<[string], void>("AppService.OpenDownloadDirectory", (path: string) => [path]),
+  openDownloadRecord: bind<[string, string], void>("AppService.OpenDownloadRecord", (id: string, action: string) => [id, action]),
+  openLocalBook: bind<[string], LocalBook>("AppService.OpenLocalBook", (token: string) => [token]),
+  openLocalDocumentLink: bind<[string], void>("AppService.OpenLocalDocumentLink", (raw: string) => [raw]),
+  openLocalImageFile: bind<[string, number], void>("AppService.OpenLocalImageFile", (token: string, index: number) => [token, index]),
+  openLocalView: bind<[string], LocalView>("AppService.OpenLocalView", (id: string) => [id]),
+  pauseDownload: bind<[string], void>("AppService.PauseDownload", (taskID: string) => [taskID]),
   /** PollBaiduQRCode 读取百度网盘扫码登录会话状态，确认后写入加密凭证库。 */
-  pollBaiduQRCode: bind<[string], PollResult>("DesktopService.PollBaiduQRCode", (qrcodeKey: string) => [qrcodeKey]),
-  pollBiliQRCode: bind<[string], PollResult>("DesktopService.PollBiliQRCode", (qrcodeKey: string) => [qrcodeKey]),
+  pollBaiduQRCode: bind<[string], PollResult>("AppService.PollBaiduQRCode", (qrcodeKey: string) => [qrcodeKey]),
+  pollBiliQRCode: bind<[string], PollResult>("AppService.PollBiliQRCode", (qrcodeKey: string) => [qrcodeKey]),
   /** PollQuarkQRCode 轮询夸克网盘扫码状态，确认后写入加密凭证库。 */
-  pollQuarkQRCode: bind<[string], PollResult>("DesktopService.PollQuarkQRCode", (qrcodeKey: string) => [qrcodeKey]),
+  pollQuarkQRCode: bind<[string], PollResult>("AppService.PollQuarkQRCode", (qrcodeKey: string) => [qrcodeKey]),
   /** PollXunleiQRCode 轮询迅雷云盘扫码授权状态，确认后加密写入凭证库。 */
-  pollXunleiQRCode: bind<[string], PollResult>("DesktopService.PollXunleiQRCode", (qrcodeKey: string) => [qrcodeKey]),
-  prepareDownloadDeletion: bind<[string[]], DeletePlan>("DesktopService.PrepareDownloadDeletion", (ids: string[]) => [ids]),
+  pollXunleiQRCode: bind<[string], PollResult>("AppService.PollXunleiQRCode", (qrcodeKey: string) => [qrcodeKey]),
+  prepareDownloadDeletion: bind<[string[]], DeletePlan>("AppService.PrepareDownloadDeletion", (ids: string[]) => [ids]),
   /**
    * ReadClipboardText 使用 MyGo 原生剪贴板能力读取纯文本内容。
    * 区分空剪贴板、非文本内容、暂时占用与读取失败，并对短暂占用做有界重试而不阻塞主线程。
    */
-  readClipboardText: bind<[], ClipboardReadResult>("DesktopService.ReadClipboardText", () => []),
-  readLocalBookChapter: bind<[string, number], LocalDocument>("DesktopService.ReadLocalBookChapter", (token: string, index: number) => [token, index]),
-  readLocalDocument: bind<[string], LocalDocument>("DesktopService.ReadLocalDocument", (token: string) => [token]),
+  readClipboardText: bind<[], ClipboardReadResult>("AppService.ReadClipboardText", () => []),
+  readLocalBookChapter: bind<[string, number], LocalDocument>("AppService.ReadLocalBookChapter", (token: string, index: number) => [token, index]),
+  readLocalDocument: bind<[string], LocalDocument>("AppService.ReadLocalDocument", (token: string) => [token]),
   /** RegisterAppLifecycleHooks 在 mygo.App.Run() 前注册应用级退出与通知点击钩子。 */
-  registerAppLifecycleHooks: bind<[], void>("DesktopService.RegisterAppLifecycleHooks", () => []),
-  removeDownloadRecord: bind<[string], void>("DesktopService.RemoveDownloadRecord", (id: string) => [id]),
+  registerAppLifecycleHooks: bind<[], void>("AppService.RegisterAppLifecycleHooks", () => []),
+  removeDownloadRecord: bind<[string], void>("AppService.RemoveDownloadRecord", (id: string) => [id]),
   /** RenewLocalView 维持已打开页面的查看权限，不恢复已过期或撤销的会话。 */
-  renewLocalView: bind<[string], boolean>("DesktopService.RenewLocalView", (token: string) => [token]),
+  renewLocalView: bind<[string], boolean>("AppService.RenewLocalView", (token: string) => [token]),
   /** RequestQuit 由托盘「退出」或前端「退出应用」触发；有活跃下载时先弹出确认，否则安全退出。 */
-  requestQuit: bind<[], void>("DesktopService.RequestQuit", () => []),
-  resumeDownload: bind<[string], void>("DesktopService.ResumeDownload", (taskID: string) => [taskID]),
+  requestQuit: bind<[], void>("AppService.RequestQuit", () => []),
+  resumeDownload: bind<[string], void>("AppService.ResumeDownload", (taskID: string) => [taskID]),
   /** ResumeDownloadWithPasscode 为重启后或提取码失效的网盘分享任务在内存中重新注入提取码并恢复/重试（绝不持久化明文提取码）。 */
-  resumeDownloadWithPasscode: bind<[string, string], void>("DesktopService.ResumeDownloadWithPasscode", (taskID: string, passcode: string) => [taskID, passcode]),
-  retryDownload: bind<[string], void>("DesktopService.RetryDownload", (taskID: string) => [taskID]),
+  resumeDownloadWithPasscode: bind<[string, string], void>("AppService.ResumeDownloadWithPasscode", (taskID: string, passcode: string) => [taskID, passcode]),
+  retryDownload: bind<[string], void>("AppService.RetryDownload", (taskID: string) => [taskID]),
   /** RetryTempTransferCleanup 针对网盘临时副本清理失败的记录发起定向重试清理（仅限该记录绑定的专属临时目录与原账号）。 */
-  retryTempTransferCleanup: bind<[string], void>("DesktopService.RetryTempTransferCleanup", (recordID: string) => [recordID]),
+  retryTempTransferCleanup: bind<[string], void>("AppService.RetryTempTransferCleanup", (recordID: string) => [recordID]),
   /** SelectArchiveExtractDir 打开系统文件夹选择框，供用户指定压缩包解压目标目录。 */
-  selectArchiveExtractDir: bind<[string], string>("DesktopService.SelectArchiveExtractDir", (current: string) => [current]),
-  selectDownloadDirectory: bind<[string], string>("DesktopService.SelectDownloadDirectory", (current: string) => [current]),
+  selectArchiveExtractDir: bind<[string], string>("AppService.SelectArchiveExtractDir", (current: string) => [current]),
+  selectDownloadDirectory: bind<[string], string>("AppService.SelectDownloadDirectory", (current: string) => [current]),
   /** SelectLocalArchive 打开系统文件选择框，让用户直接选择任意本地压缩包或分卷文件进行浏览与解压。 */
-  selectLocalArchive: bind<[], string>("DesktopService.SelectLocalArchive", () => []),
+  selectLocalArchive: bind<[], string>("AppService.SelectLocalArchive", () => []),
   /** SetBookSourceEnabled 启用或停用内置或自定义书源，停用后不参与链接匹配、搜索或下载。 */
-  setBookSourceEnabled: bind<[string, boolean], void>("DesktopService.SetBookSourceEnabled", (sourceID: string, enabled: boolean) => [sourceID, enabled]),
-  setDownloadSettings: bind<[DownloadSettings], void>("DesktopService.SetDownloadSettings", (v: DownloadSettings) => [v]),
+  setBookSourceEnabled: bind<[string, boolean], void>("AppService.SetBookSourceEnabled", (sourceID: string, enabled: boolean) => [sourceID, enabled]),
+  setDownloadSettings: bind<[DownloadSettings], void>("AppService.SetDownloadSettings", (v: DownloadSettings) => [v]),
   /** SetViewContext 同步前端当前所在视图与抽屉状态，用于判断用户是否正停留在下载页。 */
-  setViewContext: bind<[string, boolean], void>("DesktopService.SetViewContext", (view: string, drawerOpen: boolean) => [view, drawerOpen]),
-  setWindow: bind<[Window | null], void>("DesktopService.SetWindow", (w: Window | null) => [w]),
+  setViewContext: bind<[string, boolean], void>("AppService.SetViewContext", (view: string, drawerOpen: boolean) => [view, drawerOpen]),
+  setWindow: bind<[Window | null], void>("AppService.SetWindow", (w: Window | null) => [w]),
   /** ShowMainWindow 恢复隐藏或最小化的主窗口并置前聚焦，保持现有页面与任务状态不变。 */
-  showMainWindow: bind<[], void>("DesktopService.ShowMainWindow", () => []),
+  showMainWindow: bind<[], void>("AppService.ShowMainWindow", () => []),
   /** StartArchiveExtract 异步启动本地压缩包解压任务，受本地并发槽位限制，并通过 archive-progress 事件汇报真实进度与结果。 */
-  startArchiveExtract: bind<[ArchiveExtractParams], string>("DesktopService.StartArchiveExtract", (params: ArchiveExtractParams) => [params]),
-  startDownload: bind<[DownloadParams], void>("DesktopService.StartDownload", (params: DownloadParams) => [params]),
+  startArchiveExtract: bind<[ArchiveExtractParams], string>("AppService.StartArchiveExtract", (params: ArchiveExtractParams) => [params]),
+  startDownload: bind<[DownloadParams], void>("AppService.StartDownload", (params: DownloadParams) => [params]),
   /**
    * SwitchBookSource 在原始平台与已显式绑定或发现的备选书源之间互斥切换；
    * 优先复用后端已验证的原始作品元数据减少重复请求，且切源失败时不破坏此前已可用的快照。
    */
-  switchBookSource: bind<[string, string, string], MediaInfoResponse>("DesktopService.SwitchBookSource", (originURL: string, targetSourceID: string, targetURL: string) => [originURL, targetSourceID, targetURL]),
+  switchBookSource: bind<[string, string, string], MediaInfoResponse>("AppService.SwitchBookSource", (originURL: string, targetSourceID: string, targetURL: string) => [originURL, targetSourceID, targetURL]),
   /** SyncLifecyclePreferences 将前端持久化偏好同步到 Go 侧内存状态。 */
-  syncLifecyclePreferences: bind<[LifecyclePreferences], void>("DesktopService.SyncLifecyclePreferences", (prefs: LifecyclePreferences) => [prefs]),
+  syncLifecyclePreferences: bind<[LifecyclePreferences], void>("AppService.SyncLifecyclePreferences", (prefs: LifecyclePreferences) => [prefs]),
   /** ValidateDownloadDirectory 在目录解析之外检查实际写入能力。 */
-  validateDownloadDirectory: bind<[string], string>("DesktopService.ValidateDownloadDirectory", (path: string) => [path]),
-  verifyLofterCollectionImages: bind<[string, string, string], LofterCollectionItem[]>("DesktopService.VerifyLofterCollectionImages", (rawURL: string, accountID: string, requestID: string) => [rawURL, accountID, requestID]),
+  validateDownloadDirectory: bind<[string], string>("AppService.ValidateDownloadDirectory", (path: string) => [path]),
+  verifyLofterCollectionImages: bind<[string, string, string], LofterCollectionItem[]>("AppService.VerifyLofterCollectionImages", (rawURL: string, accountID: string, requestID: string) => [rawURL, accountID, requestID]),
 } as const;
 
 // ---- Events ----

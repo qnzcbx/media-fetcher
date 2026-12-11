@@ -1,5 +1,5 @@
 import { computed, ref, type Ref } from "vue";
-import { DesktopService, type ArticleArchiveOptions, type Episode, type BookArchiveOptions, type BookSourceWork, type BookTextSource, type FileDownloadOptions, type LofterArchiveOptions, type MediaInfoResponse, type MediaSelection } from "../mygo";
+import { AppService, type ArticleArchiveOptions, type Episode, type BookArchiveOptions, type BookSourceWork, type BookTextSource, type FileDownloadOptions, type LofterArchiveOptions, type MediaInfoResponse, type MediaSelection } from "../mygo";
 import { audioKey, getUniqueVideoStreams } from "../utils/media";
 import { extractCloudPasscode } from "../utils/url";
 import { closeActiveActionMenu } from "./useActionMenu";
@@ -141,7 +141,7 @@ export function useMediaWorkflow(options: WorkflowOptions) {
       isPreparing.value = true;
       let recognized = false;
       try {
-        if (/^https:\/\/\S+$/.test(raw)) recognized = await DesktopService.matchBookSource(raw);
+        if (/^https:\/\/\S+$/.test(raw)) recognized = await AppService.matchBookSource(raw);
       } catch {
         // 普通不支持链接沿用原有提示。
       } finally {
@@ -159,7 +159,7 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     discoveringSources.value = false;
     discoveryNotice.value = "";
     discoveredAlternatives.value = [];
-    void DesktopService.cancelBookSourceDiscovery?.();
+    void AppService.cancelBookSourceDiscovery?.();
     parsingSiteId.value = target.siteId;
     isPreparing.value = true;
     let captured: { cardId: string; preview?: string } | undefined;
@@ -207,8 +207,8 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     discoveryNotice.value = "";
     discoveredAlternatives.value = [];
     clearMediaInfo();
-    void DesktopService.cancelBookSourceDiscovery?.();
-    void DesktopService.clearExtractSnapshot?.();
+    void AppService.cancelBookSourceDiscovery?.();
+    void AppService.clearExtractSnapshot?.();
   };
 
   const handleDiscoverBookSources = async () => {
@@ -220,7 +220,7 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     sourceSwitchError.value = "";
     discoveryNotice.value = "";
     try {
-      const res = await DesktopService.discoverBookSources(originURL);
+      const res = await AppService.discoverBookSources(originURL);
       if (snapshot !== original || !snapshot.media.bookSource) return;
       const alts = (res.sources ?? []).filter((item) => item.kind === "alternative");
       if (alts.length > 0) {
@@ -252,7 +252,7 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     if (!discoveringSources.value) return;
     discoveringSources.value = false;
     discoveryNotice.value = "已取消查找备选来源";
-    void DesktopService.cancelBookSourceDiscovery?.();
+    void AppService.cancelBookSourceDiscovery?.();
   };
 
   const handleSwitchBookSource = async (targetSourceID: string, targetURL: string) => {
@@ -261,12 +261,12 @@ export function useMediaWorkflow(options: WorkflowOptions) {
     const originURL = original.media.bookSource.origin?.sourceUrl || original.url;
     if (discoveringSources.value) {
       discoveringSources.value = false;
-      void DesktopService.cancelBookSourceDiscovery?.();
+      void AppService.cancelBookSourceDiscovery?.();
     }
     switchingSource.value = true;
     sourceSwitchError.value = "";
     try {
-      const switched = await DesktopService.switchBookSource(originURL, targetSourceID, targetURL);
+      const switched = await AppService.switchBookSource(originURL, targetSourceID, targetURL);
       if (snapshot !== original) return;
       if (switched.bookSource) {
         const refreshed = (switched.bookSource.sources ?? []).filter((item) => item.kind === "alternative");

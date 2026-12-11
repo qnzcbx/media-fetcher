@@ -8,7 +8,7 @@ MOCK = r"""
 let loggedIn = true;
 const episodes = [1,2,3].map(id=>({id:String(id),title:id+' 测试剧集',url:'https://www.bilibili.com/bangumi/play/ep'+id+'/'}));
 const base = {siteId:'bilibili',id:'ss1',title:'测试番剧',seasonTitle:'测试番剧',episodeTitle:'',coverUrl:'',isAnonymous:false,usedAccountId:'selected',episodes,videoStreams:[],audioStreams:[],images:[],sourceUrl:'https://www.bilibili.com/bangumi/play/ss1/'};
-export const DesktopService = new Proxy({}, {get(_,key) {
+export const AppService = new Proxy({}, {get(_,key) {
  if(key==='extract') return async(url,account)=>{
    if(account!=='selected') throw new Error('account snapshot lost');
    if(url.includes('/ep2/')) { await new Promise(r=>setTimeout(r,100)); throw new Error('解析失败: extractor: 接口拒绝: 当前仅能试看'); }

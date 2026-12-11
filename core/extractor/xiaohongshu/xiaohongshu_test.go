@@ -286,14 +286,14 @@ func TestExtractMixedImagesLivePhotoHEICAndArticle(t *testing.T) {
 		}
 	}
 
-	info, err := ext.Extract(context.Background(), "https://xhslink.cn/o/5c1xBSkztO5", extractor.ExtractOptions{})
+	info, err := ext.Extract(context.Background(), "小红书分享\nhttp://xhslink.com/a/5c1xBSkztO5、复制打开", extractor.ExtractOptions{})
 	if err != nil {
 		t.Fatalf("Extract failed: %v", err)
 	}
 	if info.SiteID != SiteID || info.ID != "6b03ef05000000002303e39a" {
 		t.Fatalf("unexpected info identity: %+v", info)
 	}
-	if info.SourceURL != "https://xhslink.cn/o/5c1xBSkztO5" {
+	if info.SourceURL != "https://xhslink.com/a/5c1xBSkztO5" {
 		t.Fatalf("expected short link preserved as runtime SourceURL, got %q", info.SourceURL)
 	}
 	// 4 张图中有 2 张实况 => 共 6 项有序 MediaItems

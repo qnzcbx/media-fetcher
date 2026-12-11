@@ -1,6 +1,6 @@
 import { onMounted, onUnmounted, ref, watch, type Ref } from "vue";
 import { isMyGo } from "mygo-runtime";
-import { DesktopService, events, type LifecycleEvent, type LifecyclePreferences } from "../mygo";
+import { AppService, events, type LifecycleEvent, type LifecyclePreferences } from "../mygo";
 import type { LifecycleModalMode } from "../components/common/LifecycleModal.vue";
 
 interface AppLifecycleOptions {
@@ -25,13 +25,13 @@ export function useAppLifecycle(options: AppLifecycleOptions) {
   const lifecycleModalBusy = ref(false);
 
   const syncLifecyclePrefs = async () => {
-    if (isMyGo()) await DesktopService.syncLifecyclePreferences(options.preferences.value).catch(() => {});
+    if (isMyGo()) await AppService.syncLifecyclePreferences(options.preferences.value).catch(() => {});
   };
 
   const syncViewContext = () => {
     if (!isMyGo()) return;
     const { view, drawerOpen } = options.viewContext.value;
-    void DesktopService.setViewContext(view, drawerOpen).catch(() => {});
+    void AppService.setViewContext(view, drawerOpen).catch(() => {});
   };
 
   const handleLifecycleEvent = (ev: LifecycleEvent) => {
@@ -83,7 +83,7 @@ export function useAppLifecycle(options: AppLifecycleOptions) {
     if (remember) {
       await syncLifecyclePrefs();
     }
-    await DesktopService.hideToTray().catch(() => {});
+    await AppService.hideToTray().catch(() => {});
   };
 
   const handleCloseModalQuit = async (remember: boolean) => {
@@ -95,7 +95,7 @@ export function useAppLifecycle(options: AppLifecycleOptions) {
     if (remember) {
       await syncLifecyclePrefs();
     }
-    await DesktopService.requestQuit().catch(() => {});
+    await AppService.requestQuit().catch(() => {});
   };
 
   const handleForceQuit = async () => {
@@ -105,7 +105,7 @@ export function useAppLifecycle(options: AppLifecycleOptions) {
     }
     lifecycleModalBusy.value = true;
     try {
-      await DesktopService.confirmForceQuit();
+      await AppService.confirmForceQuit();
     } catch {
       lifecycleModalBusy.value = false;
     }
@@ -121,7 +121,7 @@ export function useAppLifecycle(options: AppLifecycleOptions) {
     offLifecycle = events.lifecycle.on(handleLifecycleEvent);
     void syncLifecyclePrefs();
     syncViewContext();
-    void DesktopService.getLifecycleState()
+    void AppService.getLifecycleState()
       .then((state) => {
         trayAvailable.value = state.trayAvailable;
         notificationsSupported.value = state.notificationsSupported;

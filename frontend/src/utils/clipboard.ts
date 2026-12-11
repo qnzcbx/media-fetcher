@@ -1,6 +1,6 @@
 import { isMyGo } from "mygo-runtime";
 import {
-  DesktopService,
+  AppService,
   type ClipboardReadResult,
   type ClipboardSignalState,
 } from "../mygo";
@@ -43,7 +43,7 @@ export const readClipboardText = async (
   const desktop = (deps.isDesktop ?? isMyGo)();
   if (desktop) {
     try {
-      const res = await (deps.readNative ?? DesktopService.readClipboardText)();
+      const res = await (deps.readNative ?? AppService.readClipboardText)();
       const status = normalizeStatus(res?.status ?? "error");
       if (status === "ok" && res.text && res.text.trim()) {
         return { status: "ok", text: res.text, message: "" };

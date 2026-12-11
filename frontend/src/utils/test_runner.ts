@@ -18,8 +18,8 @@ const testCases = [
   },
   {
     input: "短链测试 https://b23.tv/abcd123",
-    expectedUrl: "",
-    expectedSite: ""
+    expectedUrl: "https://b23.tv/abcd123",
+    expectedSite: "bilibili"
   },
   {
     input: "无效链接 https://example.com",

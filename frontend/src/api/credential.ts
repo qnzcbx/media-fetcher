@@ -1,39 +1,39 @@
-import { DesktopService } from "../mygo";
+import { AppService } from "../mygo";
 
 export const getAccounts = async () => {
-  return await DesktopService.getAccounts();
+  return await AppService.getAccounts();
 };
 
 export const generateBiliQRCode = async () => {
-  return await DesktopService.generateBiliQRCode();
+  return await AppService.generateBiliQRCode();
 };
 
 export const pollBiliQRCode = async (key: string) => {
-  return await DesktopService.pollBiliQRCode(key);
+  return await AppService.pollBiliQRCode(key);
 };
 
 export const generateQuarkQRCode = async () => {
-  return await DesktopService.generateQuarkQRCode();
+  return await AppService.generateQuarkQRCode();
 };
 
 export const pollQuarkQRCode = async (key: string) => {
-  return await DesktopService.pollQuarkQRCode(key);
+  return await AppService.pollQuarkQRCode(key);
 };
 
 export const generateBaiduQRCode = async () => {
-  return await DesktopService.generateBaiduQRCode();
+  return await AppService.generateBaiduQRCode();
 };
 
 export const pollBaiduQRCode = async (key: string) => {
-  return await DesktopService.pollBaiduQRCode(key);
+  return await AppService.pollBaiduQRCode(key);
 };
 
 export const generateXunleiQRCode = async () => {
-  return await DesktopService.generateXunleiQRCode();
+  return await AppService.generateXunleiQRCode();
 };
 
 export const pollXunleiQRCode = async (key: string) => {
-  return await DesktopService.pollXunleiQRCode(key);
+  return await AppService.pollXunleiQRCode(key);
 };
 
-export const logoutAccount = (siteId: string, accountId: string) => DesktopService.logoutAccount(siteId, accountId);
+export const logoutAccount = (siteId: string, accountId: string) => AppService.logoutAccount(siteId, accountId);

@@ -59,7 +59,10 @@ try {
   assert.deepEqual(target, { url: link, siteId: "bilibili", accountId: "test-account" });
   assert.deepEqual(resolveParseTarget(`【分享】 ${link}。打开查看`, state.getActiveAccountId), target);
   assert.equal(resolveParseTarget("https://a.lofter.com/post/abc_def", state.getActiveAccountId).accountId, "");
-  for (const unsupported of ["https://b23.tv/example", "https://bilibili.com.example.org/video/BV1xx411c7mD"]) {
+  const short = "https://b23.tv/1hlGyY3?p=2";
+  assert.deepEqual(resolveParseTarget(`【分享】\n${short}、打开查看`, state.getActiveAccountId),
+    { url: short, siteId: "bilibili", accountId: "test-account" });
+  for (const unsupported of ["https://b23.tv/example/extra", "https://bilibili.com.example.org/video/BV1xx411c7mD"]) {
     assert.equal(resolveParseTarget(unsupported, state.getActiveAccountId).url, "");
   }
 
@@ -75,26 +78,26 @@ try {
   assert.equal(canUnlock(anonymous, true, "test-account"), false);
   assert.equal(canUnlock({ ...anonymous, isAnonymous: false, usedAccountId: "test-account" }, true, ""), false);
   assert.equal(canUnlock({ ...anonymous, siteId: "lofter" }, true, ""), false);
-  const { DesktopService } = await vite.ssrLoadModule("/src/mygo.ts");
+  const { AppService } = await vite.ssrLoadModule("/src/mygo.ts");
   const { useMediaParser } = await vite.ssrLoadModule("/src/composables/useMediaParser.ts");
   const parser = useMediaParser();
-  DesktopService.extract = async () => anonymous;
+  AppService.extract = async () => anonymous;
   assert.equal(await parser.parse(link, ""), anonymous);
-  DesktopService.extract = async () => { throw new Error("授权解析失败"); };
+  AppService.extract = async () => { throw new Error("授权解析失败"); };
   assert.equal(await parser.parse(link, "test-account"), null);
   assert.equal(parser.mediaInfo.value, anonymous);
   assert.equal(parser.parseError.value, "解析失败，请重试。");
-  DesktopService.extract = async () => ({ ...anonymous, isAnonymous: false });
+  AppService.extract = async () => ({ ...anonymous, isAnonymous: false });
   assert.equal(await parser.parse(link, "test-account", () => false), null);
   assert.equal(parser.mediaInfo.value, anonymous);
 
   const episodes = [{ id: "1", url: "https://www.bilibili.com/bangumi/play/ep1/", title: "1" },
     { id: "2", url: "https://www.bilibili.com/bangumi/play/ep2/", title: "2" }];
   const firstEpisode = { ...anonymous, episodes, sourceUrl: episodes[0].url, videoStreams: [{id: 80}], audioStreams: [{id: 30280}], images: [] };
-  DesktopService.extract = async () => firstEpisode;
+  AppService.extract = async () => firstEpisode;
   await parser.parse(episodes[0].url, "");
   let rejectEpisode;
-  DesktopService.extract = () => new Promise((_, reject) => { rejectEpisode = reject; });
+  AppService.extract = () => new Promise((_, reject) => { rejectEpisode = reject; });
   const failed = parser.parseEpisode(episodes[1].url);
   assert.equal(parser.mediaInfo.value.videoStreams.length, 0);
   assert.equal(parser.selectedEpisodeURL.value, episodes[1].url);
@@ -105,14 +108,14 @@ try {
   assert.equal(parser.episodeError.value, "当前剧集仅提供试看资源。");
   assert.equal(parser.mediaInfo.value.audioStreams.length, 0);
   assert.equal(parser.selectedEpisodeURL.value, episodes[1].url);
-  DesktopService.extract = async () => firstEpisode;
+  AppService.extract = async () => firstEpisode;
   assert.equal(await parser.parseEpisode(episodes[0].url), firstEpisode);
   let resolveLate;
-  DesktopService.extract = () => new Promise((resolve) => { resolveLate = resolve; });
+  AppService.extract = () => new Promise((resolve) => { resolveLate = resolve; });
   const late = parser.parseEpisode(episodes[1].url);
   parser.clearMediaInfo();
   assert.equal(parser.episodeError.value, "");
-  DesktopService.extract = async () => anonymous;
+  AppService.extract = async () => anonymous;
   await parser.parse(link, "");
   resolveLate(firstEpisode);
   assert.equal(await late, null);

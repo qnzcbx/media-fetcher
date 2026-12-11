@@ -12,7 +12,7 @@ const book = {
   chapters: Array.from({length: 280}, (_, i) => ({id: "c" + (i + 1), title: "章节 " + (i + 1),
     locked: i === 2, volume: i < 100 ? "上卷" : "下卷"})),
 };
-export const DesktopService = {
+export const AppService = {
   getAccounts: async () => [], downloadHistory: async () => [], getDownloadFileStates: async () => [],
   matchBookSource: async raw => raw === book.sourceUrl,
   extract: async () => ({id: book.id, title: book.title, author: book.author, type: "document",

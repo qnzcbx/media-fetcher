@@ -38,7 +38,7 @@ const ytMedia = {
 };
 
 let historyRecords = [];
-export const DesktopService = new Proxy({}, {
+export const AppService = new Proxy({}, {
   get(_, key) {
     if (key === "getAccounts") return async () => [];
     if (key === "downloadHistory") return async () => historyRecords;

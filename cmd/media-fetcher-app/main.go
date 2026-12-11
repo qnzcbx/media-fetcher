@@ -5,7 +5,7 @@ import (
 	"os"
 
 	"github.com/egoist/mygo"
-	"media-fetcher/internal/desktop"
+	"media-fetcher/internal/app"
 )
 
 func main() {
@@ -13,13 +13,13 @@ func main() {
 		return
 	}
 
-	svc, err := desktop.NewDesktopService()
+	svc, err := app.NewAppService()
 	if err != nil {
-		log.Fatalf("Failed to start desktop service: %v", err)
+		log.Fatalf("Failed to start app service: %v", err)
 	}
 
 	mygo.Bind(svc)
-	if err := desktop.RegisterLocalViewerProtocol(svc); err != nil {
+	if err := app.RegisterLocalViewerProtocol(svc); err != nil {
 		log.Fatalf("Failed to register local viewer: %v", err)
 	}
 	svc.RegisterAppLifecycleHooks()
@@ -29,7 +29,7 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           desktop.AppDisplayName,
+			Title:           app.AppDisplayName,
 			Width:           960,
 			Height:          680,
 			MinWidth:        800,
@@ -39,8 +39,10 @@ func main() {
 			URL:             "/",
 		})
 		svc.SetWindow(win)
-		if err := svc.InitTray(); err != nil {
-			log.Printf("System tray unavailable: %v", err)
+		if svc.GetPlatformCapabilities().DesktopWindow {
+			if err := svc.InitTray(); err != nil {
+				log.Printf("System tray unavailable: %v", err)
+			}
 		}
 	})
 

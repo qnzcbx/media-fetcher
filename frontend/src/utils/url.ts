@@ -1,8 +1,9 @@
 const X_STATUS_RE = /^\/(?:i\/web|i|[a-zA-Z0-9_]{1,15})\/status\/[1-9][0-9]{0,19}(?:\/(?:video|photo)\/[1-9][0-9]{0,2})?\/?$/;
 const X_ARTICLE_RE = /^\/i\/article\/[1-9][0-9]{0,19}\/?$/;
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
-const BILIBILI_VIDEO_RE = /^\/video\/BV[0-9A-Za-z]+(?:\/)?$/i;
-const BILIBILI_BANGUMI_RE = /^\/bangumi\/play\/(?:ep|ss)\d+(?:\/)?$/i;
+const BILIBILI_VIDEO_RE = /^\/video\/BV[0-9A-Za-z]{10}\/?$/;
+const BILIBILI_BANGUMI_RE = /^\/bangumi\/play\/(?:ep|ss)[1-9]\d*\/?$/;
+const BILIBILI_SHORT_RE = /^\/[A-Za-z0-9]{1,32}\/?$/;
 const LOFTER_POST_RE = /^\/post\/[0-9a-f]+_[0-9a-f]+\/?$/i;
 const LOFTER_COLLECTION = "/front/blog/collection/share";
 const FANQIE_BOOK_RE = /^\/page\/([1-9][0-9]{0,23})\/?$/;
@@ -19,10 +20,12 @@ const QUARK_SHARE_RE = /^\/s\/([A-Za-z0-9]{6,32})\/?$/;
 const BAIDU_SHARE_RE = /^\/s\/1([A-Za-z0-9_-]{6,64})(?:\/.*)?$/;
 const BAIDU_SHORT_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const XUNLEI_SHARE_RE = /^\/s\/([A-Za-z0-9_-]{6,64})(?:\/.*)?$/;
-const CLOUD_EXPLICIT_PWD_RE = /(?:提取码|访问码|密码|pwd)\s*(?:[:：=]\s*|\s+)([A-Za-z0-9]{4,8})(?![A-Za-z0-9])/i;
-const URL_TOKEN_RE = /(?:https?|at):\/\/[^\s<>"'，。！？；【】（）]+/g;
+const CLOUD_EXPLICIT_PWD_RE = /(?:(?:提取码|访问码|密码)\s*[:：=]?\s*|\bpwd\s*[:：=]\s*)([A-Za-z0-9]{4,8})(?![A-Za-z0-9])/i;
+const URL_TOKEN_RE = /(?:https?|at):\/\/[^\s<>"'，。！？；：、【】（）《》〈〉「」『』〖〗“”‘’]+/g;
+export const normalizeShareText = (text: string): string => text.replace(/[\r\n\u2028\u2029]+/g, " ");
 const BLUESKY_POST_RE = /^\/profile\/([^/]+)\/post\/([A-Za-z0-9._~:-]{1,512})\/?$/;
 const INSTAGRAM_POST_RE = /^\/(p|reel|tv)\/([A-Za-z0-9_-]{1,32})\/?$/;
+const INSTAGRAM_SHARE_RE = /^\/share\/(?:p\/|reel\/)?[A-Za-z0-9_-]{1,32}\/?$/;
 const THREADS_POST_RE = /^\/@([A-Za-z0-9._]{1,64})\/post\/([A-Za-z0-9_-]{4,32})\/?$/;
 const THREADS_SHORT_RE = /^\/t\/([A-Za-z0-9_-]{4,32})\/?$/;
 const THREADS_SHARE_RE = /^\/share\/([A-Za-z0-9_-]{4,32})\/?$/;
@@ -31,7 +34,7 @@ const TIKTOK_SHARE_RE = /^\/t\/[A-Za-z0-9]{4,24}\/?$/;
 const TIKTOK_SHORT_RE = /^\/[A-Za-z0-9]{4,24}\/?$/;
 const PINTEREST_PIN_RE = /^\/pin\/(?:[^/]+--)?([1-9][0-9]{0,23})(?:\/sent)?\/?$/;
 const PINTEREST_SHORT_RE = /^\/([A-Za-z0-9_-]{3,32})\/?$/;
-const XHS_SHORT_RE = /^\/o\/([A-Za-z0-9_-]{4,32})\/?$/;
+const XHS_SHORT_RE = /^\/(?:o|a)\/[A-Za-z0-9_-]{4,32}\/?$/;
 const XHS_NOTE_RE = /^\/(explore|discovery\/item)\/([0-9a-fA-F]{24})\/?$/;
 const PINTEREST_TLDS = new Set([
   "com", "fr", "de", "ch", "jp", "cl", "ca", "it", "co.uk", "nz", "ru", "com.au",
@@ -82,6 +85,7 @@ export const extractSupportedURL = (text: string): string => {
     const candidate = link.replace(/[\]）)]+$/, "");
     const siteId = getSiteIdFromURL(candidate);
     if (siteId === "bluesky") return blueskyPostURL(candidate);
+    if (siteId === "bilibili" && new URL(candidate).hostname === "b23.tv") return cleanSupportedURL(candidate);
     if (siteId === "instagram" || siteId === "threads" || siteId === "tiktok" || siteId === "pinterest" || siteId === "xiaohongshu" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "quark" || siteId === "baidu" || siteId === "xunlei") return cleanSupportedURL(candidate);
     if (siteId) return new URL(candidate).href;
   }
@@ -108,6 +112,9 @@ export const cleanSupportedURL = (rawUrl: string): string => {
     const parsed = new URL(rawUrl);
     const host = parsed.hostname.toLowerCase();
     if (siteId === "instagram") {
+      if (INSTAGRAM_SHARE_RE.test(parsed.pathname)) {
+        return `https://www.instagram.com${parsed.pathname.replace(/\/$/, "")}`;
+      }
       const post = INSTAGRAM_POST_RE.exec(parsed.pathname);
       return post ? `https://www.instagram.com/${post[1]}/${post[2]}/` : "";
     }
@@ -135,8 +142,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
     }
     if (siteId === "xiaohongshu") {
       if (host === "xhslink.com" || host === "xhslink.cn") {
-        const short = XHS_SHORT_RE.exec(parsed.pathname);
-        return short ? `https://${host}/o/${short[1]}` : "";
+        return `https://${host}${parsed.pathname.replace(/\/$/, "")}`;
       }
       const note = XHS_NOTE_RE.exec(parsed.pathname);
       if (!note) return "";
@@ -152,6 +158,10 @@ export const cleanSupportedURL = (rawUrl: string): string => {
     if (siteId === "bilibili") {
       const p = parsed.searchParams.get("p");
       if (p && /^[1-9]\d*$/.test(p)) kept.set("p", p);
+      if (host === "b23.tv") {
+        const query = kept.toString();
+        return `https://b23.tv${parsed.pathname.replace(/\/$/, "")}${query ? `?${query}` : ""}`;
+      }
     } else if (siteId === "youtube") {
       const cleanPath = parsed.pathname.replace(/^\/+|\/+$/g, "");
       if (host !== "youtu.be" && cleanPath === "watch") {
@@ -231,24 +241,7 @@ export const cleanSupportedURL = (rawUrl: string): string => {
 };
 
 // 自动识别仅接受具体媒体资源链接，避免用户复制站点首页时误填入。
-export const isAutoDetectableMediaURL = (rawUrl: string): boolean => {
-  const siteId = getSiteIdFromURL(rawUrl);
-  if (!siteId) return false;
-  if (siteId === "bluesky" || siteId === "instagram" || siteId === "threads" || siteId === "tiktok" || siteId === "pinterest" || siteId === "xiaohongshu" || siteId === "fanqie" || siteId === "jjwxc" || siteId === "qidian" || siteId === "qqreader" || siteId === "quark" || siteId === "baidu" || siteId === "xunlei") return true;
-  try {
-    const parsed = new URL(rawUrl);
-    if (siteId === "youtube" || siteId === "twitter") return true;
-    if (siteId === "bilibili") {
-      return BILIBILI_VIDEO_RE.test(parsed.pathname) || BILIBILI_BANGUMI_RE.test(parsed.pathname);
-    }
-    if (siteId === "lofter") {
-      return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-};
+export const isAutoDetectableMediaURL = (rawUrl: string): boolean => getSiteIdFromURL(rawUrl) !== "";
 
 // 从剪贴板文本或分享文案中提取唯一受支持媒体链接；包含多个不同有效链接时返回空字符串，不擅自选择。
 export const extractSingleSupportedURL = (text: string): string => {
@@ -283,8 +276,9 @@ export const extractCloudPasscode = (text: string, targetSite?: "quark" | "baidu
     } catch {
       // ignore
     }
+    break;
   }
-  if (!hasCloudLink) return "";
+  if (!hasCloudLink || links.length !== 1) return "";
   const match = CLOUD_EXPLICIT_PWD_RE.exec(text);
   return match?.[1]?.trim() ?? "";
 };
@@ -299,7 +293,7 @@ export const getSiteIdFromURL = (url: string): string => {
     if ((protocol !== "https:" && protocol !== "http:") || username || password) return "";
     const host = hostname.toLowerCase();
     if (host === "instagram.com" || host === "www.instagram.com") {
-      return protocol === "https:" && !parsed.port && INSTAGRAM_POST_RE.test(pathname) ? "instagram" : "";
+      return protocol === "https:" && !parsed.port && (INSTAGRAM_POST_RE.test(pathname) || INSTAGRAM_SHARE_RE.test(pathname)) ? "instagram" : "";
     }
     if (host === "threads.com" || host === "www.threads.com" || host === "threads.net" || host === "www.threads.net") {
       return !parsed.port && (THREADS_POST_RE.test(pathname) || THREADS_SHORT_RE.test(pathname) || THREADS_SHARE_RE.test(pathname)) ? "threads" : "";
@@ -323,7 +317,10 @@ export const getSiteIdFromURL = (url: string): string => {
       return !parsed.port && XHS_NOTE_RE.test(pathname) ? "xiaohongshu" : "";
     }
     if (["x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.x.com", "mobile.twitter.com"].includes(host)) return !parsed.port && (X_STATUS_RE.test(pathname) || X_ARTICLE_RE.test(pathname)) ? "twitter" : "";
-    if (host === "www.bilibili.com" || host === "bilibili.com" || host === "m.bilibili.com") return "bilibili";
+    if (host === "b23.tv") return !parsed.port && BILIBILI_SHORT_RE.test(pathname) ? "bilibili" : "";
+    if (host === "www.bilibili.com" || host === "bilibili.com" || host === "m.bilibili.com") {
+      return !parsed.port && (BILIBILI_VIDEO_RE.test(pathname) || BILIBILI_BANGUMI_RE.test(pathname)) ? "bilibili" : "";
+    }
     if (host === "fanqienovel.com" || host === "www.fanqienovel.com") {
       return !parsed.port && (FANQIE_BOOK_RE.test(pathname) || FANQIE_CHAPTER_RE.test(pathname)) ? "fanqie" : "";
     }

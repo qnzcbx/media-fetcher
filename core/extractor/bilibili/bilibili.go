@@ -17,8 +17,7 @@ import (
 )
 
 var (
-	bvRE             = regexp.MustCompile(`^BV[0-9A-Za-z]{10}$`)
-	linkRE           = regexp.MustCompile(`https?://[^\s<>"']+`)
+	videoPathRE      = regexp.MustCompile(`^/video/(BV[0-9A-Za-z]{10})/?$`)
 	playinfoPatterns = []*regexp.Regexp{
 		regexp.MustCompile(`(?:window\s*\.\s*)?__playinfo__\s*=\s*`),
 		regexp.MustCompile(`window\s*\[\s*["']__playinfo__["']\s*\]\s*=\s*`),
@@ -86,6 +85,7 @@ type BilibiliExtractor struct {
 	credService *auth.CredentialService
 	apiBase     string
 	webBase     string
+	shortClient *http.Client
 }
 
 // New 创建新的 BilibiliExtractor 实例。
@@ -110,20 +110,12 @@ func (e *BilibiliExtractor) SiteID() string {
 
 // Match 检查传入 URL 是否指向哔哩哔哩视频。
 func (e *BilibiliExtractor) Match(rawURL string) bool {
-	raw := strings.TrimSpace(rawURL)
-	if m := linkRE.FindString(raw); m != "" {
-		raw = strings.TrimRight(m, `，。),。）》】`)
+	for _, candidate := range extractor.ShareURLs(rawURL) {
+		if isBilibiliTarget(parseShareURL(candidate)) {
+			return true
+		}
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	if host != "bilibili.com" && host != "www.bilibili.com" && host != "m.bilibili.com" {
-		return false
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	return (len(parts) >= 2 && parts[0] == "video" && bvRE.MatchString(parts[1])) || pgcRE.MatchString(u.Path)
+	return false
 }
 
 // VideoTarget 保存解析得到的 BVID 和分 P 序号。
@@ -134,16 +126,12 @@ type VideoTarget struct {
 }
 
 func parseVideoTarget(raw string) (VideoTarget, error) {
-	raw = strings.TrimSpace(raw)
-	if m := linkRE.FindString(raw); m != "" {
-		raw = strings.TrimRight(m, `，。),。）》】`)
+	u := parseShareURL(raw)
+	if !isBilibiliPage(u) {
+		return VideoTarget{}, extractor.ErrInvalidURL
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return VideoTarget{}, fmt.Errorf("%w: %v", extractor.ErrInvalidURL, err)
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 2 || parts[0] != "video" || !bvRE.MatchString(parts[1]) {
+	parts := videoPathRE.FindStringSubmatch(u.EscapedPath())
+	if parts == nil {
 		return VideoTarget{}, fmt.Errorf("%w: missing or invalid BV id", extractor.ErrInvalidURL)
 	}
 	page := 1
@@ -190,6 +178,11 @@ func (e *BilibiliExtractor) Extract(ctx context.Context, rawURL string, opt extr
 		}
 	}
 
+	u, err := e.resolveShareURL(ctx, rawURL)
+	if err != nil {
+		return nil, err
+	}
+	rawURL = u.String()
 	if kind, id := parsePGCTarget(rawURL); kind != "" {
 		return e.extractPGC(ctx, client, kind, id, opt.AccountID, isAnon)
 	}

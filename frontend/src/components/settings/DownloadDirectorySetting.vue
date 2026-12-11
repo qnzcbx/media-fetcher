@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { FolderOpen } from "@lucide/vue";
-import { DesktopService } from "../../mygo";
+import { AppService } from "../../mygo";
+import { usePlatformCapabilities } from "../../composables/usePlatformCapabilities";
 
 const props = defineProps<{ modelValue: string }>();
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 const path = ref("");
 const error = ref("");
 const busy = ref(false);
+const capabilities = usePlatformCapabilities();
 let generation = 0;
 
 watch(
@@ -17,10 +19,10 @@ watch(
     error.value = "";
     path.value = value;
     try {
-      const resolved = value || (await DesktopService.getDefaultDownloadDirectory());
+      const resolved = value || (await AppService.getDefaultDownloadDirectory());
       if (current !== generation) return;
       path.value = resolved;
-      await DesktopService.validateDownloadDirectory(resolved);
+      await AppService.validateDownloadDirectory(resolved);
     } catch (cause) {
       if (current === generation)
         error.value = cause instanceof Error ? cause.message : "下载目录不可用，请重新选择";
@@ -34,7 +36,7 @@ const change = async () => {
   busy.value = true;
   error.value = "";
   try {
-    const selected = await DesktopService.selectDownloadDirectory(path.value);
+    const selected = await AppService.selectDownloadDirectory(path.value);
     if (selected) emit("update:modelValue", selected);
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "无法选择下载目录";
@@ -46,7 +48,7 @@ const change = async () => {
 const open = async () => {
   error.value = "";
   try {
-    await DesktopService.openDownloadDirectory(props.modelValue);
+    await AppService.openDownloadDirectory(props.modelValue);
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "无法打开下载目录";
   }
@@ -57,13 +59,13 @@ const open = async () => {
   <div class="directory-setting">
     <div class="flex-between">
       <span>下载位置</span>
-      <button class="directory-icon" aria-label="打开下载目录" @click="open">
+      <button v-if="capabilities.externalFiles" class="directory-icon" aria-label="打开下载目录" @click="open">
         <FolderOpen :size="18" />
       </button>
     </div>
-    <span class="directory-mode">{{ modelValue ? "自定义目录" : "系统下载目录" }}</span>
+    <span class="directory-mode">{{ capabilities.externalFiles ? (modelValue ? "自定义目录" : "系统下载目录") : "应用私有目录" }}</span>
     <p class="directory-path" :title="path">{{ path || "正在读取目录…" }}</p>
-    <div class="directory-actions">
+    <div v-if="capabilities.externalFiles" class="directory-actions">
       <button class="btn-cancel" :disabled="busy" @click="change">更改</button>
       <button
         class="btn-cancel"

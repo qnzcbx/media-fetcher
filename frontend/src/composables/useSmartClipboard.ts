@@ -1,6 +1,6 @@
 import { onMounted, onUnmounted, ref, watch, type Ref } from "vue";
 import { isMyGo, onWindowActive, windowActive } from "mygo-runtime";
-import { DesktopService, events } from "../mygo";
+import { AppService, events } from "../mygo";
 import {
   createSmartClipboardController,
   readClipboardText,
@@ -76,7 +76,7 @@ export const useSmartClipboard = (params: UseSmartClipboardParams) => {
       params.inputUrl.value = value;
     },
     readClipboard: () => readClipboardText(),
-    getSignalState: isMyGo() ? () => DesktopService.getClipboardSignalState() : undefined,
+    getSignalState: isMyGo() ? () => AppService.getClipboardSignalState() : undefined,
     onAutoFilled: (filledUrl, passcode) => showAutoFillNotice(filledUrl, passcode),
   });
 

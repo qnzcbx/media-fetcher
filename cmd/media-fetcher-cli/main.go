@@ -127,7 +127,7 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	if fs.NArg() != 1 {
 		return errors.New("请提供一个需要解析的链接")
 	}
-	targetURL := fs.Arg(0)
+	input := fs.Arg(0)
 
 	v := vault.NewDefaultVault()
 	credService, err := auth.NewCredentialService("", v)
@@ -136,7 +136,7 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	}
 
 	reg := newRegistry(credService)
-	ext, err := reg.Find(targetURL)
+	ext, targetURL, err := reg.FindSharedURL(input)
 	if err != nil {
 		return fmt.Errorf("匹配站点解析器失败: %w", err)
 	}
@@ -145,6 +145,10 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	defer cancel()
 
 	_, isFileShare := ext.(extractor.FileShareExtractor)
+	resolvedPasscode := strings.TrimSpace(*passcode)
+	if isFileShare && resolvedPasscode == "" {
+		resolvedPasscode = extractor.SharePasscode(input, targetURL)
+	}
 	displayURL := targetURL
 	if ext.SiteID() == tiktok.SiteID || ext.SiteID() == lofter.SiteID || mediacore.IsNativeBookSite(ext.SiteID()) {
 		targetURL = mediacore.CleanSource(targetURL)
@@ -159,7 +163,7 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 	media, err := ext.Extract(ctx, targetURL, extractor.ExtractOptions{
 		AccountID:   *accountID,
 		RequireAuth: *requireAuth,
-		Passcode:    strings.TrimSpace(*passcode),
+		Passcode:    resolvedPasscode,
 	})
 	if err != nil {
 		return fmt.Errorf("解析失败: %w", err)
@@ -187,7 +191,7 @@ func handleExtract(ctx context.Context, args []string, newRegistry func(*auth.Cr
 		fmt.Printf("正文：%d 字，图片：%d 张\n", work.WordCount, len(media.Images))
 	}
 	if fse, ok := ext.(extractor.FileShareExtractor); ok && media.FileShare != nil {
-		if err := printFileShareExtract(ctx, fse, media, targetURL, strings.TrimSpace(*passcode), *accountID, strings.TrimSpace(*dirID), *page); err != nil {
+		if err := printFileShareExtract(ctx, fse, media, targetURL, resolvedPasscode, *accountID, strings.TrimSpace(*dirID), *page); err != nil {
 			return err
 		}
 	}
@@ -419,7 +423,7 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	if *videoIdx < -1 || *audioIdx < -1 {
 		return errors.New("无效的音视频轨道序号")
 	}
-	targetURL := fs.Arg(0)
+	input := fs.Arg(0)
 
 	v := vault.NewDefaultVault()
 	credService, err := auth.NewCredentialService("", v)
@@ -428,13 +432,17 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	}
 
 	reg := newRegistry(credService)
-	ext, err := reg.Find(targetURL)
+	ext, targetURL, err := reg.FindSharedURL(input)
 	if err != nil {
 		return fmt.Errorf("匹配站点解析器失败: %w", err)
 	}
 
 	nativeBook, isNativeNovel := ext.(extractor.NativeBookExtractor)
 	fileShareExt, isFileShare := ext.(extractor.FileShareExtractor)
+	resolvedPasscode := strings.TrimSpace(*passcode)
+	if isFileShare && resolvedPasscode == "" {
+		resolvedPasscode = extractor.SharePasscode(input, targetURL)
+	}
 	var resumeWorkDir string
 	if *resume {
 		mergedEPUB := ext.SiteID() == lofter.SiteID && *saveMode == "merge" && (*documentFormat == "" || *documentFormat == "epub")
@@ -478,7 +486,7 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 	media, err := resolve(ctx, extractor.ExtractOptions{
 		AccountID:   *accountID,
 		RequireAuth: *requireAuth,
-		Passcode:    strings.TrimSpace(*passcode),
+		Passcode:    resolvedPasscode,
 	})
 	if err != nil {
 		return fmt.Errorf("解析失败: %w", err)
@@ -500,7 +508,7 @@ func handleDownload(ctx context.Context, args []string, newRegistry func(*auth.C
 			media,
 			targetURL,
 			*accountID,
-			strings.TrimSpace(*passcode),
+			resolvedPasscode,
 			strings.TrimSpace(*dirID),
 			*filesSpec,
 			*outputDir,

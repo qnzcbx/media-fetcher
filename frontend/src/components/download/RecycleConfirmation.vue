@@ -2,6 +2,7 @@
 import { ref, useId } from "vue";
 import { Check } from "@lucide/vue";
 import type { DeletePlan } from "../../mygo";
+import { usePlatformCapabilities } from "../../composables/usePlatformCapabilities";
 import {
   CheckboxRoot,
   CheckboxIndicator,
@@ -28,6 +29,7 @@ defineProps<{
 const emit = defineEmits<{ cancel: []; confirm: [] }>();
 const cancel = ref<HTMLButtonElement>();
 const checkboxId = useId();
+const capabilities = usePlatformCapabilities();
 </script>
 
 <template>
@@ -53,7 +55,7 @@ const checkboxId = useId();
                 : "已选择 " + (confirmation?.ids.length ?? 0) + " 项"
           }}
         </p>
-        <div v-if="confirmation" class="file-option">
+        <div v-if="confirmation && capabilities.recycleFiles" class="file-option">
           <CheckboxRoot
             :id="checkboxId"
             class="file-checkbox"
@@ -90,7 +92,7 @@ const checkboxId = useId();
             取消
           </button>
           <button class="delete" :disabled="busy" @click="emit('confirm')">
-            {{ action?.confirmLabel ?? "删除" }}
+            {{ action?.confirmLabel ?? (capabilities.recycleFiles ? "删除" : "移除记录") }}
           </button>
         </div>
       </DialogContent>

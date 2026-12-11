@@ -10,11 +10,22 @@
 pnpm install --frozen-lockfile
 pnpm run mygo:dev
 pnpm run mygo:generate
-pnpm run mygo:build
+pnpm run mygo:build -platform windows/amd64
 pnpm run release:windows
 ```
 
-修改 Go 桌面服务的 IPC 接口后，通过 `mygo:generate` 更新 `frontend/src/mygo.ts`。普通构建输出在 `build/windows-amd64/`。完整发布脚本校验并打包随附组件，生成安装器、便携 ZIP 和 `SHA256SUMS.txt`，输出到 `dist/windows-amd64/`。
+修改 Go 应用服务的 IPC 接口后，通过 `mygo:generate` 更新 `frontend/src/mygo.ts`。完整发布脚本校验并打包随附组件，生成安装器、便携 ZIP 和 `SHA256SUMS.txt`，输出到 `dist/windows-amd64/`。
+
+## 构建产物
+
+常规构建使用 `mygo.json` 的 `build` 输出路径。独立验收文件放在 `.cache/build-validation/`。
+
+| 平台 | 固定目录 | 使用方式 |
+| --- | --- | --- |
+| Windows amd64 | `build/windows-amd64/` | 运行 `MFetch.exe`，或使用 `mfetch-setup-<版本>-amd64.exe` 安装 |
+| Android ARM64 | `build/android/` | 手机覆盖安装使用 `mfetch-<版本>.apk`，`.aab` 用于应用商店提交 |
+
+Windows 构建成功后替换整个 Windows 产物目录。Android 在配好 SDK 和 Gradle Wrapper 后运行 `pnpm run mygo:build -platform android/arm64`，同版本 APK 和 AAB 会覆盖同名文件。版本号更改后，MyGo 会使用新的 Android 文件名。[Android 构建环境](android-bringup.md#在-windows-上构建)
 
 ## 自动化测试
 
@@ -52,7 +63,7 @@ Go CLI 与桌面端共用 `core/runtime` 工具发现核心，统一按以下顺
 | `cmd/media-fetcher-app` | MyGo 桌面入口 |
 | `cmd/media-fetcher-cli` | [命令行入口](cli.md) |
 | `core` | 平台解析、账号会话、下载与封装、运行组件发现 |
-| `internal/desktop` | IPC、任务队列、文件和历史管理、本地查看 |
+| `internal/app` | IPC、任务队列、文件和历史管理、本地查看 |
 | `pkg` | 文件发布、网络安全、Cookie 与凭证存储 |
 | `frontend/src` | Vue 页面、组件和 IPC 调用 |
 | `scripts`、`packaging` | Windows 构建、安装器及随附组件 |

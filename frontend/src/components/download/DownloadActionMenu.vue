@@ -27,7 +27,9 @@ import {
   hasTaskErrorDetails,
 } from "../../utils/downloadStatus";
 import { viewableSource } from "../../utils/url";
+import { usePlatformCapabilities } from "../../composables/usePlatformCapabilities";
 
+const capabilities = usePlatformCapabilities();
 const props = withDefaults(
   defineProps<{
     card: GalleryCard;
@@ -315,6 +317,7 @@ watch(() => [props.anchor, props.card.status, props.card.retry, hasSource.value]
             <PackageOpen :size="16" aria-hidden="true" /> 解压
           </button>
           <button
+            v-if="capabilities.externalFiles"
             type="button"
             :disabled="fileUnavailable"
             @click="emit('action', 'archive-extract-to')"
@@ -322,6 +325,7 @@ watch(() => [props.anchor, props.card.status, props.card.retry, hasSource.value]
             <FolderInput :size="16" aria-hidden="true" /> 解压到指定目录
           </button>
           <button
+            v-if="capabilities.externalFiles"
             type="button"
             :disabled="fileUnavailable"
             title="使用系统默认程序打开"
@@ -329,11 +333,11 @@ watch(() => [props.anchor, props.card.status, props.card.retry, hasSource.value]
           >
             <File :size="16" aria-hidden="true" /> 使用外部程序打开
           </button>
-          <button type="button" @click="emit('action', 'folder')">
+          <button v-if="capabilities.externalFiles" type="button" @click="emit('action', 'folder')">
             <FolderOpen :size="16" aria-hidden="true" /> 打开所在文件夹
           </button>
         </template>
-        <template v-else>
+        <template v-else-if="capabilities.externalFiles">
           <button
             type="button"
             :disabled="fileUnavailable"
@@ -396,7 +400,7 @@ watch(() => [props.anchor, props.card.status, props.card.retry, hasSource.value]
         class="danger"
         @click="emit('action', 'recycle')"
       >
-        <Trash2 :size="16" aria-hidden="true" /> 删除
+        <Trash2 :size="16" aria-hidden="true" /> {{ capabilities.recycleFiles ? "删除" : "移除记录" }}
       </button>
       <button
         v-if="['queued', 'running'].includes(card.status)"

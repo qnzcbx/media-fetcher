@@ -5,6 +5,7 @@ import DownloadDirectorySetting from "./DownloadDirectorySetting.vue";
 import DownloadEngineSettings from "./DownloadEngineSettings.vue";
 import BookSourceSettings from "./BookSourceSettings.vue";
 import RuntimeStatusSection from "./RuntimeStatusSection.vue";
+import { usePlatformCapabilities } from "../../composables/usePlatformCapabilities";
 import ThemeSelector from "./ThemeSelector.vue";
 import {
   CREATIVE_LOGO_MODES,
@@ -58,6 +59,7 @@ withDefaults(
   },
 );
 
+const capabilities = usePlatformCapabilities();
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "update:downloadDirectory", value: string): void;
@@ -177,7 +179,7 @@ const emit = defineEmits<{
         <h3>常规</h3>
 
         <div class="general-group">
-          <div class="setting-field">
+          <div v-if="capabilities.desktopWindow" class="setting-field">
             <span class="toggle-title">关闭主窗口时</span>
             <div class="close-behavior-segments media-parameter-segments" role="group" aria-label="关闭主窗口时">
               <button

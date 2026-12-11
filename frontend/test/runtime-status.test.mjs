@@ -17,7 +17,7 @@ assert.match(utilSrc, /case "explicit":[\s\S]*return "用户指定"/, "explicit 
 
 // 2. 设置页仅按需展开详细诊断路径，不将绝对路径/DLL/哈希直接平铺在主设置列表中
 assert.match(drawerSrc, /<RuntimeStatusSection :open="open" \/>/, "SettingsDrawer must mount RuntimeStatusSection");
-assert.match(sectionSrc, /DesktopService\.getRuntimeStatus\(\)/, "RuntimeStatusSection must call DesktopService.getRuntimeStatus");
+assert.match(sectionSrc, /AppService\.getRuntimeStatus\(\)/, "RuntimeStatusSection must call AppService.getRuntimeStatus");
 assert.match(sectionSrc, /const showDiagnostics = ref\(false\)/, "Diagnostics must default to collapsed");
 assert.match(sectionSrc, /v-if="showDiagnostics"/, "Detailed paths must only render inside expandable diagnostics");
 

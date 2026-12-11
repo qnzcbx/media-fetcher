@@ -27,7 +27,9 @@ import type { ExtractDestinationMode } from "../../composables/useArchiveBrowser
 import { archiveFormatLabel, formatEntrySize } from "../../utils/archive";
 import { formatFileSize } from "../../utils/fileMetadata";
 import { formatRate } from "../../utils/downloadStatus";
+import { usePlatformCapabilities } from "../../composables/usePlatformCapabilities";
 
+const capabilities = usePlatformCapabilities();
 const props = defineProps<{
   open: boolean;
   loading: boolean;
@@ -376,6 +378,7 @@ const handleRowClick = (entry: Entry) => {
               当前目录
             </button>
             <button
+              v-if="capabilities.externalFiles"
               type="button"
               class="mode-pill"
               :class="{ active: destinationMode === 'custom' }"
@@ -439,7 +442,7 @@ const handleRowClick = (entry: Entry) => {
                   {{ extractState.outputDir }}
                 </span>
               </div>
-              <button type="button" class="btn-open-dir" @click="emit('openOutputDir')">
+              <button v-if="capabilities.externalFiles" type="button" class="btn-open-dir" @click="emit('openOutputDir')">
                 <FolderOpen :size="14" />
                 <span>打开目录</span>
               </button>

@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, "..");
 
 const vite = await createServer({ root: "frontend", server: { middlewareMode: true, ws: false } });
 try {
-  const { cleanSupportedURL, extractSingleSupportedURL, extractQuarkPasscode, extractCloudPasscode, isAutoDetectableMediaURL } =
+  const { cleanSupportedURL, extractSupportedURL, extractSingleSupportedURL, extractQuarkPasscode, extractCloudPasscode, getSiteIdFromURL, isAutoDetectableMediaURL, normalizeShareText } =
     await vite.ssrLoadModule("/src/utils/url.ts");
   const {
     readClipboardText,
@@ -36,6 +36,23 @@ try {
   );
 
   // 单个分享文案允许提取并清洗
+  const biliShare = "【我让8个ai比谁能写出bug最多的代码！】\nhttps://b23.tv/1hlGyY3?p=2&from=app、打开哔哩哔哩";
+  assert.equal(extractSingleSupportedURL(biliShare), "https://b23.tv/1hlGyY3?p=2");
+  assert.equal(extractSupportedURL(biliShare), "https://b23.tv/1hlGyY3?p=2");
+  assert.equal(extractSupportedURL(normalizeShareText("标题\nhttps://b23.tv/1hlGyY3\n打开 App")), "https://b23.tv/1hlGyY3");
+  assert.equal(extractSingleSupportedURL("https://b23.tv/1hlGyY3、https://b23.tv/Xa00001"), "");
+  assert.equal(isAutoDetectableMediaURL("https://b23.tv.example/1hlGyY3"), false);
+  assert.equal(isAutoDetectableMediaURL("https://b23.tv:444/1hlGyY3"), false);
+  assert.equal(isAutoDetectableMediaURL("https://b23.tv/1hlGyY3/extra"), false);
+  assert.equal(extractSingleSupportedURL("小红书笔记\nhttp://xhslink.com/a/7N4GytOVgen5、打开小红书"), "https://xhslink.com/a/7N4GytOVgen5");
+  assert.equal(extractCloudPasscode("链接：https://pan.baidu.com/s/1AbCdEfGh、提取码Ab12", "baidu"), "Ab12");
+  assert.equal(extractCloudPasscode("https://pan.baidu.com/s/1AbCdEfGh、https://pan.baidu.com/s/1HgFeDcBa?pwd=Ab12", "baidu"), "");
+  const mobileShares = JSON.parse(readFileSync(path.join(root, "../test/share-links.json"), "utf8"));
+  for (const [site, raw] of Object.entries(mobileShares)) {
+    const share = `【移动端分享】\nhttps://example.org/help、${raw}、打开 App 查看`;
+    assert.equal(getSiteIdFromURL(extractSupportedURL(share)), site, share);
+    assert.equal(getSiteIdFromURL(extractSingleSupportedURL(share)), site, share);
+  }
   assert.equal(
     extractSingleSupportedURL("【推荐视频】快来看 https://www.bilibili.com/video/BV1xx411c7mD/?spm_id_from=333！超精彩"),
     "https://www.bilibili.com/video/BV1xx411c7mD/",

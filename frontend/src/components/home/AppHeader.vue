@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { KeyRound, Settings } from "@lucide/vue";
+import { usePlatformCapabilities } from "../../composables/usePlatformCapabilities";
+
+const capabilities = usePlatformCapabilities();
 
 defineProps<{
   onOpenCredentials: () => void;
@@ -11,7 +14,7 @@ defineProps<{
   <header class="topbar">
     <div class="logo"></div>
     <div class="actions">
-      <button @click="onOpenCredentials" class="icon-btn" title="凭证管理">
+      <button v-if="capabilities.credentialStorage" @click="onOpenCredentials" class="icon-btn" title="凭证管理">
         <KeyRound class="icon" />
       </button>
       <button @click="onOpenSettings" class="icon-btn" title="设置">

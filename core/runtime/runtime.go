@@ -19,15 +19,18 @@ import (
 type Source string
 
 const (
-	SourceExplicit Source = "explicit" // 用户显式配置或环境变量覆盖
-	SourceManaged  Source = "managed"  // 预留：未来应用内受控更新目录（当前阶段不自动更新）
-	SourceBundled  Source = "bundled"  // 安装包随附 <exeDir>/tools
-	SourceAppData  Source = "appdata"  // 应用专用工具目录 %APPDATA%/media-fetcher/tools
-	SourceSystem   Source = "system"   // 系统 PATH 或常见安装路径
-	SourceMissing  Source = "missing"  // 未找到可用组件
+	SourceExplicit    Source = "explicit"    // 用户显式配置或环境变量覆盖
+	SourceManaged     Source = "managed"     // 预留：未来应用内受控更新目录（当前阶段不自动更新）
+	SourceBundled     Source = "bundled"     // 安装包随附 <exeDir>/tools
+	SourceAppData     Source = "appdata"     // 应用专用工具目录 %APPDATA%/media-fetcher/tools
+	SourceSystem      Source = "system"      // 系统 PATH 或常见安装路径
+	SourceMissing     Source = "missing"     // 未找到可用组件
+	SourceUnsupported Source = "unsupported" // 当前平台尚未适配
 )
 
 var (
+	ErrUnsupportedRuntime = errors.New("runtime: Android 尚未适配外部运行组件")
+	ErrJSRuntimeUnusable  = errors.New("runtime: 检测到 JavaScript 运行时，但无法启动或版本不兼容")
 	// ErrInvalidExplicitPath 表示用户显式指定的工具路径不存在、不可执行或不满足版本要求。
 	ErrInvalidExplicitPath = errors.New("runtime: 显式指定的组件路径无效")
 	// ErrFFmpegNotFound 表示未找到配对可用的 FFmpeg / ffprobe。
@@ -177,6 +180,9 @@ func firstNonEmpty(vals ...string) string {
 // ResolveMediaTools 按「显式覆盖 → 随包目录 → 应用专用目录 → 系统 PATH → 常见默认目录」配对发现 FFmpeg 与 ffprobe。
 // 显式覆盖路径无效时直接报错，不静默回退；默认强制从同一目录配对，避免混用随包与系统版本。
 func ResolveMediaTools(opts Options) (MediaTools, error) {
+	if runtime.GOOS == "android" {
+		return MediaTools{}, ErrUnsupportedRuntime
+	}
 	expFFmpeg := firstNonEmpty(opts.FFmpegPath, os.Getenv("MEDIA_FETCHER_FFMPEG_PATH"))
 	expFFprobe := firstNonEmpty(opts.FFprobePath, os.Getenv("MEDIA_FETCHER_FFPROBE_PATH"))
 
@@ -316,6 +322,9 @@ func resolveExplicitMediaTools(expFFmpeg, expFFprobe string) (MediaTools, error)
 // ResolveYTDLP 按「显式覆盖 → 预留 managed → 随包目录 → 应用专用目录 → 系统 PATH」定位 yt-dlp。
 // 显式覆盖路径无效时直接报错，不静默切换其他位置。
 func ResolveYTDLP(opts Options) (ResolvedTool, error) {
+	if runtime.GOOS == "android" {
+		return ResolvedTool{}, ErrUnsupportedRuntime
+	}
 	explicit := firstNonEmpty(opts.YTDLPPath, os.Getenv("MEDIA_FETCHER_YTDLP_PATH"))
 	if explicit != "" {
 		if !isRegularFile(explicit) {
@@ -357,6 +366,9 @@ func ResolveYTDLP(opts Options) (ResolvedTool, error) {
 // ResolveJSRuntime 按「显式覆盖 → 随包目录（优先随附 Deno，兼容 Node/QuickJS-NG）→ 应用专用目录 → 系统 PATH」发现并校验版本。
 // 显式覆盖路径无效或版本不兼容时直接报错，不静默回退。
 func ResolveJSRuntime(ctx context.Context, opts Options) (ResolvedTool, error) {
+	if runtime.GOOS == "android" {
+		return ResolvedTool{}, ErrUnsupportedRuntime
+	}
 	explicitPath := firstNonEmpty(opts.JSRuntimePath, os.Getenv("MEDIA_FETCHER_JS_RUNTIME_PATH"))
 	explicitKind := strings.ToLower(firstNonEmpty(opts.JSRuntime, os.Getenv("MEDIA_FETCHER_JS_RUNTIME")))
 
@@ -429,6 +441,10 @@ func ResolveJSRuntime(ctx context.Context, opts Options) (ResolvedTool, error) {
 		if ver, ok := VerifyJSRuntimeVersion(ctx, c.kind, c.path); ok {
 			return ResolvedTool{Kind: c.kind, Path: c.path, Version: ver, Source: c.source}, nil
 		}
+	}
+	if len(candidates) != 0 {
+		c := candidates[0]
+		return ResolvedTool{Kind: c.kind, Path: c.path, Source: c.source}, ErrJSRuntimeUnusable
 	}
 	return ResolvedTool{}, ErrJSRuntimeNotFound
 }
