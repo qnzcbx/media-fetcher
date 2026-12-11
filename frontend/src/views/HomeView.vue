@@ -125,6 +125,12 @@ defineExpose({ capture });
   margin-top: 3vh;
 }
 
+@media (max-width: 600px) {
+  .main-content {
+    box-sizing: border-box;
+  }
+}
+
 .error-msg {
   color: var(--error-text);
   text-align: center;

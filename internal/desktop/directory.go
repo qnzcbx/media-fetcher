@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -22,6 +23,9 @@ func fallbackDownloadDirectory(home func() (string, error)) (string, error) {
 
 func (s *DesktopService) GetDefaultDownloadDirectory() (string, error) {
 	path, err := systemDownloadDirectory()
+	if runtime.GOOS == "android" {
+		return path, err
+	}
 	if err == nil && filepath.IsAbs(path) {
 		return filepath.Clean(path), nil
 	}
@@ -40,6 +44,19 @@ func (s *DesktopService) resolveDownloadDirectory(path string) (string, error) {
 		return "", errors.New("下载位置必须是有效的绝对路径")
 	}
 	path = filepath.Clean(path)
+	if runtime.GOOS == "android" {
+		defaultPath, err := s.GetDefaultDownloadDirectory()
+		if err != nil {
+			return "", err
+		}
+		rel, err := filepath.Rel(defaultPath, path)
+		if err != nil || !filepath.IsLocal(rel) {
+			return "", errors.New("Android 下载位置必须位于应用私有下载目录")
+		}
+		if err := safeLocalPath(path); err != nil {
+			return "", err
+		}
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return "", errors.New("下载目录不存在或磁盘不可用，请在设置中重新选择")
@@ -69,6 +86,9 @@ func (s *DesktopService) ValidateDownloadDirectory(path string) (string, error) 
 }
 
 func (s *DesktopService) SelectDownloadDirectory(current string) (string, error) {
+	if runtime.GOOS == "android" {
+		return "", errors.New("Android 当前使用应用私有下载目录")
+	}
 	if !directoryDialogMu.TryLock() {
 		return "", errors.New("文件夹选择窗口已打开")
 	}
@@ -89,6 +109,9 @@ func (s *DesktopService) SelectDownloadDirectory(current string) (string, error)
 }
 
 func (s *DesktopService) OpenDownloadDirectory(path string) error {
+	if runtime.GOOS == "android" {
+		return errors.New("Android 私有下载目录可通过下载历史查看")
+	}
 	validated, err := s.resolveDownloadDirectory(path)
 	if err != nil {
 		return err

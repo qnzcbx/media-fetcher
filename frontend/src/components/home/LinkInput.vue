@@ -125,6 +125,7 @@ const onClear = () => {
 
 .search-box input {
   flex: 1;
+  min-width: 0;
   border: none;
   outline: none;
   font-size: 16px;

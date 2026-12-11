@@ -68,19 +68,23 @@ var localMediaTypes = map[string]string{
 }
 
 func RegisterLocalViewerProtocol(s *DesktopService) error {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "android" {
 		return nil
 	}
 	return mygo.Protocol.HandleFunc(viewerScheme, s.serveLocalResource)
 }
 
 func viewerURL(token string, index int) string {
-	return "http://" + viewerScheme + ".localhost/" + token + "/" + strconv.Itoa(index)
+	origin := "http://" + viewerScheme + ".localhost"
+	if runtime.GOOS == "android" {
+		origin = "https://" + viewerScheme + ".localhost"
+	}
+	return origin + "/" + token + "/" + strconv.Itoa(index)
 }
 
 func (s *DesktopService) OpenLocalView(id string) (LocalView, error) {
-	if runtime.GOOS != "windows" {
-		return LocalView{}, errors.New("应用内查看目前支持 Windows")
+	if runtime.GOOS != "windows" && runtime.GOOS != "android" {
+		return LocalView{}, errors.New("应用内查看目前支持 Windows 和 Android")
 	}
 	s.fileMu.Lock()
 	defer s.fileMu.Unlock()

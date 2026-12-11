@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -47,6 +48,9 @@ func (s *DesktopService) fileState(r DownloadRecord) DownloadFileState {
 		return state
 	}
 	state.Status = "available"
+	if runtime.GOOS == "android" {
+		return state
+	}
 	if s.isProtectedDownloadPath(r.FinalPath) {
 		return state
 	}
